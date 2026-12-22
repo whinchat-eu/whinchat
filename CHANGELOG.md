@@ -36,8 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
-  a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
+- Calls: the media process carries a real WebRTC call for audio. It runs str0m (ICE, DTLS-SRTP, RTP) with Opus in the sandbox, with no socket and no C code: all datagrams go through the interface, and the cryptography is pure Rust. Tested with two engines over an in-memory network (loss of 5 and 20 %, reordering, a short and a long outage, a changed address, a hostile peer, a relay-only call that never uses a direct address) and with two real, sandboxed processes that call each other; a 440 Hz tone comes out as the tone that went in. The media pipe is at protocol 2: `AddLocalCandidate`, `RestartIce`, `LocalGatheringDone` and `MediaError::Unsupported` are added at the end of the enums. Video stays off (see `docs/calls-architecture.md`). New fuzz target `media_net_recv` feeds arbitrary datagrams to a running engine.
+- Calls, foundation (no backend offers calls yet, so a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
   types, the call state machine and the capabilities `call_audio`, `call_video`,
   `call_screen_share`, `call_group` and `call_security` in `whinchat-protocol` with optional

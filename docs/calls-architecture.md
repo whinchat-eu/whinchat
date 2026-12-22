@@ -1,9 +1,11 @@
 # Calls: architecture and decisions
 
-Status: **foundation only.** The protocol, the state machine, the sandboxed media process with
-a synthetic engine, the hub and the demo exist and are tested. No real WebRTC engine is built in
-yet and no backend offers calls yet, so a real run cannot place a call. This document says what
-was decided, why, and what the next steps are. Facts about third-party projects were read in
+Status: **audio engine built, no video, no backend yet.** The protocol, the state machine, the
+sandboxed media process, the hub and the demo exist and are tested. The media process contains a
+real WebRTC engine (str0m with Opus audio, section 4) that two instances of the process have been
+shown to carry a call with, under the real sandbox, over an in-memory network. The network pump in
+the interface process, the devices, the backends and video are still to come. This document says
+what was decided, why, and what the next steps are. Facts about third-party projects were read in
 December 2026 and will age; check them again before building on them.
 
 ## 1. Decision in short
@@ -43,7 +45,7 @@ December 2026 and will age; check them again before building on them.
 | Media capture, encode, decode | None (packetizes and depacketizes; codecs are ours) | None in the crate | Whole pipeline | Yes | Partly |
 | SDP, ICE, DTLS-SRTP, data channels, simulcast, NACK, bandwidth estimation | Yes | Yes | Yes | Yes | Mostly |
 | Maintenance (read Dec 2026) | One main maintainer, regular releases (about monthly), DTLS is its own young crate (`dimpl`) | Several contributors, sponsor-driven, breaking minor releases, older DTLS crates had advisories | Large project, slow release cycle for `-bad`, distro-packaged | Very active, huge | Active |
-| Packaging | `cargo` only; default crypto backend pulls a C build (`aws-lc-sys`, already in our tree through `rustls`) | `cargo` only | System GStreamer, plugins (`-bad`, `-good`, `libnice`), Flatpak runtime has them | No distro packages, own toolchain | `cargo`/C++ |
+| Packaging | `cargo` only; its default crypto crate pulls a C build (`aws-lc-sys`) only to create the certificate, which we replaced (section 4) | `cargo` only | System GStreamer, plugins (`-bad`, `-good`, `libnice`), Flatpak runtime has them | No distro packages, own toolchain | `cargo`/C++ |
 | Attack surface in the sandbox | Small, memory-safe | Memory-safe, larger | C parsers, large | C++, large | C++ / Go runtime |
 
 Why not the others:
@@ -62,15 +64,13 @@ Why not the others:
 
 Costs of the choice, accepted knowingly:
 
-* **We write the TURN client** (sans-IO, in the media process, RFC 8656 with TLS). First look at
-  `rtc-turn` to see whether it can be used standalone; otherwise a small own implementation with
-  fuzz targets like the other parsers.
-* **Video encode and decode** are ours: VP8 through libvpx (a system library, loaded only in the
-  media process) first.
+* **The TURN client is ours** and lives with the network pump in the interface process (section 5):
+  relayed candidates reach the engine through `Command::AddLocalCandidate`, the engine sends
+  from the relayed address through the pump's socket. str0m has none.
+* **Video encode and decode** are ours too; see section 7 for what was found and why video is off.
 * **str0m's DTLS** (`dimpl`) is young and has not been audited as far as we could find. The
-  crypto backend choice (`aws-lc-rs`, or `rust-crypto`) decides which cryptography runs; DTLS
-  *handshake logic* is the part to watch. DTLS-SRTP is transport protection only, which is why
-  the interface never calls it end-to-end.
+  cryptography underneath is RustCrypto (pure Rust); DTLS *handshake logic* is the part to watch.
+  DTLS-SRTP is transport protection only, which is why the interface never calls it end-to-end.
 * **Bus factor.** One maintainer. Mitigated by the trait and by pinning exact versions.
 
 ## 4. Processes and trust
@@ -141,12 +141,58 @@ Media frames are rate-limited in the process (a token bucket; drops are counted 
 frames are dropped, never queued, when the interface cannot keep up). Audio is mono PCM, signed
 16 bit little endian at 48 kHz in 10, 20, 40 or 60 ms frames; video is I420 up to 1920×1080.
 
+### The real engine
+
+`WebRtcEngine` (`crates/whinchat-media/src/webrtc.rs`, Cargo feature `webrtc`, on by default for
+the program `whinchat-media`, which does not build without it) implements `MediaEngine` with
+str0m 0.26. The interface crate depends on `whinchat-media` with the `client` feature only, so no
+engine code is linked into the interface process.
+
+* **Input**: every command passes the pipe checks and the SDP and candidate validator before the
+  engine sees it. The engine rewrites the `o=` line of what it produces to `o=- ...`, so the
+  library name and version are not sent to the peer.
+* **Sockets**: none. The engine asks for one host socket (`NetOpen`), learns its concrete address
+  from `NetOpened`, and advertises it as the host candidate. Datagrams leave as `NetSend` and
+  arrive as `NetRecv`; the engine drops datagrams over 2048 bytes, to port 0, to an address the
+  validator refuses, or from a socket nobody opened. With `relay_only` it asks for no host
+  socket at all, refuses every candidate that is not relayed (`PolicyViolation`) and ends the call
+  with `NetworkBlocked` when no TURN server was configured.
+* **Candidates from outside**: the interface's pump gathers server-reflexive and relayed
+  candidates itself and passes them with `AddLocalCandidate { socket, candidate }`, using socket
+  ids from `EXTERNAL_SOCKET_BASE` (2^31) upwards, so they never collide with the engine's own.
+  Datagrams on such a socket count as received at that candidate's address. When the pump has
+  nothing more to gather it sends `LocalGatheringDone`; the engine emits
+  `EndOfLocalCandidates` once its own sockets answered and (no ICE servers were configured or the
+  pump said it is done). `RestartIce` makes the engine close its own sockets, gather again and send
+  a new offer; the interface sends it after a changed network or a long outage.
+* **Security level**: always `TransportOnly` (DTLS-SRTP). Nothing here can say `EndToEnd`.
+* **Cryptography**: str0m's default crypto crate would pull a C library (`aws-lc-sys`) only to
+  create the DTLS certificate, and that library needs system calls the sandbox forbids. The glue
+  to RustCrypto (SRTP AES-CM and AES-GCM, SHA-1, SHA-256, the DTLS crypto interface; MIT or
+  Apache-2.0, from `str0m-rust-crypto`) is therefore kept in `src/crypto/`, with a small own
+  generator for the self-signed P-256 certificate (`cert.rs`; keys from `getrandom`). The build
+  has no C code (`cargo tree -p whinchat-media -i aws-lc-rs` finds nothing).
+* **Lost route**: str0m's own timers notice a dead route after about ten seconds (five STUN
+  retransmits). Besides that the engine reports `Disconnected` after 8 s without any datagram
+  while media was up, and `Connected` again when datagrams return. A short blackout heals itself;
+  if the route stays dead past the ICE timeout the call needs `RestartIce` from the interface
+  (tested both ways).
+* **Audio** (`src/audio.rs`): Opus through `rusty-opus` (pure Rust, BSD-3-Clause), 48 kHz mono,
+  20 ms frames, voice mode, in-band FEC on. Incoming RTP is reordered by str0m; the receiver
+  conceals up to five missing frames (loss concealment or the FEC of the next packet), treats a
+  longer gap as a pause, and keeps at most half a second of decoded audio (more is dropped and
+  counted). Packet length and the Opus table of contents are checked before decoding. The bitrate
+  follows the loss that the peer reports (32, 28, 24, 16 kbit/s and the expected loss up to 30 %).
+* **Video**: not available; the engine answers `Unsupported` (section 7).
+* **Statistics**: round trip, lost packets, path kind (direct or relayed), bytes and the
+  frame counters, from str0m's reports.
+
 ### Sandbox profile `media`
 
 Same recipe as the image decoder (`docs/sandbox.md`): Landlock with no file and no network
 right, seccomp with kill on anything outside a short list, `no_new_privs`, non-dumpable,
 closed inherited descriptors, scrubbed environment, `RLIMIT_AS` 2 GiB and 16 descriptors. The list
-is the decoder's plus `ppoll`, `clock_gettime` (and `poll` on x86-64). **No socket, no `openat`,
+is the decoder's plus `ppoll`, `clock_gettime` and `gettid` (and `poll` on x86-64). **No socket, no `openat`,
 no `execve`, no `clone`, no `ptrace`.** A process that cannot apply the sandbox does not start
 (fail-closed, exit code 3). Landlock does not filter UDP on current kernels (ABI 8), which is one
 more reason the sockets live outside: seccomp alone enforces "no socket" in the media process.
@@ -191,9 +237,23 @@ Every device sits behind a trait (the same pattern as the voice-message recorder
 
 ## 7. Codecs
 
-* **Opus** is mandatory in WebRTC and the only audio codec we offer.
-* **VP8** is mandatory too, has a clean royalty-free licence and a small, well-fuzzed decoder
-  (libvpx, loaded only in the media process). It is the first video codec.
+* **Opus** is mandatory in WebRTC and the only audio codec we offer. It is built (section 4).
+* **VP8** is mandatory too and has a clean royalty-free licence. It is the first video codec, but
+  **video is switched off** (`call_video` is false everywhere and the engine answers
+  `Unsupported`). What was measured: the pure Rust crates `vp8-encoder` and `vp8-decoder` 0.1.3
+  (`forbid(unsafe_code)` for the encoder, 45 lines of `unsafe` in the decoder's SIMD loop filter)
+  work with libvpx. A 320×240 test pattern at 30 fps encoded with the crate was decoded by
+  libvpx's `vpxdec` and by the crate to identical output (37 dB mean PSNR at 500 kbit/s, which
+  is plain, not good). A libvpx stream (`vpxenc`, 46 dB) decoded identically in both decoders.
+  Reasons not to ship it now: both crates are young, single-vendor and unreviewed; the codec is
+  only a small part of video, and the rest is not built or testable here: keyframe requests (PLI
+  and FIR) and periodic keyframes, bandwidth estimation that drives the encoder rate,
+  separate camera and screen media sections, resolution changes and the 1920×1080 limit with even
+  sizes, renegotiation when video is switched on in a running call, and, above all, interoperation
+  with real peers (browsers, Nextcloud Talk, Element), which no test of ours can prove. Half
+  working video is worse than none. What a later step needs: those engine parts, a fuzz target
+  for the VP8 input path, a review of both crates and tests against a real browser
+  engine. libvpx stays the alternative (C code, system library, loaded only in the media process).
 * **VP9** and **AV1** next (bandwidth); **H.264** only through a system OpenH264 build because of
   patent licensing, not shipped in our packages.
 * Simulcast and SVC are left to group calls through a service's media server.
@@ -290,18 +350,21 @@ The media pipe and the SDP and candidate validator have fuzz targets (`media_ipc
 `docs/fuzzing.md`). The process tests run the real program under the real sandbox and check
 `Seccomp: 2` and `NoNewPrivs: 1` in `/proc`.
 
-## 11. Next steps for the real engine
+## 11. Next steps
 
-1. Add `str0m` behind a Cargo feature of `whinchat-media` (`default-features = false`,
-   `rust-crypto` or `aws-lc-rs`), implement `MediaEngine` with it and a loopback two-engine test.
-   Run `cargo deny` and add the new crates to `THIRD-PARTY-LICENSES.md`.
-2. Write the sans-IO TURN client (or adopt `rtc-turn`) with a fuzz target; add the Opus
-   encoder and decoder.
-3. Write the network pump in the hub (section 5) with tests against `deny_hosts`, a required
-   proxy and relay-only.
-4. Add VP8 (libvpx) with a frame-size and dimension check against `MAX_VIDEO_*`.
-5. Capture and playback behind device traits, portals for screen sharing, release on lock.
-6. Re-check the licence and maintenance facts of this document.
+Done: the engine with Opus audio (steps 1 and 2 of the earlier plan, without the TURN client),
+its loopback tests, the two-process test under the real sandbox and a fuzz target for datagrams
+(`media_net_recv`).
+
+1. The network pump and the TURN client in the interface process (section 5), with tests against
+   `deny_hosts`, a required proxy and relay-only. The engine's side of it is finished
+   (`AddLocalCandidate`, `LocalGatheringDone`, `RestartIce`).
+2. Capture and playback behind device traits, portals for screen sharing, release on lock.
+3. The hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout, or the
+   network changed.
+4. Video (section 7): the engine parts, then VP8 behind its own Cargo feature with a fuzz
+   target and dimension checks against `MAX_VIDEO_*`.
+5. Re-check the licence and maintenance facts of this document.
 
 ## 12. Deliberately not done
 
