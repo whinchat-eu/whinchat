@@ -49,6 +49,9 @@ pub struct Knobs {
     pub download_outside: bool,
     /// A finished download has one byte less than the file's size.
     pub short_download: bool,
+    /// `loadChats` loads at most this many chats per call, `getChats` lists only those, and
+    /// 404 says all are loaded (TDLib against the service); `None`: all at once.
+    pub load_step: Option<usize>,
 }
 
 pub struct World {
@@ -70,6 +73,8 @@ pub struct World {
     out: Option<Sender<String>>,
     /// Updates that follow the answer of the request that caused them.
     late: Vec<Value>,
+    /// The chats `loadChats` loaded so far (with `Knobs::load_step`).
+    loaded: usize,
 }
 
 #[derive(Clone)]
@@ -170,6 +175,7 @@ impl Fake {
             uploads: Vec::new(),
             out: None,
             late: Vec::new(),
+            loaded: 0,
         })))
     }
 
@@ -425,13 +431,23 @@ impl World {
             }
             "getMe" => Some(user(ME, "Demo User")),
             "loadChats" => {
+                if let Some(step) = self.knobs.load_step {
+                    if self.loaded >= self.chats.len() {
+                        return Some(Self::error(404, "Not Found"));
+                    }
+                    let limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
+                    self.loaded = (self.loaded + limit.min(step)).min(self.chats.len());
+                }
                 for c in &self.chats {
                     self.push(&json!({"@type": "updateNewChat", "chat": c}));
                 }
                 Some(ok)
             }
             "getChats" => {
-                let limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
+                let mut limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
+                if self.knobs.load_step.is_some() {
+                    limit = limit.min(self.loaded);
+                }
                 let ids: Vec<i64> = self
                     .chats
                     .iter()

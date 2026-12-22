@@ -35,7 +35,7 @@ How each backend pages and searches:
 | Nextcloud Talk | Talk lists all rooms in one answer; pages are cut from it (one request per first page) | over that list (the search term does not leave the program) |
 | Mattermost | the channels of all teams in one answer (plus the read state); pages cut from it | over that list |
 | Matrix | the joined rooms of the local store that sync keeps (at most 5,000); a room whose latest message is not known yet costs one request, at most 500 per listing as before, the others get it from sync | over that list |
-| Telegram | TDLib: `loadChats` one page more, `getChats` up to the end of the page; TDLib keeps to the service's limits | `searchChatsOnServer` (the query goes to Telegram) |
+| Telegram | TDLib: `loadChats` one page more, `getChats` up to the end of the page; the list ends only on TDLib's "all loaded" (404), a short load goes on; TDLib keeps to the service's limits | `searchChatsOnServer` (the query goes to Telegram) |
 | Demo | the generated conversations (`WHINCHAT_DEMO_SCALE` up to 5,000) | over them |
 
 A cursor that is too long (512 bytes) or that the backend did not write is refused with

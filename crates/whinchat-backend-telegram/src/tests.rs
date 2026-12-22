@@ -491,6 +491,32 @@ async fn the_conversations_come_with_kind_title_unread_and_preview() {
 }
 
 #[tokio::test]
+async fn a_short_load_of_tdlib_is_no_end_of_the_list() {
+    let rig = Rig::new();
+    rig.fake.add_groups(5);
+    rig.fake.world().knobs.load_step = Some(2);
+    let (b, acc) = rig.signed_in().await;
+    let mut cursor: Option<String> = None;
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let p = b
+            .conversations_page(&acc, cursor.as_deref(), 3)
+            .await
+            .unwrap();
+        seen.extend(p.conversations.into_iter().map(|c| c.id.0));
+        cursor = p.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(cursor.is_none(), "the list ends after the 404 of TDLib");
+    assert_eq!(seen.len(), 7, "{seen:?}");
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 7, "no chat twice");
+}
+
+#[tokio::test]
 async fn the_chat_list_comes_in_pages_and_the_service_searches_titles() {
     let rig = Rig::new();
     rig.fake.add_groups(5);

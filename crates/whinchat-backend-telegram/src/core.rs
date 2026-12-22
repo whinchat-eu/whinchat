@@ -1072,14 +1072,15 @@ impl Core {
                 .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "not a page cursor"))?,
         };
         let want = (start + limit).min(MAX_PAGED_CHATS);
-        // (404: every chat is loaded already.)
-        match self
+        // 404: every chat is loaded already. TDLib may load fewer than asked for.
+        let all_loaded = match self
             .call(json!({"@type": "loadChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
             .await
         {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+            Err(e) if e.kind() == ErrorKind::NotFound => true,
+            Err(e) => return Err(e),
+            Ok(_) => false,
+        };
         let list = self
             .call(
                 json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": want}),
@@ -1094,8 +1095,15 @@ impl Core {
         let got = ids.len();
         let page = json!({"chat_ids": ids.into_iter().skip(start).collect::<Vec<_>>()});
         let conversations = self.chats_of(&page).await?;
-        // Full: there may be more (TDLib loads them on the next call); short: the end.
-        let next = (got >= want && want < MAX_PAGED_CHATS).then(|| want.to_string());
+        // Full: there may be more (TDLib loads them on the next call). Short: the end only when
+        // TDLib says all are loaded, else it goes on after what came (no false end).
+        let next = if got >= want {
+            (want < MAX_PAGED_CHATS).then(|| want.to_string())
+        } else if !all_loaded && got > start {
+            Some(got.to_string())
+        } else {
+            None
+        };
         Ok(ConversationPage {
             conversations,
             next,

@@ -64,6 +64,17 @@ impl Inner {
 
     /// The next page of one account; `false` when there is none, one is under way, or it failed.
     pub(super) async fn load_more_conversations(self: &Arc<Self>, key: &str) -> bool {
+        // The cursor is read and moved on under the mark, so that no second call takes the
+        // same cursor between the answer and the update.
+        if !lock(&self.paging).loading.insert(key.to_string()) {
+            return false;
+        }
+        let result = self.load_next_page(key).await;
+        lock(&self.paging).loading.remove(key);
+        result
+    }
+
+    async fn load_next_page(self: &Arc<Self>, key: &str) -> bool {
         let Some(cursor) = self.read(|s| s.more_cursor(key)) else {
             return false;
         };
@@ -72,13 +83,9 @@ impl Inner {
         else {
             return false;
         };
-        if !lock(&self.paging).loading.insert(key.to_string()) {
-            return false;
-        }
         let result = instance
             .conversations_page(&account, Some(&cursor), LIMIT)
             .await;
-        lock(&self.paging).loading.remove(key);
         match result {
             Ok(page) => {
                 self.update(|s| s.set_conversation_page(key, false, page));
