@@ -105,14 +105,6 @@ impl Server {
             None => format!("ws://{}", rest.trim_start_matches("http://")),
         }
     }
-
-    /// Whether `other` has the same scheme, host and port: the only place
-    /// the server may point the client to (poll endpoint, login page).
-    pub fn same_origin(&self, other: &Url) -> bool {
-        self.url.scheme() == other.scheme()
-            && self.url.host() == other.host()
-            && self.url.port_or_known_default() == other.port_or_known_default()
-    }
 }
 
 fn is_odd_ip(ip: IpAddr) -> bool {
@@ -185,19 +177,5 @@ mod tests {
         assert!(!s.is_https());
         assert_eq!(s.port(), 8080);
         assert_eq!(s.websocket_url(), "ws://127.0.0.1:8080/api/v4/websocket");
-    }
-
-    #[test]
-    fn origin_check_compares_scheme_host_and_port() {
-        let s = Server::parse("https://chat.example.invalid", STRICT).unwrap();
-        let ok = Url::parse("https://chat.example.invalid:443/x").unwrap();
-        assert!(s.same_origin(&ok));
-        for other in [
-            "http://chat.example.invalid/x",
-            "https://evil.example.invalid/x",
-            "https://chat.example.invalid:444/x",
-        ] {
-            assert!(!s.same_origin(&Url::parse(other).unwrap()), "{other}");
-        }
     }
 }
