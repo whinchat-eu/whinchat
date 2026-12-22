@@ -153,7 +153,7 @@ impl std::fmt::Debug for Fake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Fake")
             .field("settle", &self.settle)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

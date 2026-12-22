@@ -179,7 +179,9 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
 * Cases: a direct call with the tone both ways and a hangup (both sides log `Ended(Hangup)`, no
   device and no socket left); "hide my IP address" (every datagram goes to the TURN server, none to
   the peer, `route` is `Relayed`); 5 % and 20 % loss, reordering, a delay, a blackhole of 3 s;
-  blackholes of 10 s and 20 s; a media process killed with SIGKILL (the call ends as
+  blackholes of 10 s and 20 s; a changed network (the caller's sockets die and its watcher says
+  so: the caller restarts ICE through `m.call.negotiate` and the tone is back in under 8 s,
+  measured 2.3 s); a media process killed with SIGKILL (the call ends as
   `Failed(Media)` on that side, the other side as `Hangup`, the next call starts a new process).
   The bad network is a wrapper of the pump's datagram sockets (`Dialer`), so no root and no `tc`.
 * `CALL_TALK=1 sh scripts/call-integration.sh` also starts the Nextcloud instance
