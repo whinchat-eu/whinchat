@@ -132,7 +132,7 @@ pub fn from_message(m: &Value, name: &dyn Fn(i64) -> String) -> Option<CallNotic
     Some(CallNotice {
         conversation: ConversationId(chat.to_string()),
         kind: kind_of(c["is_video"].as_bool().unwrap_or(false)),
-        peer: user.map(name).map(|n| clean(&n)).unwrap_or_default(),
+        peer: user.map_or_else(String::new, |u| clean(&name(u))),
         what,
     })
 }
