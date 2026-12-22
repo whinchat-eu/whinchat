@@ -16,6 +16,8 @@ mod filters;
 mod index;
 mod keystore;
 mod lock;
+#[cfg(test)]
+mod perf;
 mod record;
 mod retention;
 mod rotate;

@@ -378,6 +378,7 @@ fn isolated_environment(settings: &std::path::Path) -> Vec<(&'static str, PathBu
 }
 
 fn main() {
+    core::perfmark::mark("main", 0);
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
@@ -569,6 +570,7 @@ fn main() {
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
+        core::perfmark::mark("qml-loaded", 0);
     }
     if let Some(app) = app.as_mut() {
         let code = app.exec();

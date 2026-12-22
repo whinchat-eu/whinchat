@@ -39,6 +39,7 @@ mod keys;
 mod media;
 mod messaging;
 mod notify;
+mod perf;
 mod policy;
 mod privlock;
 mod process;
