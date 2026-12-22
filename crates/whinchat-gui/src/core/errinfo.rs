@@ -57,8 +57,8 @@ pub fn info_json(error_key: &str, context: &str, tr: &dyn Fn(&str) -> String) ->
     detail.push_str("; version=");
     detail.push_str(env!("CARGO_PKG_VERSION"));
     json!({
-        "title": context_key(context).map(tr).unwrap_or_default(),
-        "next": next_key(error_key).map(tr).unwrap_or_default(),
+        "title": context_key(context).map_or_else(String::new, tr),
+        "next": next_key(error_key).map_or_else(String::new, tr),
         "detail": detail,
     })
     .to_string()
