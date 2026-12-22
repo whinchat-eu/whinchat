@@ -11,7 +11,13 @@
 #include <cstdint>
 #include <memory>
 
+#include <QtCore/QtGlobal>
+
 #include "rust/cxx.h"
+
+// QScreenCapture came with Qt 6.5. With an older Qt (Ubuntu 24.04 ships 6.4) the program builds
+// without it: `screen_share_supported()` says no and `ScreenIn` never starts.
+#define WHINCHAT_SCREEN_CAPTURE (QT_VERSION >= QT_VERSION_CHECK(6, 5, 0))
 
 class QAudioSink;
 class QCamera;
@@ -107,7 +113,9 @@ public:
     void end();
 
 private:
+#if WHINCHAT_SCREEN_CAPTURE
     std::unique_ptr<QScreenCapture> capture_;
+#endif
     std::unique_ptr<QMediaCaptureSession> session_;
     std::unique_ptr<QVideoSink> sink_;
     std::unique_ptr<QImage> latest_;

@@ -120,6 +120,8 @@ defined`) and the application would not run. The script therefore skips the QML 
 `qmake -query QT_VERSION` is below 6.5, with a `SKIPPED` line, a warning and a line in the
 job summary (`QML_FORCE=1` runs them anyway). On Ubuntu 24.04 use the Flatpak or a newer Qt.
 This is a finding about the product's minimum, not about the job; the README says Qt 6.5.
+Screen sharing needs `QScreenCapture` (Qt 6.5) as well: with an older Qt, `cpp/call_devices.cpp`
+is built without it and reports screen sharing as unavailable, so the workspace still builds.
 
 ### Container notes
 

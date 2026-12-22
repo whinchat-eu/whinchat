@@ -24,6 +24,8 @@ in this page was run against a real portal (see "What needs a human test").
    with `org.freedesktop.portal.Desktop`: `CreateSession`, `SelectSources`, `Start`,
    `OpenPipeWireRemote`, and then reads the PipeWire stream. The desktop shows **its own dialog**:
    a monitor or a window, chosen by the person.
+   `QScreenCapture` needs Qt 6.5: a build with an older Qt has no screen capture and says that
+   sharing is not supported, as on X11.
 3. While that dialog is open the call window says *Choose what to share in the system dialog.
    Nothing is shared yet.* with a *Cancel* button. No picture is read and nothing is sent.
 4. When the person has chosen, pictures flow, and only then the row is `sharing`. The banner
