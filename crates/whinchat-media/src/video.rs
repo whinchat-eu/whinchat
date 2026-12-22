@@ -258,6 +258,8 @@ pub struct VideoSender {
     key_wanted: bool,
     /// Frames not sent because the budget is too small (video drops first).
     pub starved: u64,
+    /// Pictures the codec failed on (dropped; the call goes on).
+    pub failed: u64,
     pub keyframes: u64,
 }
 
@@ -294,6 +296,7 @@ impl VideoSender {
             last_pts: None,
             key_wanted: false,
             starved: 0,
+            failed: 0,
             keyframes: 0,
         }
     }
@@ -366,7 +369,12 @@ impl VideoSender {
         if !fits {
             let config = EncoderConfig::new(ow, oh, MAX_SEND_FPS as u32, bps)
                 .with_keyframe_interval(Some(KEYFRAME_EVERY));
-            self.encoder = Some(Encoder::new(config).map_err(|_| MediaError::Engine)?);
+            // A failure of the codec loses this picture, never the call (the voice goes on).
+            let Ok(encoder) = Encoder::new(config) else {
+                self.failed += 1;
+                return Ok(None);
+            };
+            self.encoder = Some(encoder);
             self.rate_bps = bps;
         }
         let Some(encoder) = self.encoder.as_mut() else {
@@ -384,7 +392,11 @@ impl VideoSender {
             let mut out = Vec::with_capacity((ow * oh * 3 / 2) as usize);
             vp8_encoder::scale_i420(&picture, ow, oh, &mut out);
             scaled = out;
-            Picture::from_i420(&scaled, ow, oh).ok_or(MediaError::Engine)?
+            let Some(p) = Picture::from_i420(&scaled, ow, oh) else {
+                self.failed += 1;
+                return Ok(None);
+            };
+            p
         };
         let force = std::mem::take(&mut self.key_wanted) || switched;
         match encoder.encode(&picture, force) {
@@ -404,7 +416,11 @@ impl VideoSender {
                 self.key_wanted |= force;
                 Ok(None)
             }
-            Err(_) => Err(MediaError::Engine),
+            Err(_) => {
+                self.failed += 1;
+                self.key_wanted = true;
+                Ok(None)
+            }
         }
     }
 

@@ -338,7 +338,8 @@ async fn two_processes(kind: CallKind) {
                         .map(|b| i16::from_le_bytes(*b)),
                 ),
                 FrameData::Video { width, height, .. } => {
-                    assert_eq!((width, height), (320, 240));
+                    // Full size, or smaller when the estimate says so (half, a quarter).
+                    assert!([320, 160, 80].contains(&width) && width * 3 == height * 4);
                     pictures[who] += 1;
                 }
             },

@@ -215,6 +215,19 @@ impl WebRtcEngine {
         })
     }
 
+    /// Test hook: sends `data` as one VP8 frame as it is, without the encoder, the way a hostile
+    /// peer could (the tests of the receiving side). Not reachable over the pipe.
+    pub fn send_raw_video(&mut self, session: SessionId, data: Vec<u8>, now: Instant) -> bool {
+        let out = &mut self.out;
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return false;
+        };
+        s.video_pts = s.video_pts.saturating_add(33_333);
+        let sent = Self::write_video(s, now, s.video_pts, data);
+        Self::pump(out, session, s, now);
+        sent
+    }
+
     fn sess(&mut self, session: SessionId) -> Result<&mut Sess, MediaError> {
         self.sessions
             .get_mut(&session)

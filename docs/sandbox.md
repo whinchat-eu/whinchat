@@ -239,6 +239,12 @@ proxy and deny rules, and passes opaque datagrams over the pipe, so the process'
 kernels up to ABI 8, which is why seccomp is what enforces this. The tests start the real program
 under the real sandbox and read `Seccomp: 2` and `NoNewPrivs: 1` from `/proc`.
 
+The VP8 codec of video calls (`docs/video-codec.md`) runs in this process and needed nothing new:
+pure Rust computation on the heap, no thread, no file, no executable mapping (so a rule that
+forbids `PROT_EXEC` after start holds for it). The test
+`two_real_processes_carry_video_under_the_sandbox` sends pictures both ways between two real
+processes under this filter.
+
 ## The decoder process
 
 `whinchat-decoder` decodes what the network sends and the interface should not

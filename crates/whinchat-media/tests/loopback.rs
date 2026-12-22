@@ -1106,8 +1106,9 @@ fn the_video_rate_follows_a_narrow_link_and_the_audio_goes_on() {
     for who in 0..2 {
         let v = h.video(who);
         let (rate, _, _) = v.encoder.expect("the encoder runs");
+        // The estimate probes a little above the link now and then: within a fifth of it.
         assert!(
-            v.budget_bps < 400_000 && rate < 400_000,
+            v.budget_bps < 480_000 && rate < 480_000,
             "side {who}: {v:?}"
         );
         let tail = &h.sides[who].got[h.sides[who].got.len() - 5 * 48_000..];
@@ -1127,7 +1128,69 @@ fn the_video_rate_grows_on_a_wide_link() {
     let start = h.video(0).budget_bps;
     h.run(Duration::from_secs(15));
     let v = h.video(0);
-    assert!(v.budget_bps > start, "{start} -> {v:?}");
+    // Measured: about 1.7 Mbit/s after 15 s, the encoder at its camera ceiling of 1.5 Mbit/s.
+    assert!(v.budget_bps > 1_000_000, "{start} -> {v:?}");
+}
+
+/// A peer that sends hostile VP8 frames through a working SRTP session: str0m's packetizer and
+/// depacketizer carry them, our checks and the decoder meet them. Nothing breaks, the voice goes
+/// on, the bad frames are counted and answered with keyframe requests, and good pictures that
+/// follow are shown.
+#[test]
+fn hostile_video_from_the_peer_is_refused_and_the_call_goes_on() {
+    let mut h = video_call(67, 320, 240);
+    h.run(Duration::from_secs(1));
+    let mut rng = Rng(99);
+    let mut huge_key = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
+    huge_key.extend(rng.bytes(3000));
+    let mut square = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x07, 0x80, 0x07];
+    square.extend(rng.bytes(3000));
+    let mut garbage_key = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00];
+    garbage_key.extend(rng.bytes(20_000));
+    let hostile: Vec<Vec<u8>> = vec![
+        huge_key,
+        square,
+        garbage_key,
+        rng.bytes(5),
+        rng.bytes(1),
+        vec![0xff; 600 * 1024],
+        rng.bytes(1400),
+    ];
+    // Side 1's camera stops (what its send queue holds arrives first); it sends only what the
+    // test makes.
+    h.sides[1].feeds.clear();
+    h.run(Duration::from_millis(800));
+    let shown = h.sides[0].pictures.len();
+    let dropped_before = h.stats(0).frames_dropped;
+    for (i, f) in hostile.into_iter().enumerate() {
+        let now = h.now;
+        let sent = h.sides[1].server.engine_mut().send_raw_video(S, f, now);
+        assert!(sent || i == 5, "frame {i} was not written");
+        let events = h.sides[1].server.tick(now);
+        h.pump.extend(events.into_iter().map(|e| (1, e)));
+        h.settle();
+        h.run(Duration::from_millis(40));
+    }
+    h.run(Duration::from_secs(1));
+    assert!(h.sides[0].errors.is_empty(), "{:?}", h.sides[0].errors);
+    assert_eq!(h.sides[0].states.last(), Some(&MediaState::Connected));
+    // Random tokens behind a keyframe header of an allowed size are a picture of noise (a VP8
+    // decoder takes any bits there); nothing of another size, and not more than the frames sent.
+    let noise = &h.sides[0].pictures[shown..];
+    assert!(
+        noise.len() <= 2,
+        "{} pictures from 7 hostile frames",
+        noise.len()
+    );
+    assert!(noise.iter().all(|p| (p.1, p.2) == (320, 240)), "{noise:?}");
+    assert!(h.stats(0).frames_dropped > dropped_before);
+    // The real camera again: side 0 asked for a keyframe, gets one, and shows pictures.
+    let keys = h.video(1).keyframes;
+    h.sides[1].feeds = vec![(Track::Camera, 320, 240)];
+    h.run(Duration::from_secs(2));
+    assert!(h.video(1).keyframes > keys);
+    assert!(pictures_since(&h, 0, h.now - Duration::from_secs(1)).len() >= 15);
+    assert_tone(&h, 0, 2.0, 0.85);
 }
 
 #[test]
