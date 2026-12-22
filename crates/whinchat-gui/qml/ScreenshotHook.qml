@@ -180,7 +180,8 @@ Item {
     // voice message and an "@ me", c2 a poll, c4 a thread).
     // Which conversation a view needs when none was chosen.
     readonly property var viewChats: ({ errorDemo: "c1", formatBar: "c1", pollCreate: "c2", pinned: "c1", thread: "c4", chatThread: "c4", pollCard: "c2", threadCard: "c4", mentions: "c1",
-        voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1", messageList: "c1", messageMenu: "c1", reply: "c1", emoji: "c1", mention: "c1" })
+        voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1", messageList: "c1", messageMenu: "c1", reply: "c1", emoji: "c1", mention: "c1",
+        callActive: "c1", callSharing: "c1" })
     // The texts of the pictures, per language (the demo data itself is English and German).
     readonly property var shotTexts: ({
         en: { draft: "**Release** moves to <u>Friday</u>, ~~Thursday~~ is out.\n- tag the build\n- {color:green}announce{/color} it",
