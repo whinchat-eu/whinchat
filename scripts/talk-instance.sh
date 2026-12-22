@@ -188,6 +188,9 @@ provision() {
   fi
   occ app:enable spreed >/dev/null 2>&1 || true
   log "Talk version $(occ app:list --output=json | jq -r '.enabled.spreed')"
+  # Without this Talk hands out its default STUN server (stun.nextcloud.com) to every call: a
+  # test call would contact a real service. Set after the app store install, which needs it.
+  occ config:system:set has_internet_connection --type=boolean --value=false >/dev/null
 
   for u in $TALK_USERS; do
     U=$(upper "$u"); eval "pw=\$PW_$U"

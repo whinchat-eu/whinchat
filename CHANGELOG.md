@@ -427,6 +427,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Talk group calls through a real signaling server (2.2) and Janus (1.4), found with the new local
+  test setup (`scripts/hpb-instance.sh`, `CALL_HPB=1 sh scripts/call-integration.sh`): the media
+  engine never started its connectivity checks toward an ICE-lite peer such as Janus, so no
+  session connected; participants who joined after this side were never received (the in-call
+  update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
+  were played one after the other as one stream of twice the length instead of mixed; and the
+  candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
+  Janus and browsers drop.
+
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 
 - Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.

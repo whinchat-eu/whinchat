@@ -659,13 +659,7 @@ impl Rig {
     /// What `listener` hears while `secs` pass: the share of the energy that is the 440 Hz tone
     /// (1.0 is a pure tone, 0 is silence or noise), the level, and the samples that came.
     async fn hear(&self, listener: &Side, secs: f64) -> Heard {
-        let probe = &listener.probe;
-        let before = probe.written();
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        let n = usize::try_from(probe.written() - before).unwrap();
-        let played = probe.played();
-        let take = n.min(played.len());
-        Heard::of(&played[played.len() - take..], secs)
+        Self::hear_on(listener, secs).await
     }
 
     /// Ends the call from `a` and checks that both sides end with a hangup and hold nothing.
@@ -1141,6 +1135,31 @@ async fn a_killed_media_process_ends_the_call_with_a_reason_and_leaks_nothing() 
 
 // ---- Nextcloud Talk ----
 
+/// A core with the real Talk backend (not signed in yet).
+fn talk_side(
+    name: &str,
+    ti: &super::talk::Instance,
+    user: &str,
+    exe: &Path,
+    seed: u64,
+    turn_port: u16,
+) -> Side {
+    let ca = ti.ca.clone();
+    start_side(name, user, exe, seed, turn_port, move |config, dir| {
+        let talk = Arc::new(
+            whinchat_backend_selfhosted::test_support::TestFactory::new(
+                dir.join("talk"),
+                Some(&ca),
+            )
+            .unwrap(),
+        );
+        config.factories = vec![talk.clone()];
+        config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
+            (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
+        }));
+    })
+}
+
 /// Two cores with the real Talk backend, signed in as alice and bob to the local Nextcloud
 /// (`scripts/talk-instance.sh`, with the Talk app installed from the app store),
 /// and the one-to-one conversation of the two. The signalling is Talk's internal one (polling): the
@@ -1154,23 +1173,7 @@ async fn talk_rig(name: &str, ti: &super::talk::Instance) -> Option<Rig> {
         return None;
     };
     let seed = u64::from(std::process::id()) << 20;
-    let ca = ti.ca.clone();
-    let make = |n: &str, user: &str, seed: u64| {
-        let ca = ca.clone();
-        start_side(n, user, &exe, seed, 0, move |config, dir| {
-            let talk = Arc::new(
-                whinchat_backend_selfhosted::test_support::TestFactory::new(
-                    dir.join("talk"),
-                    Some(&ca),
-                )
-                .unwrap(),
-            );
-            config.factories = vec![talk.clone()];
-            config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
-                (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
-            }));
-        })
-    };
+    let make = |n: &str, user: &str, seed: u64| talk_side(n, ti, user, &exe, seed, 0);
     let mut a = make(&format!("{name}-a"), "alice", seed + 1);
     let mut b = make(&format!("{name}-b"), "bob", seed + 2);
     a.account = super::talk::sign_in_talk(&a.h, ti, "alice").await;
@@ -1265,4 +1268,349 @@ async fn a_talk_call_carries_a_tone_both_ways_through_internal_signaling() {
         );
     }
     r.hang_up().await;
+}
+
+// ---- Talk group calls through the signaling server (HPB) ----
+
+/// The instance of `scripts/hpb-instance.sh`: the Talk instance behind it, the port of its TURN
+/// server and the group conversation of alice, bob and carol.
+struct Hpb {
+    talk: super::talk::Instance,
+    turn_port: u16,
+    room: String,
+}
+
+fn hpb_instance() -> Option<Hpb> {
+    let found = (|| {
+        let text = std::fs::read_to_string(std::env::var_os("WHINCHAT_HPB_ENV")?).ok()?;
+        let vars: HashMap<&str, &str> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('='))
+            .collect();
+        Some(Hpb {
+            talk: super::talk::instance_at(Path::new(vars.get("WHINCHAT_TALK_ENV")?))?,
+            turn_port: vars.get("WHINCHAT_HPB_TURN_PORT")?.parse().ok()?,
+            room: (*vars.get("WHINCHAT_HPB_ROOM")?).to_string(),
+        })
+    })();
+    if found.is_none() {
+        eprintln!("skipped: no HPB test instance env file (WHINCHAT_HPB_ENV)");
+    }
+    assert!(
+        found.is_some() || !required(),
+        "the HPB test instance is required but not there"
+    );
+    found
+}
+
+/// Three cores in the group conversation, signed in as alice, bob and carol.
+struct Group {
+    sides: Vec<Side>,
+    room: String,
+}
+
+async fn group_rig(name: &str, hpb: &Hpb, hide_ip: bool) -> Option<Group> {
+    let Some(exe) = media_exe() else {
+        assert!(
+            !required(),
+            "no whinchat-media below the test binary's folder"
+        );
+        return None;
+    };
+    let seed = u64::from(std::process::id()) << 20;
+    let mut sides = Vec::new();
+    for (n, user) in ["alice", "bob", "carol"].into_iter().enumerate() {
+        let mut s = talk_side(
+            &format!("{name}-{user}"),
+            &hpb.talk,
+            user,
+            &exe,
+            seed + n as u64 + 1,
+            hpb.turn_port,
+        );
+        s.account = super::talk::sign_in_talk(&s.h, &hpb.talk, user).await;
+        sides.push(s);
+    }
+    for s in &sides {
+        let (h, account, room) = (&s.h, s.account.clone(), hpb.room.clone());
+        within(90, "the group conversation and the call capability", || {
+            h.core
+                .conversation_rows()
+                .iter()
+                .any(|c| c.account_id == account && c.conv_id == room)
+                && h.core
+                    .accounts_rows()
+                    .iter()
+                    .any(|r| r.account_id == account && r.state == "connected")
+        })
+        .await;
+        if hide_ip {
+            h.send(Command::SetCallsHideIp(true));
+        }
+    }
+    Some(Group {
+        sides,
+        room: hpb.room.clone(),
+    })
+}
+
+impl Group {
+    fn dump(&self) -> String {
+        self.sides
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}: calls {:?}, log {:?}, datagrams turn {} peer {}",
+                    s.user,
+                    s.calls(&self.room)
+                        .iter()
+                        .map(|c| (c.state, c.route, c.peers.len()))
+                        .collect::<Vec<_>>(),
+                    s.outcomes(&self.room),
+                    s.wire.to_turn.load(Ordering::Relaxed),
+                    s.wire.to_peer.load(Ordering::Relaxed),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    async fn until(&self, secs: u64, what: &str, done: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while !done(self) {
+            assert!(
+                Instant::now() < end,
+                "timeout waiting for: {what}\n{}",
+                self.dump()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Side 0 starts the call, the others answer when it rings; all are active with the other
+    /// two as participants.
+    async fn connect(&self, kind: CallKind) {
+        let a = &self.sides[0];
+        a.command(CallCommand::Start {
+            account: a.account.clone(),
+            conversation: self.room.clone(),
+            kind,
+        });
+        for s in &self.sides[1..] {
+            self.until(60, "it rings", |_| {
+                s.state(&self.room) == Some(CallState::Ringing)
+            })
+            .await;
+            let ring = s.calls(&self.room).remove(0);
+            assert!(ring.group, "{}", s.user);
+            s.command(CallCommand::Accept {
+                account: s.account.clone(),
+                call: ring.call,
+                kind,
+            });
+        }
+        self.until(60, "all three are active with two participants", |g| {
+            g.sides.iter().all(|s| {
+                s.calls(&g.room)
+                    .first()
+                    .is_some_and(|c| c.state == CallState::Active && c.peers.len() == 2)
+            })
+        })
+        .await;
+    }
+
+    /// `talker` sends the tone, the others silence; what every side hears meanwhile.
+    async fn hear_from(&self, talker: usize, secs: f64) -> Vec<Heard> {
+        for (i, s) in self.sides.iter().enumerate() {
+            tone_of(
+                s,
+                if i == talker {
+                    Signal::Tone
+                } else {
+                    Signal::Silence
+                },
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let a = Rig::hear_on(&self.sides[0], secs);
+        let b = Rig::hear_on(&self.sides[1], secs);
+        let c = Rig::hear_on(&self.sides[2], secs);
+        let (a, b, c) = tokio::join!(a, b, c);
+        let heard = vec![a, b, c];
+        eprintln!("{} talks: {heard:?}", self.sides[talker].user);
+        heard
+    }
+
+    /// The tone of `talker` reaches each of `listeners` (indices), and the talker hears silence.
+    fn assert_heard(&self, talker: usize, listeners: &[usize], heard: &[Heard]) {
+        for &l in listeners {
+            let h = heard[l];
+            let what = format!("{} to {}", self.sides[talker].user, self.sides[l].user);
+            assert!(h.tone > 0.9, "{what}: tone share {h:?}\n{}", self.dump());
+            assert!(h.rms > 3000.0, "{what}: level {h:?}");
+            assert!(h.arrived > 0.8, "{what}: arrived {h:?}");
+        }
+        let own = heard[talker];
+        assert!(
+            own.rms < 300.0,
+            "{} hears only silence while talking: {own:?}",
+            self.sides[talker].user
+        );
+    }
+
+    async fn hang_up(&self, i: usize) {
+        let s = &self.sides[i];
+        let call = s.calls(&self.room).remove(0);
+        s.command(CallCommand::Hangup {
+            account: s.account.clone(),
+            call: call.call,
+        });
+        within(30, "the call is over on this side", || {
+            s.calls(&self.room).is_empty()
+        })
+        .await;
+    }
+
+    /// Everybody hangs up; nothing is left open.
+    async fn end(&self) {
+        for i in 0..self.sides.len() {
+            if !self.sides[i].calls(&self.room).is_empty() {
+                self.hang_up(i).await;
+            }
+        }
+        for s in &self.sides {
+            within(15, "devices and sockets are closed", || {
+                !s.probe.any_open() && s.wire.open.load(Ordering::SeqCst) == 0
+            })
+            .await;
+        }
+    }
+}
+
+impl Rig {
+    /// What `listener` hears while `secs` pass (see [`Rig::hear`]).
+    async fn hear_on(listener: &Side, secs: f64) -> Heard {
+        let probe = &listener.probe;
+        let before = probe.written();
+        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+        let n = usize::try_from(probe.written() - before).unwrap();
+        let played = probe.played();
+        let take = n.min(played.len());
+        Heard::of(&played[played.len() - take..], secs)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "needs the HPB test instance (scripts/call-integration.sh with CALL_HPB=1)"]
+async fn a_talk_group_call_through_the_hpb_carries_each_voice_to_the_other_two() {
+    let Some(hpb) = hpb_instance() else {
+        return;
+    };
+    logs();
+    let Some(g) = group_rig("e2e-hpb", &hpb, false).await else {
+        return;
+    };
+    g.connect(CallKind::Audio).await;
+    for talker in 0..3 {
+        let heard = g.hear_from(talker, 4.0).await;
+        let others: Vec<usize> = (0..3).filter(|i| *i != talker).collect();
+        g.assert_heard(talker, &others, &heard);
+    }
+    // carol leaves: the other two go on, each with one participant, and still hear each other.
+    g.hang_up(2).await;
+    g.until(30, "carol is gone from the others' calls", |g| {
+        g.sides[..2].iter().all(|s| {
+            s.calls(&g.room)
+                .first()
+                .is_some_and(|c| c.state == CallState::Active && c.peers.len() == 1)
+        })
+    })
+    .await;
+    let heard = g.hear_from(0, 4.0).await;
+    g.assert_heard(0, &[1], &heard);
+    assert!(heard[2].rms < 300.0, "carol hears nothing after leaving");
+    // carol joins the running call again and hears bob.
+    let c = &g.sides[2];
+    c.command(CallCommand::Start {
+        account: c.account.clone(),
+        conversation: g.room.clone(),
+        kind: CallKind::Audio,
+    });
+    g.until(60, "carol is back and all have two participants", |g| {
+        g.sides.iter().all(|s| {
+            s.calls(&g.room)
+                .first()
+                .is_some_and(|c| c.state == CallState::Active && c.peers.len() == 2)
+        })
+    })
+    .await;
+    let heard = g.hear_from(1, 4.0).await;
+    g.assert_heard(1, &[0, 2], &heard);
+    g.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "needs the HPB test instance (scripts/call-integration.sh with CALL_HPB=1)"]
+async fn a_talk_group_call_with_hidden_addresses_goes_only_through_the_hpb_turn_server() {
+    let Some(hpb) = hpb_instance() else {
+        return;
+    };
+    logs();
+    let Some(g) = group_rig("e2e-hpb-hidden", &hpb, true).await else {
+        return;
+    };
+    g.connect(CallKind::Audio).await;
+    let heard = g.hear_from(0, 4.0).await;
+    g.assert_heard(0, &[1, 2], &heard);
+    let heard = g.hear_from(2, 4.0).await;
+    g.assert_heard(2, &[0, 1], &heard);
+    for s in &g.sides {
+        let row = s.calls(&g.room).remove(0);
+        assert!(row.hide_ip, "{}", s.user);
+        assert_eq!(row.route, CallRoute::Relayed, "{}", s.user);
+        assert_eq!(
+            s.wire.to_peer.load(Ordering::Relaxed),
+            0,
+            "{}: a datagram straight to the media server",
+            s.user
+        );
+        assert!(s.wire.to_turn.load(Ordering::Relaxed) > 400, "{}", s.user);
+    }
+    g.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "needs the HPB test instance (scripts/call-integration.sh with CALL_HPB=1)"]
+async fn a_talk_group_video_call_through_the_hpb_shows_pictures_on_every_side() {
+    let Some(hpb) = hpb_instance() else {
+        return;
+    };
+    logs();
+    let Some(g) = group_rig("e2e-hpb-video", &hpb, false).await else {
+        return;
+    };
+    g.connect(CallKind::Video).await;
+    let picture = |s: &Side| {
+        let call = s.calls(&g.room).remove(0).call;
+        s.h.core.call_frame_url(&s.account, &call)
+    };
+    g.until(40, "a picture on every side", |g| {
+        g.sides.iter().all(|s| !picture(s).is_empty())
+    })
+    .await;
+    for s in &g.sides {
+        let row = s.calls(&g.room).remove(0);
+        assert_eq!(row.kind, CallKind::Video, "{}", s.user);
+        assert_eq!(s.probe.open_now(Slot::Camera), 1, "{}", s.user);
+    }
+    // The pictures keep coming (the test pattern moves with every frame).
+    let first: Vec<String> = g.sides.iter().map(|s| picture(s)).collect();
+    g.until(15, "a newer picture on every side", |g| {
+        g.sides.iter().zip(&first).all(|(s, f)| picture(s) != *f)
+    })
+    .await;
+    let heard = g.hear_from(1, 4.0).await;
+    g.assert_heard(1, &[0, 2], &heard);
+    g.end().await;
 }

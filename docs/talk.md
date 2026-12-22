@@ -74,6 +74,13 @@ starting one in a group room is refused with `Unsupported`.
   are received per call (`MAX_PEERS`), more stay in the list without media.
 * A one-to-one call can also run through the signaling server; it then behaves like the group
   call with a single participant.
+* What a real signaling server (2.2) and Janus (1.4) do, and the client follows: the in-call
+  updates name the signaling session in `sessionId` and the Nextcloud session in
+  `nextcloudSessionId` (older servers send only the Nextcloud one; both are read); Janus runs
+  ICE-lite and never sends the first connectivity check (the media engine starts the checks
+  itself); a trickled candidate names the first media section of its connection's SDP
+  (`sdpMid`; Janus, like a browser, drops a candidate for another one). The voices of the
+  received sessions are mixed into one stream for the speaker.
 
 ## Hosts and the data sheet
 
@@ -91,15 +98,15 @@ that applies nothing is connected); the media transport itself
 
 ## Limits
 
-* **Mock only.** Everything above is tested against the mock server and a fake signaling WebSocket
-  (`calls_tests.rs`, `hpb_tests.rs`) and, for the interface, against the hub tests with the
-  synthetic media engine. No call has run against a real Talk server, a real signaling server or a
-  real TURN server; the WebRTC engine of the media program is real (str0m), but it has only run over an in-memory network.
+* **Tested against local containers, not against a browser.** Besides the mock server and a fake
+  signaling WebSocket (`calls_tests.rs`, `hpb_tests.rs`), the end-to-end tests
+  (`docs/calls.md`, "End-to-end tests") run a one-to-one call through the internal signaling of a
+  real Talk and group calls of three through a real signaling server, Janus and coturn
+  (`scripts/hpb-instance.sh`), with the real media process. Video in group calls, screen sharing
+  through the signaling server, the Talk web client and a signaling server on another host are not
+  tested.
 * **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
-  the Nextcloud app store, which needs internet; the official image does not bundle it. An
-  integration test for calls could therefore not run in the offline environment this was built
-  in. It also would need a signaling server and a TURN container to cover more than the
-  internal signaling. The mock stands in for it; the checklist of a real run is in the report.
+  the Nextcloud app store, which needs internet; the official image does not bundle it.
 * **Glare with a browser.** In a one-to-one call, Talk's web client makes the session with the
   larger session id offer. This backend lets the caller offer. If both offer, the interface
   ignores the offer of the other side while it has its own outgoing offer, so a call with a

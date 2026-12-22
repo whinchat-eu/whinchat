@@ -88,8 +88,25 @@ password for the OCS calls above).
   request, even with valid credentials, gets **429** (delay grows up to 25 s).
   Do not test bad credentials in a loop; keep it to one or two. Recover with
   `talk-instance.sh unthrottle`, or start with `TALK_BRUTEFORCE=off`.
-- Talk's own limits (message length 32000) apply; no HPB/signaling server is set
-  up, so calls are out of scope, chat and long polling work.
+- Talk's own limits (message length 32000) apply. This instance has no signaling
+  server (calls use Talk's internal signaling); `scripts/hpb-instance.sh` builds on
+  it and adds one, see below.
 - The cert expires after 14 days; `down` and `up` regenerates it.
 - Image tag is pinned in the script; bump `NEXTCLOUD_IMAGE` deliberately. Spreed
   is fetched unpinned from the app store, so its version may move.
+
+## With a signaling server (HPB)
+
+`scripts/hpb-instance.sh up|down|status|env|logs <part>` starts this instance (users alice, bob,
+carol and a group conversation "HPB Group") plus a signaling server
+(`docker.io/strukturag/nextcloud-spreed-signaling`, TLS with this instance's certificate, NATS
+built in), Janus (`docker.io/mwalbeck/janus-gateway`, videoroom plugin only, ICE-lite) and coturn,
+and points Talk at them (`config:import` through stdin: the signaling server with certificate
+check, the coturn as the only STUN and TURN server). Everything listens on 127.0.0.1 with random
+ports; Janus never gathers loopback addresses, so it runs in a network namespace of its own
+(rootless pasta) with its ports published on 127.0.0.1 and announces 192.0.2.10. The shared
+secrets are random per run and live in mode 600 files of the state directory
+(`HPB_STATE_DIR`, default `${CARGO_TARGET_DIR:-target}/hpb-instance`); `env` prints the env file
+the group call tests read (`WHINCHAT_HPB_ENV`). The images default to `latest` (tested:
+signaling server 2.2.1, Janus 1.4.5); `SIGNALING_IMAGE`, `JANUS_IMAGE` and `COTURN_IMAGE` pin
+others, and the script logs the digests it used.
