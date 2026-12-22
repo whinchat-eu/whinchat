@@ -9,6 +9,14 @@ name: Flatpak
 on:
   push:
     tags: ["v*"]
+    # A run whenever the Flatpak files change (this also makes the workflow known to GitHub
+    # before it is on the default branch).
+    branches: [main, dev, "feature/**"]
+    paths:
+      - .github/workflows/flatpak.yml
+      - packaging/flatpak/**
+      - scripts/flatpak-*.sh
+      - scripts/package-check.sh
   schedule:
     - cron: "17 4 * * 3"
   workflow_dispatch:
