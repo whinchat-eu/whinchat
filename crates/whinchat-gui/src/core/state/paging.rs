@@ -43,8 +43,10 @@ impl State {
                 .filter(|c| !seen.contains(c.id.0.as_str()))
                 .cloned()
                 .collect();
-            // Loaded further than this page: the old cursor goes on from there.
-            let more = if beyond.is_empty() {
+            // Loaded further than this page: the old cursor goes on from there (none when the
+            // pages reached the end). A longer list that did not come from pages (the cache
+            // of an offline start) goes on from this page.
+            let more = if beyond.is_empty() || (slot.more.is_none() && !slot.listed_all) {
                 page.next
             } else {
                 slot.more.clone()
@@ -64,6 +66,7 @@ impl State {
         };
         self.set_conversations(key, list);
         if let Some(s) = self.slot_mut(key) {
+            s.listed_all = more.is_none();
             s.more = more;
         }
     }

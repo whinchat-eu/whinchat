@@ -254,6 +254,8 @@ pub struct Slot {
     /// The cursor of the next page of the conversation list; `None` at its end or when the
     /// backend does not page (`state/paging.rs`).
     pub more: Option<String>,
+    /// The pages reached the end of the list (a reload of the first page keeps that).
+    pub listed_all: bool,
     /// The backend sends `Event::Unread`; then messages do not count by themselves.
     pub sends_unread: bool,
     /// The host process of the account; `None` when the backend runs in this process.
@@ -722,6 +724,7 @@ impl State {
                 conv_security: HashMap::new(),
                 conversations: Vec::new(),
                 more: None,
+                listed_all: false,
                 sends_unread: false,
                 process: None,
             },

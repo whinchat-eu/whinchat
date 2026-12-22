@@ -368,6 +368,18 @@ fn the_setup_assistant_the_help_and_a_plain_error_show_in_the_real_window() {
 }
 
 /// The detached window has the same features: thread entry and panel, pin bar, poll button.
+/// The plain demo holds every conversation: its list makes no promise of more. (At scale,
+/// `WHINCHAT_DEMO_SCALE`, the end of the list says it goes on: checked by hand, the test runs
+/// without the variable.)
+#[test]
+fn the_list_of_the_plain_demo_promises_no_more_than_there_is() {
+    let Some(r) = report(&[]) else {
+        return;
+    };
+    let main = names(&r["main"]["names"]);
+    has_not(&main, &["conversationsMore"], "plain demo");
+}
+
 #[test]
 fn the_second_window_has_threads_pins_and_polls() {
     let Some(r) = report(&["--view", "chatWindow", "--chat", "0:c1"]) else {

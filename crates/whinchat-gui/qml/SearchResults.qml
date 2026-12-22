@@ -128,13 +128,22 @@ Item {
                 Accessible.role: Accessible.Heading
                 Accessible.name: text
             }
-            Repeater {
+            // At most six rows high: the message hits below keep their room.
+            ListView {
+                id: convView
                 model: root.convHits
+                clip: true
+                spacing: 2
+                interactive: contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2))
+                ScrollBar.vertical: AppScrollBar { night: true }
                 delegate: Rectangle {
                     id: convHit
                     required property var modelData
-                    implicitHeight: Theme.px(32)
-                    Layout.fillWidth: true
+                    width: ListView.view.width
+                    height: Theme.px(32)
                     radius: Theme.radiusM
                     color: convHover.hovered ? Theme.sidebarHover : "transparent"
                     border.width: activeFocus ? 2 : 0

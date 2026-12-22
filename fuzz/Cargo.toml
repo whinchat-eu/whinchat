@@ -197,6 +197,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "conversation_page"
+path = "fuzz_targets/conversation_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "filename_sanitize"
 path = "fuzz_targets/filename_sanitize.rs"
 test = false

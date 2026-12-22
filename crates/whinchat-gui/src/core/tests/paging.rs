@@ -44,6 +44,18 @@ fn pages_add_up_and_a_reload_keeps_what_was_scrolled_to() {
     assert_eq!(s.more_cursor(&k2).as_deref(), Some("2"));
     s.drop_more_cursor(&k2);
     assert_eq!(s.accounts_with_more(), Vec::<String>::new());
+    // The cache of an offline start is longer than the first page: the pages go on from it.
+    let k3 = add(&mut s, "p3", "Demo Gamma");
+    s.set_cached_conversations(
+        &k3,
+        (0..80).map(|i| conv(&format!("o{i}"), "o", None)).collect(),
+    );
+    s.set_conversation_page(&k3, true, page(&["a", "b"], Some("2")));
+    assert_eq!(s.more_cursor(&k3).as_deref(), Some("2"));
+    // A reload after the end was reached promises nothing more.
+    s.set_conversation_page(&k3, false, page(&["c"], None));
+    s.set_conversation_page(&k3, true, page(&["a", "b"], Some("2")));
+    assert_eq!(s.more_cursor(&k3), None);
 }
 
 #[test]

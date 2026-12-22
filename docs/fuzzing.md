@@ -102,6 +102,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `trouter_frame` | Trouter socket text: `3:::` data frames (plain, object, gzip + base64 bodies, `cp`/`gp` wrappers, call events), `5:` event frames, the negotiate reply and the socket address check. |
 | `guard_target` | What the connection guard decides from an address: the connector's printed target, URLs and public IP check, scheme/host against the data sheet, the token host lists and the redirect rules. |
 | `contact_url` | Contact records and candidates, link-unfurl apps and cards, URL previews, reader text of cards, phone numbers and URL helpers. |
+| `conversation_page` | The page cursor and the title search of the conversation list (`whinchat_protocol::paging`): any cursor is a page or `InvalidInput`, a page keeps to its bound and its next cursor moves forward. |
 | `protocol_serde` | The wire types as untrusted JSON (`Event`, `Message`, `Capabilities`, `DataSheet`, accounts, conversations, security and privacy types, errors); a value that reads must write and read back the same. |
 | `gui_store` | The front end's account store file. |
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
