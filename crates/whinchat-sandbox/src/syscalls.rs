@@ -340,6 +340,23 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(DECODER);
         allow(MEDIA_EXTRA);
         allow(MEDIA_EXTRA_X86);
+        // W^X: once the filter is on, no memory becomes executable. The program and its libraries
+        // are mapped before; no part of the engine (Opus, DTLS, SRTP) generates code. A library
+        // that needs executable memory later must be documented in `docs/sandbox.md`, not let
+        // through here. (`pkey_mprotect` is not on the list; `mremap` keeps the protection.)
+        let no_exec = || {
+            vec![
+                SeccompRule::new(vec![cond(
+                    2,
+                    SeccompCmpArgLen::Dword,
+                    SeccompCmpOp::MaskedEq(libc::PROT_EXEC as u64),
+                    0,
+                )])
+                .expect("one condition"),
+            ]
+        };
+        r.insert(libc::SYS_mmap, no_exec());
+        r.insert(libc::SYS_mprotect, no_exec());
         return r;
     }
     // The plugin host is CORE without the host's file and socket calls: its
@@ -471,6 +488,11 @@ mod tests {
         ] {
             assert!(!media.contains_key(&nr), "{nr}");
         }
+        // Memory, but never executable memory.
+        for nr in [libc::SYS_mmap, libc::SYS_mprotect] {
+            assert_eq!(media[&nr].len(), 1, "{nr}");
+        }
+        assert!(!media.contains_key(&libc::SYS_pkey_mprotect));
     }
 
     #[test]

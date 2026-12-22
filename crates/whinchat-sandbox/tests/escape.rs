@@ -999,6 +999,29 @@ fn the_plugin_host_keeps_what_a_wasm_engine_needs() {
 }
 
 #[test]
+fn the_media_process_can_map_memory_but_never_executable_memory() {
+    if !can(
+        "the_media_process_can_map_memory_but_never_executable_memory",
+        1,
+    ) {
+        return;
+    }
+    let w = World::new("media-wx");
+    let m = |action: &str, arg: &str| w.run("media", "enforce", action, arg, &[]);
+    // Memory for buffers is fine (also beyond the allocator's mmap threshold).
+    m("alloc", "1048576").allowed();
+    m("alloc", "67108864").allowed();
+    // Executable memory is not: neither made executable afterwards nor mapped so at once.
+    m("jit", "").killed();
+    m("mmap-exec", "").killed();
+    // Without the sandbox both work: it is the filter that stops them.
+    for action in ["jit", "mmap-exec"] {
+        let c = w.run("media", "off", action, "", &[]);
+        assert!(c.stdout.contains("ALLOWED"), "{action}: {c:?}");
+    }
+}
+
+#[test]
 fn the_plugin_hosts_landlock_rules_alone_refuse_files_and_network() {
     if !can(
         "the_plugin_hosts_landlock_rules_alone_refuse_files_and_network",

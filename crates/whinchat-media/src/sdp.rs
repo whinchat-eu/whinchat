@@ -305,8 +305,52 @@ pub fn validate_sdp(text: &str) -> Result<SdpInfo, SdpError> {
     {
         return Err(SdpError::MissingFingerprint);
     }
-    info.sanitized = out;
+    info.sanitized = if info.application > 0 {
+        reject_data_channels(&out)
+    } else {
+        out
+    };
     Ok(info)
+}
+
+/// Data channels (`m=application`) are refused: the engine carries none, so SCTP is never parsed
+/// for a peer. The section stays (an answer keeps the media lines of the offer) with port 0,
+/// which rejects it, and its `mid` leaves the BUNDLE group (RFC 8843, section 7.3.3).
+fn reject_data_channels(sdp: &str) -> String {
+    let lines: Vec<&str> = sdp.split("\r\n").filter(|l| !l.is_empty()).collect();
+    let mut rejected: Vec<&str> = Vec::new();
+    let mut in_app = false;
+    for l in &lines {
+        if l.starts_with("m=") {
+            in_app = l.starts_with("m=application ");
+        } else if in_app && let Some(mid) = l.strip_prefix("a=mid:") {
+            rejected.push(mid);
+        }
+    }
+    let mut out = String::with_capacity(sdp.len());
+    for l in lines {
+        if let Some(rest) = l.strip_prefix("m=application ") {
+            // (The validator checked the port; the rest is the protocol and the formats.)
+            let tail = rest.split_once(' ').map_or("", |(_, t)| t);
+            out.push_str("m=application 0 ");
+            out.push_str(tail);
+        } else if let Some(group) = l
+            .strip_prefix("a=group:BUNDLE")
+            .filter(|g| g.is_empty() || g.starts_with(' '))
+        {
+            out.push_str("a=group:BUNDLE");
+            for mid in group.split(' ').filter(|m| !m.is_empty()) {
+                if !rejected.contains(&mid) {
+                    out.push(' ');
+                    out.push_str(mid);
+                }
+            }
+        } else {
+            out.push_str(l);
+        }
+        out.push_str("\r\n");
+    }
+    out
 }
 
 /// The kinds of candidate (RFC 8839).
@@ -331,6 +375,91 @@ pub enum CandidateError {
     ForbiddenAddress,
 }
 
+/// A media section that was rejected (a data channel, `m=application` with port 0): it is not
+/// given to the engine, and goes back into the engine's answer at its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejected {
+    /// The index of the section among the media sections.
+    pub index: usize,
+    /// Its media line.
+    pub media: String,
+    pub mid: Option<String>,
+}
+
+/// Takes the rejected data-channel sections out of a sanitized SDP. The engine (str0m) would set
+/// up SCTP for an application section even with port 0; without the section it never does.
+#[must_use]
+pub fn split_rejected(sdp: &str) -> (String, Vec<Rejected>) {
+    let mut out = String::with_capacity(sdp.len());
+    let mut rejected = Vec::new();
+    let mut index = None::<usize>;
+    let mut skip = false;
+    for line in sdp.split_inclusive('\n') {
+        let bare = line.trim_end();
+        if bare.starts_with("m=") {
+            let i = index.map_or(0, |i| i + 1);
+            index = Some(i);
+            skip = bare.starts_with("m=application 0 ");
+            if skip {
+                rejected.push(Rejected {
+                    index: i,
+                    media: bare.to_string(),
+                    mid: None,
+                });
+            }
+        } else if skip {
+            if let (Some(mid), Some(r)) = (bare.strip_prefix("a=mid:"), rejected.last_mut()) {
+                r.mid = Some(mid.to_string());
+            }
+        }
+        if !skip {
+            out.push_str(line);
+        }
+    }
+    (out, rejected)
+}
+
+/// Puts rejected sections back into an SDP of the engine, each at its index, with port 0 (and
+/// the fingerprint of the SDP, so the text stays valid for [`validate_sdp`]).
+#[must_use]
+pub fn reinsert_rejected(sdp: &str, rejected: &[Rejected]) -> String {
+    if rejected.is_empty() {
+        return sdp.to_string();
+    }
+    let fingerprint = sdp
+        .lines()
+        .map(str::trim_end)
+        .find(|l| l.starts_with("a=fingerprint:"));
+    let section = |r: &Rejected| {
+        let mut t = format!("{}\r\nc=IN IP4 0.0.0.0\r\n", r.media);
+        if let Some(mid) = &r.mid {
+            t.push_str(&format!("a=mid:{mid}\r\n"));
+        }
+        if let Some(f) = fingerprint {
+            t.push_str(f);
+            t.push_str("\r\n");
+        }
+        t
+    };
+    let mut out = String::with_capacity(sdp.len() + 128 * rejected.len());
+    let mut next = 0usize; // the index of the next section in the output
+    let mut pending = rejected.iter().peekable();
+    for line in sdp.split_inclusive('\n') {
+        if line.starts_with("m=") {
+            while let Some(r) = pending.next_if(|r| r.index <= next) {
+                out.push_str(&section(r));
+                next += 1;
+            }
+            next += 1;
+        }
+        out.push_str(line);
+    }
+    for r in pending {
+        out.push_str(&section(r));
+    }
+    out
+}
+
 /// A candidate that passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -343,9 +472,33 @@ pub struct Candidate {
     pub line: String,
 }
 
-/// Whether this device may send packets to `addr`.
+/// Addresses of the metadata and host services of cloud platforms: they answer anyone on the
+/// machine and may hand out credentials. Never a candidate, in any direction.
+const METADATA: &[IpAddr] = &[
+    // AWS, Azure, GCP, OpenStack and most others (also link-local, named for clarity)
+    IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+    // AWS ECS task metadata
+    IpAddr::V4(Ipv4Addr::new(169, 254, 170, 2)),
+    // Alibaba Cloud
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    // Oracle Cloud
+    IpAddr::V4(Ipv4Addr::new(192, 0, 0, 192)),
+    // Azure host services (wire server); a public-looking address
+    IpAddr::V4(Ipv4Addr::new(168, 63, 129, 16)),
+    // AWS (IPv6)
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    // GCP (IPv6)
+    IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+];
+
+/// Whether this device may send packets to `addr` (or announce it as its own): never to
+/// loopback, link-local, unspecified, multicast, broadcast, "this network" or a cloud metadata
+/// service, also not written as an IPv4-mapped or NAT64 address.
 #[must_use]
 pub fn address_is_allowed(addr: IpAddr) -> bool {
+    if METADATA.contains(&addr) {
+        return false;
+    }
     match addr {
         IpAddr::V4(a) => {
             !(a.is_unspecified()
@@ -359,12 +512,35 @@ pub fn address_is_allowed(addr: IpAddr) -> bool {
             if let Some(v4) = a.to_ipv4_mapped() {
                 return address_is_allowed(IpAddr::V4(v4));
             }
+            let s = a.segments();
+            // NAT64 (64:ff9b::/96): the IPv4 address inside decides.
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [.., a0, a1, a2, a3] = a.octets();
+                return address_is_allowed(IpAddr::V4(Ipv4Addr::new(a0, a1, a2, a3)));
+            }
             !(a.is_unspecified()
                 || a.is_loopback()
                 || a.is_multicast()
                 // fe80::/10
-                || (a.segments()[0] & 0xffc0) == 0xfe80)
+                || (s[0] & 0xffc0) == 0xfe80)
         }
+    }
+}
+
+/// A private network: RFC 1918, the shared address space of carrier NAT (100.64.0.0/10) and
+/// unique-local IPv6 (fc00::/7), also written as an IPv4-mapped address. A peer there is on the
+/// same network as this device, or claims to be.
+#[must_use]
+pub fn address_is_private(addr: IpAddr) -> bool {
+    match addr.to_canonical() {
+        IpAddr::V4(a) => {
+            let [o0, o1, ..] = a.octets();
+            o0 == 10
+                || (o0 == 172 && (16..32).contains(&o1))
+                || (o0 == 192 && o1 == 168)
+                || (o0 == 100 && (64..128).contains(&o1))
+        }
+        IpAddr::V6(a) => a.segments()[0] & 0xfe00 == 0xfc00,
     }
 }
 
@@ -498,6 +674,133 @@ mod tests {
         // LF only is accepted and comes out as CRLF.
         let lf = offer().replace("\r\n", "\n");
         assert_eq!(validate_sdp(&lf).unwrap().sanitized, offer());
+    }
+
+    #[test]
+    fn metadata_services_and_hidden_loopbacks_are_never_allowed() {
+        for bad in [
+            "169.254.169.254",
+            "169.254.170.2",
+            "100.100.100.200",
+            "192.0.0.192",
+            "168.63.129.16",
+            "fd00:ec2::254",
+            "fd20:ce::254",
+            "::ffff:169.254.169.254",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::a9fe:a9fe",
+            "::ffff:127.0.0.1",
+            "255.255.255.255",
+            "0.1.2.3",
+            "::",
+            "fe80::1",
+            "ff02::1",
+        ] {
+            let ip: IpAddr = bad.parse().unwrap();
+            assert!(!address_is_allowed(ip), "{bad}");
+            let line = format!("candidate:1 1 udp 1 {bad} 5000 typ host");
+            assert_eq!(
+                validate_candidate(&line).map(|c| c.addr),
+                Err(CandidateError::ForbiddenAddress),
+                "{bad}"
+            );
+        }
+        for good in [
+            "93.184.216.34",
+            "10.0.0.1",
+            "fd12::1",
+            "100.64.0.1",
+            "64:ff9b::5db8:d822",
+        ] {
+            assert!(address_is_allowed(good.parse().unwrap()), "{good}");
+        }
+    }
+
+    #[test]
+    fn private_networks() {
+        for p in [
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.0.1",
+            "100.64.0.1",
+            "100.127.255.255",
+            "fc00::1",
+            "fd12:3456::1",
+            "::ffff:192.168.1.1",
+        ] {
+            assert!(address_is_private(p.parse().unwrap()), "{p}");
+        }
+        for p in [
+            "172.32.0.1",
+            "100.128.0.1",
+            "93.184.216.34",
+            "192.0.2.10",
+            "2001:db8::1",
+            "fe80::1",
+        ] {
+            assert!(!address_is_private(p.parse().unwrap()), "{p}");
+        }
+    }
+
+    #[test]
+    fn rejected_sections_leave_and_come_back_at_their_place() {
+        let text = offer().replace("a=group:BUNDLE 0 1", "a=group:BUNDLE 9 0 1").replacen(
+            "m=audio",
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:9\r\na=sctp-port:5000\r\nm=audio",
+            1,
+        );
+        let info = validate_sdp(&text).unwrap();
+        let (engine, rejected) = split_rejected(&info.sanitized);
+        assert_eq!(
+            rejected,
+            [Rejected {
+                index: 0,
+                media: "m=application 0 UDP/DTLS/SCTP webrtc-datachannel".into(),
+                mid: Some("9".into())
+            }]
+        );
+        assert!(!engine.contains("m=application") && !engine.contains("sctp-port"));
+        assert!(engine.contains("a=group:BUNDLE 0 1\r\n"));
+        // Back in the answer as the first section, and the text is still valid.
+        let back = reinsert_rejected(&engine, &rejected);
+        let first = back.lines().find(|l| l.starts_with("m=")).unwrap();
+        assert_eq!(first, "m=application 0 UDP/DTLS/SCTP webrtc-datachannel");
+        assert!(validate_sdp(&back).is_ok(), "{back}");
+        assert_eq!(back.matches("m=").count(), 3);
+        // At the end, too.
+        let r = Rejected {
+            index: 2,
+            ..rejected[0].clone()
+        };
+        let back = reinsert_rejected(&engine, std::slice::from_ref(&r));
+        assert!(
+            back.trim_end().ends_with(&format!("a=mid:9\r\n{FP}")),
+            "{back}"
+        );
+        assert_eq!(reinsert_rejected(&engine, &[]), engine);
+    }
+
+    #[test]
+    fn data_channels_are_rejected_but_keep_their_place() {
+        let text = offer().replace("a=group:BUNDLE 0 1", "a=group:BUNDLE 0 1 2")
+            + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:2\r\na=sctp-port:5000\r\n";
+        let info = validate_sdp(&text).unwrap();
+        assert_eq!(info.application, 1);
+        assert!(
+            info.sanitized
+                .contains("\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n"),
+            "{}",
+            info.sanitized
+        );
+        assert!(info.sanitized.contains("a=group:BUNDLE 0 1\r\n"));
+        // Still a fixed point.
+        assert_eq!(
+            validate_sdp(&info.sanitized).unwrap().sanitized,
+            info.sanitized
+        );
+        // Without a data channel nothing changes.
+        assert_eq!(validate_sdp(&offer()).unwrap().sanitized, offer());
     }
 
     #[test]
