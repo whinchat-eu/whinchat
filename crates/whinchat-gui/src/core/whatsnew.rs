@@ -1,8 +1,20 @@
-//! The "What's new" list of the help dialog. The text is `data/whatsnew.md`, built into the
-//! program: nothing is read from the disk or the network. Lines that start with `- ` are the
-//! items; everything else is a note for the people who maintain the file.
+//! The "What's new" list of the help dialog. The text is `data/whatsnew.md` (English) with
+//! `whatsnew.de.md` and `whatsnew.fr.md`, built into the program: nothing is read from the disk or
+//! the network. Lines that start with `- ` are the items; everything else is a note for the
+//! people who maintain the files. The three files keep the same lines in the same order.
 
 const TEXT: &str = include_str!("../../data/whatsnew.md");
+const TEXT_DE: &str = include_str!("../../data/whatsnew.de.md");
+const TEXT_FR: &str = include_str!("../../data/whatsnew.fr.md");
+
+/// The file of a language (English for any other).
+fn text_for(language: &str) -> &'static str {
+    match language {
+        "de" => TEXT_DE,
+        "fr" => TEXT_FR,
+        _ => TEXT,
+    }
+}
 
 /// At most this many items are shown, and each is cut to the length.
 const MAX_ITEMS: usize = 20;
@@ -18,9 +30,9 @@ fn items_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The built-in list, as a JSON array of strings.
-pub fn json() -> String {
-    serde_json::to_string(&items_of(TEXT)).unwrap_or_else(|_| "[]".into())
+/// The built-in list in `language`, as a JSON array of strings.
+pub fn json(language: &str) -> String {
+    serde_json::to_string(&items_of(text_for(language))).unwrap_or_else(|_| "[]".into())
 }
 
 #[cfg(test)]
@@ -29,8 +41,24 @@ mod tests {
 
     #[test]
     fn the_built_in_list_is_short_plain_and_not_empty() {
-        let raw: Vec<&str> = TEXT.lines().filter(|l| l.starts_with("- ")).collect();
-        let items = items_of(TEXT);
+        for language in ["en", "de", "fr"] {
+            list_is_short_plain_and_not_empty(text_for(language));
+        }
+    }
+
+    #[test]
+    fn every_language_has_the_same_number_of_items() {
+        let n = items_of(TEXT).len();
+        assert_eq!(items_of(TEXT_DE).len(), n);
+        assert_eq!(items_of(TEXT_FR).len(), n);
+        assert_ne!(items_of(TEXT_DE), items_of(TEXT), "the German list is translated");
+        assert_ne!(items_of(TEXT_FR), items_of(TEXT), "the French list is translated");
+        assert_eq!(text_for("sv"), TEXT, "any other language shows the English list");
+    }
+
+    fn list_is_short_plain_and_not_empty(text: &str) {
+        let raw: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+        let items = items_of(text);
         assert!((5..=MAX_ITEMS).contains(&items.len()), "{}", items.len());
         assert_eq!(raw.len(), items.len(), "no item is dropped");
         for (line, item) in raw.iter().zip(&items) {
@@ -56,7 +84,7 @@ mod tests {
 
     #[test]
     fn json_is_an_array_of_strings() {
-        let v: serde_json::Value = serde_json::from_str(&json()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json("de")).unwrap();
         assert!(
             v.as_array()
                 .unwrap()
