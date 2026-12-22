@@ -82,9 +82,16 @@ impl Inner {
     }
 
     pub async fn conversations(&self, limit: usize) -> Result<Vec<Conversation>> {
+        let mut rooms = self.all_conversations().await?;
+        rooms.truncate(limit);
+        Ok(rooms)
+    }
+
+    /// Every room, newest first. Talk lists them all in one answer: the pages of
+    /// `conversations_page` and the title search are cut out of it (one request each).
+    pub async fn all_conversations(&self) -> Result<Vec<Conversation>> {
         let mut rooms = self.rooms().await?;
         rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
-        rooms.truncate(limit);
         Ok(rooms.iter().map(conversation_from).collect())
     }
 

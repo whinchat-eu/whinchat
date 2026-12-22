@@ -18,10 +18,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId, EndToEndInfo,
-    Error, ErrorKind, Event, Message, MessageId, MuteSetting, OutgoingMessage, Presence,
-    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInOutcome, SignInPrompt, TransportInfo, Verification, privacy::feature,
+    Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId,
+    ConversationPage, EndToEndInfo, Error, ErrorKind, Event, Message, MessageId, MuteSetting,
+    OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
+    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, TransportInfo, Verification,
+    privacy::feature,
 };
 
 use crate::decode::{self, AuthState, kind, num};
@@ -46,6 +47,10 @@ const MAX_TEXT_CHARS: usize = 4096;
 
 /// The most chats read in one call.
 const MAX_CHATS: usize = 200;
+/// The most chats the pages of the chat list reach.
+const MAX_PAGED_CHATS: usize = 10_000;
+/// The longest title query sent to the service.
+const MAX_QUERY: usize = 200;
 
 /// The most messages read in one call.
 const MAX_MESSAGES: usize = 200;
@@ -1042,6 +1047,82 @@ impl Core {
         let list = self
             .call(json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
             .await?;
+        self.chats_of(&list).await
+    }
+
+    /// One page of the main chat list. TDLib hands out the first `n` chats it has loaded
+    /// (`getChats`) and loads the next ones on request (`loadChats`, which keeps to the
+    /// service's limits): a page at offset `o` loads up to `o + limit` and cuts from there.
+    /// The cursor is the offset.
+    pub async fn conversations_page(
+        self: &Arc<Self>,
+        account: &AccountId,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<ConversationPage> {
+        self.ready(account).await?;
+        let limit = limit.clamp(1, MAX_CHATS);
+        // The cursor check of the protocol (offset text) with an empty list: only the offset.
+        let start = match cursor {
+            None => 0,
+            Some(c) => c
+                .parse::<usize>()
+                .ok()
+                .filter(|o| c.bytes().all(|b| b.is_ascii_digit()) && *o <= MAX_PAGED_CHATS)
+                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "not a page cursor"))?,
+        };
+        let want = (start + limit).min(MAX_PAGED_CHATS);
+        // (404: every chat is loaded already.)
+        match self
+            .call(json!({"@type": "loadChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
+            .await
+        {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let list = self
+            .call(
+                json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": want}),
+            )
+            .await?;
+        let ids: Vec<i64> = list["chat_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(num)
+            .collect();
+        let got = ids.len();
+        let page = json!({"chat_ids": ids.into_iter().skip(start).collect::<Vec<_>>()});
+        let conversations = self.chats_of(&page).await?;
+        // Full: there may be more (TDLib loads them on the next call); short: the end.
+        let next = (got >= want && want < MAX_PAGED_CHATS).then(|| want.to_string());
+        Ok(ConversationPage {
+            conversations,
+            next,
+        })
+    }
+
+    /// The chats whose title matches `query`, found by the service among the account's chats
+    /// (`searchChatsOnServer`; the query goes to Telegram).
+    pub async fn search_conversations(
+        self: &Arc<Self>,
+        account: &AccountId,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Conversation>> {
+        self.ready(account).await?;
+        let query: String = query.chars().take(MAX_QUERY).collect();
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = self
+            .call(json!({"@type": "searchChatsOnServer", "query": query, "limit": limit.clamp(1, MAX_CHATS)}))
+            .await?;
+        self.chats_of(&list).await
+    }
+
+    /// The chats a `chats` object names, decoded (`getChat` for those not known yet).
+    async fn chats_of(self: &Arc<Self>, list: &Value) -> Result<Vec<Conversation>> {
         let mut out = Vec::new();
         for id in list["chat_ids"]
             .as_array()

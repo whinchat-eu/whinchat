@@ -46,6 +46,8 @@ const MAX_TEXT_BYTES: usize = 32 * 1024;
 const SYNC_WAIT: Duration = Duration::from_secs(60);
 /// The most rooms looked at for the list of conversations.
 const MAX_ROOMS: usize = 500;
+/// The most rooms the pages of the conversation list cover.
+const MAX_PAGED_ROOMS: usize = 5_000;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
 
@@ -253,19 +255,46 @@ impl Inner {
         s: &Session,
         limit: usize,
     ) -> Result<Vec<Conversation>> {
+        self.rooms_listed(client, s, limit, MAX_ROOMS).await
+    }
+
+    /// Every joined room (at most `MAX_PAGED_ROOMS`), newest first: the pages of
+    /// `conversations_page` and the title search are cut out of the local store's list, which
+    /// sync keeps; listing them sends no request.
+    pub async fn all_conversations(
+        self: &Arc<Self>,
+        client: &Client,
+        s: &Session,
+    ) -> Result<Vec<Conversation>> {
+        self.rooms_listed(client, s, usize::MAX, MAX_PAGED_ROOMS)
+            .await
+    }
+
+    async fn rooms_listed(
+        self: &Arc<Self>,
+        client: &Client,
+        s: &Session,
+        limit: usize,
+        max_rooms: usize,
+    ) -> Result<Vec<Conversation>> {
         self.ensure_synced(client, &s.user).await?;
         // (A space is not a conversation: it is listed by `list_spaces`.)
         let rooms: Vec<Room> = client
             .joined_rooms()
             .into_iter()
             .filter(|r| !r.is_space())
-            .take(MAX_ROOMS)
+            .take(max_rooms)
             .collect();
-        let list = futures::stream::iter(rooms)
-            .map(|room| async move { self.conversation_of(&room, &s.user).await })
-            .buffer_unordered(8)
-            .collect::<Vec<_>>()
-            .await;
+        // A room whose latest message is not known yet costs a request; at most `MAX_ROOMS`
+        // of them per listing (as before paging), the others wait for sync to tell.
+        let list =
+            futures::stream::iter(rooms.into_iter().enumerate())
+                .map(|(i, room)| async move {
+                    self.conversation_of(&room, &s.user, i < MAX_ROOMS).await
+                })
+                .buffer_unordered(8)
+                .collect::<Vec<_>>()
+                .await;
         let mut list: Vec<Conversation> = list;
         // Newest first; rooms without any message last.
         list.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
@@ -274,7 +303,7 @@ impl Inner {
         Ok(list)
     }
 
-    async fn conversation_of(&self, room: &Room, own: &str) -> Conversation {
+    async fn conversation_of(&self, room: &Room, own: &str, fetch: bool) -> Conversation {
         let id = room.room_id().to_string();
         let title = room
             .display_name()
@@ -288,6 +317,7 @@ impl Inner {
         let cached = lock(&self.state).activity.get(&id).cloned();
         let (last, preview) = match cached {
             Some((t, p)) => (Some(t), Some(p)),
+            None if !fetch => (None, None),
             None => match self.latest_message(room, own).await {
                 Some((t, p)) => {
                     lock(&self.state)

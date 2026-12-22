@@ -496,6 +496,18 @@ What the leak cost is per instance: creating 3000 instances that each use the
 guard and the unread tracker grew the process by 110 MiB before (about 37 KiB
 for each instance) and by 0.3 MiB after.
 
+## Conversation pages over the wire
+
+Two requests and one response follow the call variants (appended at the end of the enums, version
+8 as above, with the capability fields `conversation_paging` and `conversation_search` appended at
+the end of `Capabilities`): `ConversationsPage { account, cursor, limit }` is answered with
+`ConversationPage(ConversationPage { conversations, next })`, `SearchConversations { account,
+query, limit }` as a chunked list of `Data::Conversations` like `SearchPeople`. The server cuts
+`limit` to `MAX_PAGE` (200) and `Frame::check` refuses a page with more. The cursor is opaque to
+the client: it hands back the `next` of the page before; a backend refuses one longer than 512
+bytes or one it did not write (`InvalidInput`). A backend without the capabilities answers
+`Unsupported`. See `docs/conversations.md`.
+
 ## Calls over the wire and the media pipe
 
 Calls add six requests, two responses and one event to the wire (appended at the end of the

@@ -16,11 +16,11 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, CallId, CallInfo, CallKind, CallSignal,
-    Capabilities, Conversation, ConversationId, DataSheet, Error, Event, IceServer, KeyBackupState,
-    MAX_INLINE_BYTES, Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
-    Person, Presence, PrivacySettings, ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInPrompt, Space, SpaceRoom, SsoOptions, TimeRange, VerificationEmoji,
-    VerificationId,
+    Capabilities, Conversation, ConversationId, ConversationPage, DataSheet, Error, Event,
+    IceServer, KeyBackupState, MAX_INLINE_BYTES, Member, Mention, Message, MessageId, MuteSetting,
+    NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
+    SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, Space, SpaceRoom, SsoOptions,
+    TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -437,6 +437,20 @@ pub enum Request {
     CallIceServers {
         account: AccountId,
     },
+    // --- conversation pages and title search (appended in wire version 8) ---
+    /// `Backend::conversations_page`, answered with `Response::ConversationPage`; the
+    /// server cuts `limit` to `whinchat_protocol::MAX_PAGE`.
+    ConversationsPage {
+        account: AccountId,
+        cursor: Option<String>,
+        limit: u64,
+    },
+    /// `Backend::search_conversations`, answered as a chunked list of `Data::Conversations`.
+    SearchConversations {
+        account: AccountId,
+        query: String,
+        limit: u64,
+    },
 }
 
 impl Request {
@@ -497,7 +511,9 @@ impl Request {
             | DeclineCall { account, .. }
             | Hangup { account, .. }
             | SendCallSignal { account, .. }
-            | CallIceServers { account } => Some(account),
+            | CallIceServers { account }
+            | ConversationsPage { account, .. }
+            | SearchConversations { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -551,6 +567,8 @@ pub enum Response {
     // --- calls (appended in wire version 8) ---
     CallInfo(CallInfo),
     IceServers(Vec<IceServer>),
+    // --- appended in wire version 8: a page of the conversation list ---
+    ConversationPage(ConversationPage),
 }
 
 /// What the event stream carries besides backend events.
@@ -673,6 +691,7 @@ impl Frame {
                 Response::SpaceRooms(v) => v.len() + v.iter().map(|r| r.via.len()).sum::<usize>(),
                 Response::SsoOptions(o) => o.providers.len(),
                 Response::IceServers(v) => v.len() + v.iter().map(|s| s.urls.len()).sum::<usize>(),
+                Response::ConversationPage(p) => p.conversations.len(),
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
@@ -730,6 +749,11 @@ impl Frame {
                 response: Response::CallInfo(info),
                 ..
             } => (!info.is_sane()).then(|| WireError::Malformed("call info too long".into())),
+            Frame::Response {
+                response: Response::ConversationPage(p),
+                ..
+            } => (p.conversations.len() > whinchat_protocol::MAX_PAGE)
+                .then(|| WireError::Malformed("conversation page too long".into())),
             Frame::Response {
                 response: Response::IceServers(v),
                 ..

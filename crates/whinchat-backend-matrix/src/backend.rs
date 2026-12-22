@@ -33,6 +33,8 @@ pub const ID: &str = "matrix";
 /// create one instance per account (see the crate docs).
 pub struct MatrixBackend {
     pub(crate) inner: Arc<Inner>,
+    /// The whole conversation list of the last first page, for the next pages.
+    pages: whinchat_protocol::PageSnapshot,
 }
 
 impl std::fmt::Debug for MatrixBackend {
@@ -97,6 +99,7 @@ impl MatrixBackend {
         lock(&inner.state).policy = policy;
         Ok(Self {
             inner: Arc::new(inner),
+            pages: whinchat_protocol::PageSnapshot::default(),
         })
     }
 
@@ -137,6 +140,8 @@ impl Backend for MatrixBackend {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            conversation_paging: true,
+            conversation_search: true,
             reactions: true,
             attachments: true,
             voice_messages: true,
@@ -288,6 +293,7 @@ impl Backend for MatrixBackend {
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.inner.session_for(account).await?;
+            self.pages.clear();
             self.inner.sign_out().await
         })
     }
@@ -300,6 +306,40 @@ impl Backend for MatrixBackend {
         Box::pin(async move {
             let (c, s) = self.inner.ready(account).await?;
             self.inner.conversations(&c, &s, limit).await
+        })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        Box::pin(async move {
+            whinchat_protocol::paging::check_cursor(cursor)?;
+            let (c, s) = self.inner.ready(account).await?;
+            let all = match self.pages.kept(account, cursor) {
+                Some(all) => all,
+                None => {
+                    let all = self.inner.all_conversations(&c, &s).await?;
+                    self.pages.keep(account, &all);
+                    all
+                }
+            };
+            whinchat_protocol::page_of(all, cursor, limit)
+        })
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            let all = self.inner.all_conversations(&c, &s).await?;
+            Ok(whinchat_protocol::search_titles(all, query, limit))
         })
     }
 
@@ -1180,5 +1220,19 @@ mod tests {
     async fn a_new_backend_has_no_account() {
         let b = factory(None).create("p").unwrap();
         assert!(b.accounts().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pages_need_the_account_and_a_sane_cursor() {
+        let b = factory(None).create("p").unwrap();
+        let c = b.capabilities();
+        assert!(c.conversation_paging && c.conversation_search);
+        let me = AccountId("@alice:matrix.example.invalid".into());
+        let long = "1".repeat(600);
+        let e = b.conversations_page(&me, Some(&long), 5).await.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        // Not signed in: nothing is listed and nothing is kept.
+        assert!(b.conversations_page(&me, None, 5).await.is_err());
+        assert!(b.search_conversations(&me, "demo", 5).await.is_err());
     }
 }

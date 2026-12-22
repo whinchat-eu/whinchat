@@ -231,6 +231,24 @@ async fn rooms_and_history() {
             .all(|w| w[0].last_activity_ms >= w[1].last_activity_ms)
     );
     assert_eq!(a.conversations(&me, 1).await.unwrap().len(), 1);
+    // The same rooms in pages of one, from the local store (paging and title search).
+    let mut paged = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let p = a
+            .conversations_page(&me, cursor.as_deref(), 1)
+            .await
+            .unwrap();
+        paged.extend(p.conversations.into_iter().map(|c| c.id));
+        cursor = p.next;
+        if cursor.is_none() || paged.len() > list.len() {
+            break;
+        }
+    }
+    assert_eq!(paged, list.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+    let found = a.search_conversations(&me, "demo secret", 5).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "Demo Secret");
     // A room without encryption says so; the encrypted one is checked in the
     // verification test.
     let sec = a

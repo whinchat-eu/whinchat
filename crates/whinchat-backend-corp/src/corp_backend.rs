@@ -71,6 +71,8 @@ pub struct CorpBackend {
     /// The traffic ring went to an event stream already (see
     /// [`traffic_stream`]).
     traffic_replayed: AtomicBool,
+    /// The whole conversation list of the last first page, for the next pages.
+    pages: whinchat_protocol::PageSnapshot,
 }
 
 impl Default for CorpBackend {
@@ -107,6 +109,7 @@ impl CorpBackend {
             stop: Mutex::new(watch::channel(false).0),
             unread: Mutex::new(None),
             traffic_replayed: AtomicBool::new(false),
+            pages: whinchat_protocol::PageSnapshot::default(),
         }
     }
 
@@ -694,6 +697,8 @@ impl Backend for CorpBackend {
             reactions: guard.feature_allowed(feature::REACTIONS),
             attachments: true,
             max_attachment_bytes: crate::attachments::MAX_SEND_BYTES,
+            conversation_paging: true,
+            conversation_search: true,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
@@ -905,6 +910,7 @@ impl Backend for CorpBackend {
         self.scoped(async move {
             Self::holds(account)?;
             self.stop_listening();
+            self.pages.clear();
             auth::sign_out().map_err(|e| map_error(&e))
         })
     }
@@ -969,6 +975,46 @@ impl Backend for CorpBackend {
                     .collect::<Vec<_>>(),
             );
             Ok(list)
+        })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        self.scoped(async move {
+            whinchat_protocol::paging::check_cursor(cursor)?;
+            Self::holds(account)?;
+            // The chat service hands out the whole list already (its older time slices are
+            // read and kept for ten minutes, see `list_chats_data`): the next pages are cut
+            // from the list of the first one and cost no request.
+            let all = match self.pages.kept(account, cursor) {
+                Some(all) => all,
+                None => {
+                    let all = self
+                        .conversations(account, whinchat_protocol::MAX_PAGE)
+                        .await?;
+                    self.pages.keep(account, &all);
+                    all
+                }
+            };
+            whinchat_protocol::page_of(all, cursor, limit)
+        })
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        self.scoped(async move {
+            let all = self
+                .conversations(account, whinchat_protocol::MAX_PAGE)
+                .await?;
+            Ok(whinchat_protocol::search_titles(all, query, limit))
         })
     }
 
@@ -1493,6 +1539,42 @@ mod tests {
         );
         drop(b);
         assert!(s.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn later_pages_come_from_the_kept_list_without_a_request() {
+        let b = backend();
+        assert!(b.capabilities().conversation_paging && b.capabilities().conversation_search);
+        let list: Vec<Conversation> = (0..5)
+            .map(|i| Conversation {
+                id: ConversationId(format!("19:c{i}@thread.v2")),
+                title: format!("Chat {i}"),
+                kind: ConversationKind::Group,
+                last_activity_ms: None,
+                preview: None,
+                muted: false,
+                unread: 0,
+            })
+            .collect();
+        b.pages.keep(&me(), &list);
+        // No server is set up: a request would fail.
+        let p = b.conversations_page(&me(), Some("2"), 2).await.unwrap();
+        let ids: Vec<&str> = p.conversations.iter().map(|c| c.id.0.as_str()).collect();
+        assert_eq!(ids, ["19:c2@thread.v2", "19:c3@thread.v2"]);
+        assert_eq!(p.next.as_deref(), Some("4"));
+        let p = b.conversations_page(&me(), Some("4"), 2).await.unwrap();
+        assert_eq!((p.conversations.len(), p.next), (1, None));
+        // A cursor this backend did not write, another account, a sign-out.
+        let e = b.conversations_page(&me(), Some("x"), 2).await.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        let other = AccountId("8:orgid:someone-else".into());
+        let e = b
+            .conversations_page(&other, Some("2"), 2)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::NotFound);
+        b.pages.clear();
+        assert!(b.pages.kept(&me(), Some("2")).is_none());
     }
 
     /// A backend of an instance of its own (so tests don't share settings

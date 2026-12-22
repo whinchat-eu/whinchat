@@ -177,6 +177,19 @@ impl Fake {
         self.0.lock().unwrap()
     }
 
+    /// Adds `n` group chats without messages, titled `Group 0`, `Group 1`, ... (ids from 90000).
+    pub fn add_groups(&self, n: usize) {
+        let mut w = self.world();
+        for i in 0..n {
+            let id = 90_000 + i64::try_from(i).unwrap();
+            w.chats.push(
+                json!({"@type": "chat", "id": id, "title": format!("Group {i}"),
+                "type": {"@type": "chatTypeBasicGroup", "basic_group_id": id},
+                "unread_count": 0, "notification_settings": {"mute_for": 0}}),
+            );
+        }
+    }
+
     /// The factory of clients on this world (each call is a new TDLib start;
     /// the database, here `signed_in`, outlives it).
     pub fn factory(&self) -> TdFactory {
@@ -422,6 +435,22 @@ impl World {
                 let ids: Vec<i64> = self
                     .chats
                     .iter()
+                    .filter_map(|c| c["id"].as_i64())
+                    .take(limit)
+                    .collect();
+                Some(json!({"@type": "chats", "total_count": ids.len(), "chat_ids": ids}))
+            }
+            "searchChatsOnServer" => {
+                let q = req["query"].as_str().unwrap_or_default().to_lowercase();
+                let limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
+                let ids: Vec<i64> = self
+                    .chats
+                    .iter()
+                    .filter(|c| {
+                        c["title"]
+                            .as_str()
+                            .is_some_and(|t| !q.is_empty() && t.to_lowercase().contains(&q))
+                    })
                     .filter_map(|c| c["id"].as_i64())
                     .take(limit)
                     .collect();

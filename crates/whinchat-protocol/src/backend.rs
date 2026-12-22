@@ -171,6 +171,33 @@ pub trait Backend: Send + Sync {
         Box::pin(OneChunk(Some(self.conversations(account, limit))))
     }
 
+    /// One page of the conversation list, newest first (`Capabilities::conversation_paging`).
+    /// `cursor` is `None` for the first page, else the `next` of the page before, handed back
+    /// unchanged; `limit` is at most [`MAX_PAGE`](crate::paging::MAX_PAGE). A cursor the
+    /// backend did not write fails with `ErrorKind::InvalidInput`. A backend pages as the
+    /// service allows and keeps to its rate limits. Default: `Unsupported`.
+    fn conversations_page<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _cursor: Option<&'a str>,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<crate::paging::ConversationPage>> {
+        unsupported("conversations_page")
+    }
+
+    /// The conversations of the account whose title matches `query`, best first, at most
+    /// `limit`, found among all of them, also those not loaded yet
+    /// (`Capabilities::conversation_search`). The query goes to the service when the service
+    /// searches. Default: `Unsupported`.
+    fn search_conversations<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        unsupported("search_conversations")
+    }
+
     /// [`messages`](Self::messages) as a stream of chunks, oldest first as
     /// the list is: the first chunk holds the oldest messages of the window.
     fn messages_stream<'a>(

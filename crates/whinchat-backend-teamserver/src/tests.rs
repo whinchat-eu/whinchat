@@ -218,6 +218,46 @@ pub fn post_list(posts: &[String], ids: &[&str]) -> String {
 }
 
 #[tokio::test]
+async fn the_channel_list_comes_in_pages_and_the_title_search_finds_all() {
+    let m = Mock::http().await;
+    script(&m);
+    let b = signed_in(&m);
+    assert!(b.capabilities().conversation_paging && b.capabilities().conversation_search);
+    let p = b.conversations_page(&account(), None, 1).await.unwrap();
+    assert_eq!(p.conversations[0].id, ConversationId(dm()), "newest first");
+    let next = p.next.expect("a second page");
+    let teams = m.requests_to("/users/me/teams").len();
+    let p = b
+        .conversations_page(&account(), Some(&next), 1)
+        .await
+        .unwrap();
+    assert_eq!(p.conversations[0].title, "Town Square");
+    assert_eq!(p.next, None);
+    // The second page came from the list of the first: no further request.
+    assert_eq!(m.requests_to("/users/me/teams").len(), teams);
+    for bad in ["x", "-1", "1x"] {
+        let e = b
+            .conversations_page(&account(), Some(bad), 1)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput, "{bad}");
+    }
+    let found = b
+        .search_conversations(&account(), "town", 10)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "Town Square");
+    // After a sign-out the kept list is gone.
+    b.sign_out(&account()).await.ok();
+    assert!(
+        b.conversations_page(&account(), Some(&next), 1)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn conversations_come_with_kind_title_unread_and_mute() {
     let m = Mock::http().await;
     script(&m);

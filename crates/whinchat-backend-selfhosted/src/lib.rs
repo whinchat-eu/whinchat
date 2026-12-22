@@ -102,6 +102,8 @@ mod hpb_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
+mod paging_tests;
+#[cfg(test)]
 mod polls_tests;
 #[cfg(test)]
 mod tests;

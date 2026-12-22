@@ -1047,6 +1047,40 @@ impl Backend for RemoteBackend {
         self.conversations_chunked(account, limit)
     }
 
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        let request = Request::ConversationsPage {
+            account: account.clone(),
+            cursor: cursor.map(str::to_string),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::ConversationPage(p) => Some(p),
+            _ => None,
+        }))
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        let request = Request::SearchConversations {
+            account: account.clone(),
+            query: query.to_string(),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.list(request, limit, |d| match d {
+            Data::Conversations(v) => Some(v),
+            _ => None,
+        }))
+    }
+
     fn messages_stream<'a>(
         &'a self,
         account: &'a AccountId,

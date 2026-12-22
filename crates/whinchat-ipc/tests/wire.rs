@@ -451,7 +451,17 @@ fn requests() -> Vec<Request> {
             peer: "s1".into(),
             signal: CallSignal::Offer("v=0".into()),
         },
-        Request::CallIceServers { account: a },
+        Request::CallIceServers { account: a.clone() },
+        Request::ConversationsPage {
+            account: a.clone(),
+            cursor: Some("50".into()),
+            limit: 50,
+        },
+        Request::SearchConversations {
+            account: a,
+            query: "garden".into(),
+            limit: 20,
+        },
     ]
 }
 
@@ -526,6 +536,8 @@ fn request_name(r: &Request) -> &'static str {
         Hangup { .. } => "Hangup",
         SendCallSignal { .. } => "SendCallSignal",
         CallIceServers { .. } => "CallIceServers",
+        ConversationsPage { .. } => "ConversationsPage",
+        SearchConversations { .. } => "SearchConversations",
     }
 }
 
@@ -596,6 +608,10 @@ fn responses() -> Vec<Response> {
             username: Some("u".into()),
             credential: Some("c".into()),
         }]),
+        Response::ConversationPage(ConversationPage {
+            conversations: vec![],
+            next: Some("50".into()),
+        }),
     ]
 }
 
@@ -638,6 +654,7 @@ fn response_name(r: &Response) -> &'static str {
         SpaceRooms(_) => "SpaceRooms",
         CallInfo(_) => "CallInfo",
         IceServers(_) => "IceServers",
+        ConversationPage(_) => "ConversationPage",
     }
 }
 
@@ -854,10 +871,10 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        66,
+        68,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 24);
+    assert_eq!(distinct(&responses(), response_name), 25);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,

@@ -491,6 +491,58 @@ async fn the_conversations_come_with_kind_title_unread_and_preview() {
 }
 
 #[tokio::test]
+async fn the_chat_list_comes_in_pages_and_the_service_searches_titles() {
+    let rig = Rig::new();
+    rig.fake.add_groups(5);
+    let (b, acc) = rig.signed_in().await;
+    assert!(b.capabilities().conversation_paging && b.capabilities().conversation_search);
+    // Seven chats in pages of three.
+    let mut cursor: Option<String> = None;
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let p = b
+            .conversations_page(&acc, cursor.as_deref(), 3)
+            .await
+            .unwrap();
+        seen.extend(p.conversations.into_iter().map(|c| c.id.0));
+        cursor = p.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(cursor.is_none(), "the list ends");
+    assert_eq!(seen.len(), 7, "{seen:?}");
+    seen.dedup();
+    assert_eq!(seen.len(), 7, "no chat twice");
+    // One `loadChats` per page, never a burst.
+    assert!(rig.fake.requests_of("loadChats").len() <= 4);
+    for bad in ["x", "-3", "99999999"] {
+        assert_eq!(
+            kind(b.conversations_page(&acc, Some(bad), 3).await),
+            ErrorKind::InvalidInput,
+            "{bad}"
+        );
+    }
+    let found = b.search_conversations(&acc, "group 3", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "Group 3");
+    assert_eq!(
+        rig.fake.requests_of("searchChatsOnServer")[0]["query"],
+        "group 3"
+    );
+    assert!(
+        b.search_conversations(&acc, "  ", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        kind(b.conversations_page(&AccountId("7".into()), None, 3).await),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
 async fn messages_are_oldest_first_with_names_and_survive_a_short_first_answer() {
     let rig = Rig::new();
     let (b, acc) = rig.signed_in().await;

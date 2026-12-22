@@ -114,6 +114,8 @@ impl Backend for TelegramBackend {
         let privacy = self.core.privacy();
         let files = privacy.feature_enabled(feature::ATTACHMENTS);
         Capabilities {
+            conversation_paging: true,
+            conversation_search: true,
             read_receipts: true,
             replies: true,
             mentions: true,
@@ -226,6 +228,29 @@ impl Backend for TelegramBackend {
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         let core = self.core.clone();
         Box::pin(async move { core.conversations(account, limit).await })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            whinchat_protocol::paging::check_cursor(cursor)?;
+            core.conversations_page(account, cursor, limit).await
+        })
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.search_conversations(account, query, limit).await })
     }
 
     fn messages<'a>(

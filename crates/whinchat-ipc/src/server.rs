@@ -635,6 +635,31 @@ impl Ctx {
                 conversation,
                 message,
             } => unit(b.close_poll(&account, &conversation, &message).await),
+            Request::ConversationsPage {
+                account,
+                cursor,
+                limit,
+            } => {
+                let n = lim(limit).min(whinchat_protocol::MAX_PAGE);
+                answer(
+                    b.conversations_page(&account, cursor.as_deref(), n).await,
+                    |mut p| {
+                        p.conversations.truncate(n);
+                        Response::ConversationPage(p)
+                    },
+                )
+            }
+            Request::SearchConversations {
+                account,
+                query,
+                limit,
+            } => {
+                let n = lim(limit).min(whinchat_protocol::MAX_PAGE);
+                match b.search_conversations(&account, &query, n).await {
+                    Ok(v) => return self.send_list(id, v, n, Data::Conversations).await,
+                    Err(e) => Response::Err(e),
+                }
+            }
             Request::SearchPeople {
                 account,
                 query,

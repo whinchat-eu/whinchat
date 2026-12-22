@@ -83,6 +83,9 @@ Rules that hold for everything below:
   `len` count Unicode scalar values, not bytes and not UTF-16 units.
 - `search_people(account, query, limit)` for mention completion (flag
   `people_search`).
+- `conversations_page(account, cursor, limit)` (flag `conversation_paging`) and
+  `search_conversations(account, query, limit)` (flag `conversation_search`): the list in
+  pages and the title search over all conversations, see `docs/conversations.md`.
 - Events: `MessageEdited`, `MessageDeleted`, `ReactionsChanged`.
 
 Each action fails closed before any request when the person switched the
