@@ -42,6 +42,9 @@ pub const OPT_NO_PROXY: &str = "no_proxy";
 pub const OPT_PROXY_AUTH: &str = "proxy_auth";
 /// The policy demands a proxy for the connections that go through [`crate::route`].
 pub const OPT_REQUIRE_PROXY: &str = "require_proxy";
+/// The policy's `network.deny_hosts`, comma separated: connections a host makes by itself (the
+/// signaling WebSocket of calls) refuse these names ([`crate::route::host_denied`]).
+pub const OPT_DENY_HOSTS: &str = "deny_hosts";
 
 /// Why a certificate file was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

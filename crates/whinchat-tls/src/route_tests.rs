@@ -261,3 +261,20 @@ fn the_host_and_port_of_a_proxy_come_apart_without_brackets_or_a_slash() {
         .unwrap();
     assert_eq!(t.host_port(), Some(("2001:db8::1".into(), 3128)));
 }
+
+#[test]
+fn the_deny_list_of_a_host_names_exact_hosts_and_subdomains_only() {
+    use crate::route::{host_denied, set_deny_hosts};
+    set_deny_hosts(vec!["deny.example.invalid".into(), "*.zone.example.invalid".into()]);
+    assert!(host_denied("deny.example.invalid"));
+    assert!(host_denied("DENY.example.invalid."));
+    assert!(host_denied("a.zone.example.invalid"));
+    assert!(host_denied("a.b.zone.example.invalid"));
+    // `*.suffix` names the subdomains, not the suffix itself, and no look-alike.
+    assert!(!host_denied("zone.example.invalid"));
+    assert!(!host_denied("xzone.example.invalid"));
+    assert!(!host_denied("sub.deny.example.invalid"));
+    assert!(!host_denied("other.example.invalid"));
+    set_deny_hosts(Vec::new());
+    assert!(!host_denied("deny.example.invalid"));
+}

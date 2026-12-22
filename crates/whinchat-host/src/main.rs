@@ -280,6 +280,15 @@ fn apply_network_settings(options: &BTreeMap<String, String>) {
                 .map(whinchat_protocol::secrets::SecretValue::into_string)
         })
         .flatten();
+    // The paths of a backend that route themselves (the signaling WebSocket of calls) read the
+    // settings here, `require_proxy` included; the libraries read the environment below.
+    whinchat_tls::route::set_process(&net, credentials.clone());
+    whinchat_tls::route::set_deny_hosts(
+        options
+            .get(whinchat_tls::netconf::OPT_DENY_HOSTS)
+            .map(|v| v.split(',').map(str::to_string).collect())
+            .unwrap_or_default(),
+    );
     for (name, value) in net.env(credentials.as_deref()) {
         // SAFETY: still single-threaded here (the runtime starts after this).
         unsafe {

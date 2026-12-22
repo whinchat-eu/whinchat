@@ -163,6 +163,21 @@ pub(crate) async fn connect_via(
     }
 }
 
+/// How the signaling WebSocket reaches `host`: by the network settings of this process (a manual
+/// proxy, the environment, the policy `require_proxy`). A policy that demands a proxy while none
+/// applies, and a broken setting, are refusals, never a direct connection.
+pub(crate) fn signaling_route(
+    conf: &whinchat_tls::netconf::NetConf,
+    credentials: Option<&str>,
+    host: &str,
+) -> Result<Route> {
+    let env = |n: &str| std::env::var(n).ok();
+    conf.route(host, credentials, &env).map_err(|e| match e {
+        RouteError::ProxyRequired => net("A proxy is required for this connection"),
+        RouteError::Setting => net("The proxy setting does not allow this connection"),
+    })
+}
+
 /// The WebSocket to `url`: under the account's security policy (wss unless unprotected
 /// connections are allowed, post-quantum key exchange if the policy asks), through the proxy of
 /// the network settings if one applies, and never around it.
@@ -188,13 +203,14 @@ pub(crate) async fn connect(inner: &Inner, url: &url::Url) -> Result<Ws> {
     }
     let port = url.port_or_known_default().unwrap_or(443);
     let host = host.trim_matches(['[', ']']).to_string();
-    let env = |n: &str| std::env::var(n).ok();
-    let route = whinchat_tls::netconf::NetConf::default()
-        .route(&host, None, &env)
-        .map_err(|e| match e {
-            RouteError::ProxyRequired => net("A proxy is required for this connection"),
-            RouteError::Setting => net("The proxy setting does not allow this connection"),
-        })?;
+    if whinchat_tls::route::host_denied(&host) {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "The signaling server is on the organisation's deny list",
+        ));
+    }
+    let (conf, credentials) = whinchat_tls::route::process();
+    let route = signaling_route(&conf, credentials.as_deref(), &host)?;
     let tcp = match route {
         Route::Direct => tokio::net::TcpStream::connect((host.as_str(), port))
             .await

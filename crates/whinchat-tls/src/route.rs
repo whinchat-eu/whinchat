@@ -323,3 +323,29 @@ pub fn process() -> (NetConf, Option<String>) {
         .clone()
         .unwrap_or_default()
 }
+
+static DENY_HOSTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Sets the host names of the policy's `network.deny_hosts` for the connections this process
+/// makes by itself (exact names, or `*.suffix` for subdomains only).
+pub fn set_deny_hosts(list: Vec<String>) {
+    *DENY_HOSTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = list;
+}
+
+/// Whether the policy's deny list ([`set_deny_hosts`]) names `host`.
+#[must_use]
+pub fn host_denied(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    DENY_HOSTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|p| match p.strip_prefix("*.") {
+            Some(suffix) => host
+                .strip_suffix(&suffix.to_ascii_lowercase())
+                .is_some_and(|rest| rest.ends_with('.')),
+            None => host == p.to_ascii_lowercase(),
+        })
+}
