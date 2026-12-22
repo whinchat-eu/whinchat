@@ -327,7 +327,7 @@ impl Calls {
             conversation: ConversationId(room.to_string()),
             direction: CallDirection::Outgoing,
             kind,
-            peer: peer_name.chars().take(200).collect(),
+            peer: peer_name.chars().take(128).collect(),
             group: false,
             security: CallSecurity::TransportOnly,
         })
@@ -659,7 +659,7 @@ impl Calls {
             conversation: ConversationId(f.room.to_string()),
             direction: CallDirection::Incoming,
             kind: kind_of_sdp(sdp),
-            peer: f.sender_name.chars().take(200).collect(),
+            peer: f.sender_name.chars().take(128).collect(),
             group: false,
             security: CallSecurity::TransportOnly,
         })));
@@ -815,7 +815,7 @@ impl Calls {
             conversation: ConversationId(f.room.to_string()),
             // Whether a room call carries video is not known here; audio is the placeholder.
             kind: CallKind::Audio,
-            peer: f.sender_name.chars().take(200).collect(),
+            peer: f.sender_name.chars().take(128).collect(),
             what,
         }))]
     }

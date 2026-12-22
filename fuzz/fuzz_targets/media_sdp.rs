@@ -15,7 +15,8 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(again.sanitized, info.sanitized);
         assert_eq!(again.dropped, 0);
         assert!(info.sanitized.ends_with("\r\n") && info.sanitized.starts_with("v=0\r\n"));
-        assert!(!info.sanitized.contains("a=crypto"));
+        // No line is an SDES key; the words may stand inside a candidate line's free text.
+        assert!(info.sanitized.lines().all(|l| !l.starts_with("a=crypto")));
     }
     if let Ok(c) = validate_candidate(&text) {
         assert!(c.port != 0 && address_is_allowed(c.addr));

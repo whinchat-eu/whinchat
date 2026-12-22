@@ -1038,3 +1038,23 @@ fn the_mid_is_read_from_the_sdp() {
     assert_eq!(mid_of("a=mid:\r\n"), "0");
     assert_eq!(mid_of(&format!("a=mid:{}\r\n", "x".repeat(100))), "0");
 }
+
+#[test]
+fn a_long_multibyte_display_name_stays_within_the_call_text_limit() {
+    // Found by the fuzzer: 200 characters of four bytes are 800 bytes, over `MAX_CALL_TEXT`,
+    // and the wire refuses such an event.
+    let long = "😀".repeat(300);
+    let mut f = facts(NOW);
+    f.sender_name = &long;
+    let mut c = Calls::default();
+    let a = c.on_event(
+        &event("invite", PEER, invite_content("c1", "p1", OFFER), 1000),
+        &f,
+    );
+    let e = emits(&a);
+    assert!(matches!(e[0], CallEvent::Incoming(_)));
+    assert!(e.iter().all(|e| e.is_sane()));
+    let mut out = Calls::default();
+    let info = out.start(ROOM, PEER, &long, CallKind::Audio, NOW).unwrap();
+    assert!(info.is_sane());
+}

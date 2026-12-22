@@ -135,7 +135,10 @@ impl KeyPayload {
         }
         Ok(Self {
             fingerprint: fingerprint.ok_or(Error::Malformed)?,
-            uid: uid.filter(|u| !u.is_empty()),
+            // `encode` trims the name, so a payload reads back as itself only when `parse` does too.
+            uid: uid
+                .map(|u: String| u.trim().to_string())
+                .filter(|u| !u.is_empty()),
         })
     }
 
@@ -152,6 +155,17 @@ mod tests {
     use super::*;
 
     const FP: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    #[test]
+    fn a_name_with_edge_spaces_reads_the_same_as_it_is_written() {
+        // Found by the fuzzer: `uid=Demo%20` kept its trailing space, `encode` trimmed it.
+        let p = KeyPayload::parse(&format!("whinchat-key:1?fp={FP}&uid=%20Demo%20")).unwrap();
+        assert_eq!(p.uid.as_deref(), Some("Demo"));
+        let again = KeyPayload::encode(&p.fingerprint, p.uid.as_deref()).unwrap();
+        assert_eq!(KeyPayload::parse(&again).unwrap(), p);
+        let blank = KeyPayload::parse(&format!("whinchat-key:1?fp={FP}&uid=%20%20")).unwrap();
+        assert_eq!(blank.uid, None);
+    }
 
     #[test]
     fn a_payload_round_trips() {
