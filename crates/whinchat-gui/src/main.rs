@@ -753,7 +753,10 @@ mod tests {
         let mut line = String::new();
         while !line.contains("ready") {
             line.clear();
-            assert!(out.read_line(&mut line).unwrap() > 0, "the child ended early");
+            assert!(
+                out.read_line(&mut line).unwrap() > 0,
+                "the child ended early"
+            );
         }
         let limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
         drop(child.stdin.take());
