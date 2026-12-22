@@ -250,7 +250,7 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 
 ## Graphical client
 
-New here? `docs/manual.md` is the short user manual (install, first start, accounts, privacy, calls, troubleshooting). The same help is in the app: F1 or the question mark in the left bar. A setup assistant runs on the first start of a new profile; Settings > General can run it again.
+New here? `docs/manual.md` is the short user manual (install, first start, accounts, privacy, calls, troubleshooting). The same manual is in the app, with a search, in English, German and French: F1 (or the question mark in the left bar), then "Open the manual". A setup assistant runs on the first start of a new profile; Settings > General can run it again.
 
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,

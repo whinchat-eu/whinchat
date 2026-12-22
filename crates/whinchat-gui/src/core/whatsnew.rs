@@ -17,7 +17,7 @@ fn text_for(language: &str) -> &'static str {
 }
 
 /// At most this many items are shown, and each is cut to the length.
-const MAX_ITEMS: usize = 20;
+const MAX_ITEMS: usize = 24;
 const MAX_CHARS: usize = 160;
 
 /// The items of `text`.

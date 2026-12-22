@@ -41,6 +41,22 @@ Item {
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
         case "help": window.openHelp(); break
+        // The manual, and the manual with a search for a word that every language has.
+        case "manual": window.openManual(); break
+        // The passphrase of an import whose key needs 512 MiB of memory: the cost warning.
+        case "importCost":
+            window.openSettings("backup")
+            later2.run(() => reporter.eachObject(window, o => {
+                if (o.objectName === "importPass") {
+                    o.costMib = 512
+                    o.open()
+                }
+            }), 500)
+            break
+        case "manualSearch":
+            window.openManual()
+            later2.run(() => { window.manualItem.field.text = "VPN" }, 300)
+            break
         // The setup assistant, at a step (`wizard`, `wizard:privacy`); the demo does not show it by itself.
         case "wizard": window.openSetupWizard(); break
         // A demo error with its next step and details (a failed edit of somebody else's message).

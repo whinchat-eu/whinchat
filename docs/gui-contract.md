@@ -420,7 +420,8 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
 | `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `firstStartDone` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
-| `whatsNew()` | the built-in "What's new" list of the help as a JSON array of texts (from `crates/whinchat-gui/data/whatsnew.md`, compiled in; no file or network access) |
+| `whatsNew()` | the built-in "What's new" list of the help as a JSON array of texts (from `crates/whinchat-gui/data/whatsnew.md` and its `.de`/`.fr` versions, compiled in; no file or network access) |
+| `manual(query, markBg, markFg)` | the built-in user manual in the language of the program, as JSON sections with the hits of `query` marked (see "First start and help") |
 | `versionText()` | the version and build of the program, as `whinchat --version` prints them (`0.1.0 (1a2b3c4d5e6f)`); Settings > General shows it |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
@@ -1482,7 +1483,18 @@ Rules for QML:
 - **Help.** `HelpDialog.qml`: F1 (rests under a dialog; F1 is refused as the panic key and as the
   push-to-talk key), the `?` button of the left bar, Settings > General. Content: where to start, the
   padlocks of messages (`level-*`) and calls (`call-security-*`) in the words of the padlocks, "What's
-  new" (`App.whatsNew()`), links to the shortcut list and the assistant. `--view help`.
+  new" (`App.whatsNew()`, English, German and French), links to the manual, the shortcut list and the
+  assistant. `--view help`.
+- **Manual.** `ManualDialog.qml` (`win.openManual()`, from the help and Settings > General): the user
+  manual built into the program (`docs/manual.md`, `crates/whinchat-gui/data/manual.de.md` and
+  `manual.fr.md`, compiled in by `core/manual.rs`; no file or network access). `App.manual(query,
+  markBg, markFg)` answers a JSON array of sections `{title, head, hits, blocks: [{html, plain, hits}]}`:
+  the text as Qt rich text (escaped; only `b`, `tt`, `table`/`tr`/`td` and the hit `span`), every hit of
+  a query of two letters or more marked in the two `#rrggbb` colours. The contents (left, or above the
+  text below 600 px) list the sections with hits; Enter/Shift+Enter (F3/Shift+F3) walk the hits, Down
+  goes to the contents, Up/Down pick a section, Enter or Right goes to the text (PageUp/PageDown,
+  Home/End), Left back, Ctrl+F to the search, Esc closes. `--view manual`, `manualSearch` (searches
+  "VPN").
 
 ## Plain error messages
 

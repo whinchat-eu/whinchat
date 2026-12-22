@@ -1,8 +1,9 @@
 # Whinchat user manual
 
 A short guide for people who use Whinchat. It says what you can do and where to find it; the
-other files in `docs/` are for people who build, package or audit the program. The same help is
-inside the program, offline: press **F1**.
+other files in `docs/` are for people who build, package or audit the program. The same manual is
+inside the program, offline: press **F1**, then **Open the manual**. Its search field finds any
+word; Enter jumps to the next hit.
 
 Whinchat is early software. Not everything is tested against the real services (each page says
 where that matters), so keep another way to reach people for anything important.
@@ -43,6 +44,9 @@ bar on the left) sort accounts into groups such as Work and Private.
 - **Read and write.** Pick a conversation in the list. Enter sends, Shift+Enter starts a new line
   (Settings can swap them). The buttons beside the field attach files, record a voice message,
   create a poll, schedule a message ("send later") and open the formatting bar.
+- **Voice messages.** The microphone is on only while you record. The recording pauses, and is
+  kept, when you minimise or hide the window or the screen locks; **Resume** goes on, **Discard**
+  drops it.
 - **Reply, react, edit.** Open the menu of a message (right click, the menu key, or Ctrl+Up/Down then
   Enter). Reply, react, edit your own message, delete it, copy it, save a file, pin it, start a thread.
 - **Threads, polls, pins, "@ me".** Where the service offers them: a thread opens in a panel at the
@@ -72,8 +76,12 @@ lists every host.
 - **Careful by default:** images and GIFs from other servers load only when you click; a link
   preview is fetched only when you press "Preview"; tracking parameters are cut from links.
 - **Panic lock:** Ctrl+Alt+L (you can change the key) covers the window and empties the views; the
-  tray menu has "Lock" too (`docs/privacy-features.md`).
+  tray menu has "Lock now" too (`docs/privacy-features.md`). The microphone and the camera stop at
+  once.
 - **Encrypted cache** of messages, with a retention you choose, and drafts that are sealed too.
+- **Backup:** Settings > Backup exports the settings into a file locked with a passphrase. A file
+  from elsewhere that needs much more memory to open than Whinchat's own files asks first, and one
+  that needs more than 1 GiB is refused.
 
 The **padlock** next to a conversation says how well it is protected, and it never promises more than
 was negotiated:
@@ -104,7 +112,14 @@ synthetic media engine, not against real servers, so expect rough edges.
 - **Your address.** A direct call lets the other side see your IP address; a relayed one does not.
   The setting "Hide my IP address" allows relayed calls only.
 - **Devices.** The microphone and camera open only for a call you answered, and close at hang-up,
-  lock or on an error. Settings > Calls has the devices, a level meter and push to talk.
+  lock or on an error. The camera also pauses while the call window is minimised or hidden.
+  Settings > Calls has the devices, a level meter and push to talk.
+- **Your local network.** By default a call never connects to an address in your own network
+  (such as 192.168.x.x), so nobody in a call can make your computer reach the devices at home or
+  at work. Settings > Accounts, "Calls: allow peers in the local network" allows it per account.
+- **A new network.** When you change the Wi-Fi, plug in a cable, switch a VPN or wake the computer
+  from standby, a running call tries to reconnect by itself. A Talk call through a signaling server
+  cannot do this yet and ends instead.
 - **Ring sound:** an incoming call rings on the chosen speaker, and you hear a ringback while your own
   call rings at the other end. Settings > Calls switches it off or sets its volume; do not disturb,
   a pause, the quiet hours and a focus profile keep it quiet. Esc in the ring window stops it.

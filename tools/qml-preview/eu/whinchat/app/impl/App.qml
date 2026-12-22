@@ -172,6 +172,33 @@ QtObject {
     function tr(key, rev) { return Ftl.format(texts, key, {}) }
     function versionText() { return "0.1.0-alpha.1 (preview)" }
     function whatsNew() { return JSON.stringify(["A first item of the list.", "A second item of the list."]) }
+    // The manual (core/manual.rs): three small sections; a query of two letters or more marks its hits.
+    function manual(query, markBg, markFg) {
+        const src = [
+            { title: "User manual", blocks: ["A short guide.", "Press F1 for the help."] },
+            { title: "Calls", blocks: ["Calls are new.", "The ring sound can be switched off.", "A call reconnects after a new network."] },
+            { title: "Keys and trust", blocks: ["Compare a fingerprint with the owner."] }
+        ]
+        const q = String(query).trim().toLowerCase()
+        const mark = t => {
+            if (q.length < 2) return { html: t, hits: 0 }
+            let html = "", hits = 0, i = 0
+            const low = t.toLowerCase()
+            for (;;) {
+                const at = low.indexOf(q, i)
+                if (at < 0) break
+                html += t.slice(i, at) + '<span style="background-color:' + markBg + '">' + t.slice(at, at + q.length) + "</span>"
+                i = at + q.length
+                hits++
+            }
+            return { html: html + t.slice(i), hits: hits }
+        }
+        return JSON.stringify(src.map(s => {
+            const head = mark(s.title)
+            const blocks = s.blocks.map(b => { const m = mark(b); return { html: m.html, plain: b, hits: m.hits } })
+            return { title: s.title, head: head.html, hits: head.hits + blocks.reduce((n, b) => n + b.hits, 0), blocks: blocks }
+        }))
+    }
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
 
     function minutesAgo(m) { return Date.now() - m * 60000 }

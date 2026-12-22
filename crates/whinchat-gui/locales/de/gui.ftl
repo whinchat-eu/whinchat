@@ -2524,7 +2524,24 @@ help-locks-calls = Anrufe
 help-locks-keys = Ein Schild ist etwas anderes: Es kennzeichnet einen Schlüssel, den du geprüft hast. Schlüssel und Geräte prüfst du unter Einstellungen > OpenPGP > Schlüssel und Vertrauen verwalten.
 help-new-title = Was ist neu
 help-more-title = Weitere Hilfe
-help-more-text = Ärger mit einem Dienst? Unter Einstellungen > Hilfe und Support speicherst du ein Support-Paket ohne Nachrichtentext. Das Benutzerhandbuch ist die Datei docs/manual.md des Projekts.
+help-more-text = Ärger mit einem Dienst? Unter Einstellungen > Hilfe und Support speicherst du ein Support-Paket ohne Nachrichtentext. Das ganze Handbuch mit Suche findest du unter „Handbuch öffnen“.
+manual-title = Handbuch
+manual-open = Handbuch öffnen
+manual-open-hint = Das ganze Benutzerhandbuch mit Suche, in das Programm eingebaut: Es funktioniert ohne Netz.
+manual-search = Im Handbuch suchen
+manual-search-hint = Enter springt zum nächsten Treffer, Umschalt+Enter zum vorigen, Pfeil nach unten ins Inhaltsverzeichnis. Strg+F kommt hierher zurück.
+manual-prev = Voriger Treffer
+manual-next = Nächster Treffer
+manual-contents = Inhaltsverzeichnis des Handbuchs
+manual-no-hits = Nichts gefunden. Versuche ein anderes Wort oder weniger Buchstaben.
+manual-hits = { $n ->
+        [one] 1 Treffer
+       *[other] { $n } Treffer
+    }
+manual-in-sections = { $sections ->
+        [one] in 1 Abschnitt
+       *[other] in { $sections } Abschnitten
+    }
 shortcut-help-f1 = Die Hilfe öffnen
 wizard-name = Einrichtungsassistent
 wizard-step-of = Schritt { $n } von { $total }

@@ -2524,7 +2524,24 @@ help-locks-calls = Calls
 help-locks-keys = A shield is something else: it marks a key that you have verified. Keys and devices are verified under Settings > OpenPGP > Manage keys and trust.
 help-new-title = What's new
 help-more-title = More help
-help-more-text = Trouble with a service? Settings > Help and support saves a support bundle without any message text. The user manual is the file docs/manual.md of the project.
+help-more-text = Trouble with a service? Settings > Help and support saves a support bundle without any message text. The whole manual, with a search, is under "Open the manual".
+manual-title = Manual
+manual-open = Open the manual
+manual-open-hint = The whole user manual with a search, built into the program: it works offline.
+manual-search = Search the manual
+manual-search-hint = Enter goes to the next hit, Shift+Enter to the one before, Down to the contents. Ctrl+F comes back here.
+manual-prev = Previous hit
+manual-next = Next hit
+manual-contents = Contents of the manual
+manual-no-hits = Nothing found. Try another word or fewer letters.
+manual-hits = { $n ->
+        [one] 1 hit
+       *[other] { $n } hits
+    }
+manual-in-sections = { $sections ->
+        [one] in 1 section
+       *[other] in { $sections } sections
+    }
 shortcut-help-f1 = Open the help
 wizard-name = Setup assistant
 wizard-step-of = Step { $n } of { $total }

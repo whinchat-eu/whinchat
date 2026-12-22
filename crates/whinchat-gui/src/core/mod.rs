@@ -69,6 +69,7 @@ pub mod sni;
 mod sso;
 mod state;
 pub use state::file_key;
+pub mod manual;
 mod statussync;
 mod store;
 mod suggest;

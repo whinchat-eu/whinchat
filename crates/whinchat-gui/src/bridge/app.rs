@@ -118,6 +118,8 @@ pub mod qobject {
         #[cxx_name = "whatsNew"]
         fn whats_new(self: &App) -> QString;
         #[qinvokable]
+        fn manual(self: &App, query: &QString, mark_bg: &QString, mark_fg: &QString) -> QString;
+        #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
         #[qinvokable]
@@ -687,6 +689,17 @@ impl qobject::App {
     /// The built-in "What's new" list of the help dialog, as a JSON array of texts.
     pub fn whats_new(&self) -> QString {
         q(&crate::core::whatsnew::json(&self.language().to_string()))
+    }
+
+    /// The built-in user manual in the language of the program, as JSON sections with the hits
+    /// of `query` marked in `mark_bg` on `mark_fg` (docs/manual.md).
+    pub fn manual(&self, query: &QString, mark_bg: &QString, mark_fg: &QString) -> QString {
+        q(&crate::core::manual::json(
+            &self.language().to_string(),
+            &query.to_string(),
+            &mark_bg.to_string(),
+            &mark_fg.to_string(),
+        ))
     }
 
     /// The JSON text of a built-in theme; empty for an unknown name.

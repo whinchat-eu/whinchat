@@ -2525,7 +2525,24 @@ help-locks-calls = Appels
 help-locks-keys = Un bouclier, c'est autre chose : il marque une clé que tu as vérifiée. Les clés et les appareils se vérifient sous Paramètres > OpenPGP > Gérer les clés et la confiance.
 help-new-title = Nouveautés
 help-more-title = Plus d'aide
-help-more-text = Un souci avec un service ? Paramètres > Aide et assistance enregistre un paquet d'assistance sans aucun texte de message. Le manuel d'utilisation est le fichier docs/manual.md du projet.
+help-more-text = Un souci avec un service ? Paramètres > Aide et assistance enregistre un paquet d'assistance sans aucun texte de message. Le manuel complet, avec une recherche, est sous « Ouvrir le manuel ».
+manual-title = Manuel
+manual-open = Ouvrir le manuel
+manual-open-hint = Tout le manuel d'utilisation avec une recherche, intégré au programme : il fonctionne sans réseau.
+manual-search = Chercher dans le manuel
+manual-search-hint = Entrée passe au résultat suivant, Maj+Entrée au précédent, Bas au sommaire. Ctrl+F revient ici.
+manual-prev = Résultat précédent
+manual-next = Résultat suivant
+manual-contents = Sommaire du manuel
+manual-no-hits = Rien trouvé. Essaie un autre mot ou moins de lettres.
+manual-hits = { $n ->
+        [one] 1 résultat
+       *[other] { $n } résultats
+    }
+manual-in-sections = { $sections ->
+        [one] dans 1 section
+       *[other] dans { $sections } sections
+    }
 shortcut-help-f1 = Ouvrir l'aide
 wizard-name = Assistant de configuration
 wizard-step-of = Étape { $n } sur { $total }
