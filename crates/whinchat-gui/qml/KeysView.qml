@@ -37,6 +37,12 @@ AppDialog {
                 return k
         return ({})
     }
+    // The comparison dialog of a key (the first contact when none is named).
+    function showVerify(fp) {
+        verifyFp = fp || (contacts.length > 0 ? contacts[0].fingerprint : own.length > 0 ? own[0].fingerprint : "")
+        if (verifyFp !== "")
+            verifyDialog.open()
+    }
     function date(ms) {
         return ms === null || ms === undefined ? "" : new Date(ms).toISOString().slice(0, 10)
     }

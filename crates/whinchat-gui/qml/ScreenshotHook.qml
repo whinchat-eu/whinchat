@@ -70,6 +70,11 @@ Item {
         case "calendar": window.openCalendar(); break
         case "contacts": window.openContacts(); break
         case "keys": Pgp.seedDemo(); window.openKeys(); break
+        case "keysVerify":
+            Pgp.seedDemo()
+            window.openKeys()
+            later2.run(() => window.keysViewItem.showVerify(""), 300)
+            break
         case "bookmarks": window.openBookmarks(); break
         case "replyLater": window.openReplyLater(); break
         case "mentions": window.openMentions(); break

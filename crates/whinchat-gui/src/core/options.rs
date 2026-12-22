@@ -115,6 +115,7 @@ pub const VIEWS: &[&str] = &[
     "bookmarks",
     "replyLater",
     "keys",
+    "keysVerify",
 ];
 
 /// The longest `--draft` text (a demo picture needs a few lines).

@@ -18,6 +18,7 @@ ApplicationWindow {
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
         || spaceRooms.visible || personVerify.visible || members.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
         || sidebar.conversationList.contextMenu.visible
+    readonly property alias keysViewItem: keysView
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms

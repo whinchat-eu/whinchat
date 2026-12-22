@@ -109,8 +109,11 @@ impl Keyring {
         if self.own.len() >= super::MAX_OWN {
             return Err(Error::TooMany);
         }
+        // No validity on the builder (its default is three years, also on the subkeys); the
+        // expiry is set on the primary key below, where renewing sets it too.
         let (cert, _) = CertBuilder::general_purpose([user_id])
             .set_creation_time(now)
+            .set_validity_period(None)
             .set_password(Some(Password::from(passphrase)))
             .generate()
             .map_err(|_| Error::Failed)?;
@@ -292,6 +295,7 @@ mod tests {
     #[test]
     fn a_generated_key_is_protected_and_can_be_exported() {
         let (r, fp) = ring_with_key(365);
+        assert_eq!(ring_with_key(0).0.own_keys(now())[0].key.expires_ms, None);
         let v = &r.own_keys(now())[0];
         assert!(v.locked, "the secret key is protected by the passphrase");
         assert!(v.key.expires_ms.is_some());
@@ -345,6 +349,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         r.renew_own(&fp, PASS, 0, now()).unwrap();
         assert_eq!(own_state(&r, later).1, None);
+        // No expiry means none on the subkeys either (the builder's default is three years).
+        let far = now() + Duration::from_hours(24 * 365 * 5);
+        assert_eq!(own_state(&r, far).0, KeyState::Valid);
+        assert!(r.own_keys(far)[0].key.can_encrypt);
     }
 
     #[test]
