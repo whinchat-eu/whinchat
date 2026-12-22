@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests scripts/make-release-artifacts.sh and scripts/check-release-ready.sh in a throwaway
 # git repository (no network, no real key: the gpg test makes a key in a scratch GNUPGHOME).
-set -uo pipefail
+set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/whinchat-reltest.XXXXXX")
-cleanup() { GNUPGHOME=$T/gnupg gpgconf --kill all 2>/dev/null; rm -rf "$T"; }
+cleanup() { GNUPGHOME=$T/gnupg gpgconf --kill all 2>/dev/null || true; rm -rf "$T"; }
 trap cleanup EXIT
 fails=0
 ok() { echo "ok   $1"; }
@@ -25,10 +25,10 @@ expect "clean tagged tree builds" "$MK" 1.2.3 --out "$T/out1"
 expect "tarball and sums exist" test -s "$T/out1/whinchat-1.2.3.tar.gz" -a -s "$T/out1/SHA256SUMS"
 expect "sums verify" bash -c "cd '$T/out1' && sha256sum -c SHA256SUMS"
 expect "top directory is whinchat-<version>" bash -c "tar -tzf '$T/out1/whinchat-1.2.3.tar.gz' | grep -q '^whinchat-1.2.3/src/a.txt$'"
-"$MK" 1.2.3 --out "$T/out1" 2>&1 | grep -q "Not signed" && ok "without a key it only says what to do" || bad "unsigned message"
+grep -q "Not signed" <<<"$("$MK" 1.2.3 --out "$T/out1" 2>&1)" && ok "without a key it only says what to do" || bad "unsigned message"
 expect "no signature file without a key" bash -c "! ls '$T'/out1/*.asc"
 # Reproducible: a second build, later, gives the same bytes.
-sleep 1; "$MK" 1.2.3 --out "$T/out2" >/dev/null 2>&1
+sleep 1; "$MK" 1.2.3 --out "$T/out2" >/dev/null 2>&1 || bad "second build runs"
 expect "second build is byte-identical" cmp "$T/out1/whinchat-1.2.3.tar.gz" "$T/out2/whinchat-1.2.3.tar.gz"
 # Dirty tree.
 echo x >> src/a.txt
@@ -70,9 +70,9 @@ git checkout -q src/a.txt
 # The real run needs cargo-cyclonedx 0.5.10 and the crates in the registry: otherwise it is
 # SKIPPED, loudly. Two clones in different folders must give the same archive.
 cd "$ROOT" || exit 2
-if cargo cyclonedx --version 2>/dev/null | grep -q ' 0\.5\.10$' && cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
+if grep -q ' 0\.5\.10$' <<<"$(cargo cyclonedx --version 2>/dev/null)" && cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
     for n in a b; do
-        git clone -q --no-hardlinks "$ROOT" "$T/clone-$n" 2>/dev/null
+        git clone -q --no-hardlinks "$ROOT" "$T/clone-$n" 2>/dev/null || { bad "sbom: clone $n"; continue; }
         # The clone has the committed state only; the scripts under test are the committed ones.
         sleep 1
         (cd "$T/clone-$n" && "$T/clone-$n/scripts/make-sbom.sh" 0.0.0-test --out "$T/sbom-$n" >"$T/out" 2>&1) || { bad "sbom: run in clone $n"; sed 's/^/     /' "$T/out"; }

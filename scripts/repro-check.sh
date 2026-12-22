@@ -55,7 +55,7 @@ build() { # name dir
     mkdir -p "$dir/src"
     git -C "$ROOT" archive HEAD | tar -x -C "$dir/src"
     (
-        cd "$dir/src"
+        cd "$dir/src" || exit 1
         export CARGO_TARGET_DIR=$dir/target
         # Rust: the source tree, the registry and the toolchain get fixed names. C and C++
         # (cxx-qt bridge, aws-lc): the same mapping for the compilers.
