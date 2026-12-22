@@ -81,10 +81,7 @@ impl Inner {
         // The policy's deny list, for what a host connects to by itself (calls' signaling).
         let deny = self.policy.deny_hosts();
         if !deny.is_empty() {
-            options.insert(
-                whinchat_tls::netconf::OPT_DENY_HOSTS.into(),
-                deny.join(","),
-            );
+            options.insert(whinchat_tls::netconf::OPT_DENY_HOSTS.into(), deny.join(","));
         }
         for control in self.controls.values() {
             control.set_extra_options(&options);

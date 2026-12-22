@@ -902,8 +902,14 @@ mod tests {
     fn a_policy_that_forbids_calls_keeps_every_device_closed_even_for_a_test() {
         let (h, _, p) = host();
         h.set_policy(false, false);
-        assert_eq!(h.test_start(true, false).err(), Some(DeviceError::Forbidden));
-        assert_eq!(h.test_start(false, true).err(), Some(DeviceError::Forbidden));
+        assert_eq!(
+            h.test_start(true, false).err(),
+            Some(DeviceError::Forbidden)
+        );
+        assert_eq!(
+            h.test_start(false, true).err(),
+            Some(DeviceError::Forbidden)
+        );
         assert_eq!(h.test_start(true, true).err(), Some(DeviceError::Forbidden));
         assert!(!h.testing());
         // Not even a call that was somehow reported as answered opens a thing.

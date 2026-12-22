@@ -1743,13 +1743,16 @@ enum EndReasonOrMissed {
 mod guard_tests {
     use super::names_a_local_address;
 
-    const RELAY: &str = "candidate:7 1 udp 16777215 203.0.113.5 50002 typ relay raddr 0.0.0.0 rport 0";
+    const RELAY: &str =
+        "candidate:7 1 udp 16777215 203.0.113.5 50002 typ relay raddr 0.0.0.0 rport 0";
 
     #[test]
     fn only_relayed_candidates_may_go_to_the_peer_when_the_address_is_hidden() {
         assert!(!names_a_local_address(RELAY));
         assert!(!names_a_local_address(&format!("a={RELAY}")));
-        assert!(!names_a_local_address("v=0\r\ns=-\r\nt=0 0\r\na=ice-ufrag:x\r\n"));
+        assert!(!names_a_local_address(
+            "v=0\r\ns=-\r\nt=0 0\r\na=ice-ufrag:x\r\n"
+        ));
         // An SDP with a relay and a host line leaks through the host line.
         let sdp = format!(
             "v=0\r\ns=-\r\na={RELAY}\r\na=candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host\r\n"

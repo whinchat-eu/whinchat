@@ -991,7 +991,9 @@ fn hide_my_address_puts_no_local_address_into_any_sdp_or_candidate() {
                 );
             }
             // No IPv6 address and no host or reflexive candidate either.
-            assert!(!t.contains("typ host") && !t.contains("typ srflx") && !t.contains("typ prflx"));
+            assert!(
+                !t.contains("typ host") && !t.contains("typ srflx") && !t.contains("typ prflx")
+            );
         }
     }
 }
