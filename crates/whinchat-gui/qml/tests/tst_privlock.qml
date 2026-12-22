@@ -204,6 +204,27 @@ Item {
             compare(Privacy.view.panicShortcut, "Ctrl+Shift+J")
             verify(!note.visible)
         }
+        // The panic shortcut is an application shortcut: it would swallow the key that is held to talk.
+        function test_the_push_to_talk_key_is_refused_as_the_panic_shortcut() {
+            CallDevices.pttKey = "F9"
+            CallDevices.pushToTalk = true
+            press(findButton(panic, "Change"))
+            keyClick(Qt.Key_F9)
+            verify(panic.capturing, "the person can try again")
+            compare(Privacy.view.panicShortcut, "Ctrl+Alt+L", "unchanged")
+            const note = findChild(panic, "shortcutRefused")
+            verify(note.visible)
+            compare(note.text, "F9 is your push-to-talk key for calls. Choose another combination.")
+            keyClick(Qt.Key_F8)
+            compare(Privacy.view.panicShortcut, "F8", "another function key is fine")
+            Privacy.setShortcut("Ctrl+Alt+L")
+            CallDevices.pushToTalk = false
+            press(findButton(panic, "Change"))
+            keyClick(Qt.Key_F9)
+            compare(Privacy.view.panicShortcut, "F9", "with push to talk off the key is free")
+            Privacy.setShortcut("Ctrl+Alt+L")
+            CallDevices.pttKey = "Space"
+        }
         function test_setting_changing_and_removing_the_passphrase() {
             const fields = findFields(panic, [])
             const current = fields[0], fresh = fields[1]

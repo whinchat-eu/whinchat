@@ -683,7 +683,7 @@ impl qobject::App {
 
     /// The built-in "What's new" list of the help dialog, as a JSON array of texts.
     pub fn whats_new(&self) -> QString {
-        q(&crate::core::whatsnew::json())
+        q(&crate::core::whatsnew::json(&self.language().to_string()))
     }
 
     /// The JSON text of a built-in theme; empty for an unknown name.

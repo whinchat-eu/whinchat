@@ -212,6 +212,29 @@ Item {
             verifier.open()
             verify(button(verifier, "I compared it: mark as verified") === null)
         }
+        // In a small window the long German and French buttons wrap, and the text lines keep the width.
+        function test_the_verify_dialog_fits_a_small_window_in_german_and_french() {
+            verifier.preferredWidth = 330
+            for (const lang of ["de", "fr"]) {
+                App.setLanguage(lang)
+                verifier.key = Object.assign({}, Pgp.view.contacts[0], { trust: "seen" })
+                verifier.open()
+                tryVerify(() => verifier.opened)
+                wait(50)
+                const hint = named(verifier, "fingerprintGroups")
+                verify(hint !== null)
+                const marks = buttons(verifier).filter(b => b.visible)
+                verify(marks.length >= 3, "buttons: " + marks.length)
+                for (const b of marks) {
+                    const right = b.mapToItem(verifier.contentItem, b.width, 0).x
+                    verify(right <= verifier.contentItem.width + 1, lang + " '" + b.text + "' ends at " + right + " of " + verifier.contentItem.width)
+                }
+                verifier.close()
+                tryVerify(() => !verifier.opened)
+            }
+            App.setLanguage("en")
+            verifier.preferredWidth = Theme.dialogWidth
+        }
         function test_matrix_devices_are_a_separate_section_with_their_own_button() {
             App.accounts = [App.account("matrix:alpha", "matrix", "Demo Matrix", "personal", "", "#3A6593", "DM", "e2e", { capVerification: true }),
                             App.account("corp:beta", "corp", "Demo Corp", "work", "", "#aa5533", "DC", "encrypted", {})]

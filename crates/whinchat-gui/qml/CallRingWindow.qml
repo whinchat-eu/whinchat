@@ -141,6 +141,7 @@ ApplicationWindow {
                 }
             }
             Txt {
+                objectName: "ringMore"
                 visible: root.rings.length > 1
                 text: App.trArgs("call-ring-more", JSON.stringify({ n: root.rings.length - 1 }), App.revision)
                 color: Theme.muted

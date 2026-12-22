@@ -16,7 +16,8 @@ AppDialog {
     signal setupRequested
 
     // The built-in list of "What's new" (a JSON array of texts).
-    readonly property var news: Util.parse(App.whatsNew())
+    // The list is in the language of the program (App.revision: it changes with it).
+    readonly property var news: App.revision >= 0 ? Util.parse(App.whatsNew()) : []
     readonly property var messageLevels: ["unprotected", "encrypted", "e2e", "quantum"]
     readonly property var callLevels: ["none", "transport", "e2e"]
 

@@ -201,6 +201,7 @@ sign-in-server-placeholder-matrix = matrix.example.org
 sign-in-server-placeholder-teamserver = mattermost.example.org
 sign-in-user-label = User name
 sign-in-user-placeholder = @name:example.org or name
+sign-in-user-placeholder-teamserver = name or e-mail address
 sign-in-password-label = Password
 sign-in-password-hint = The password is sent to your homeserver once to sign in and is not stored. Whinchat keeps only an access token in the system keyring.
 sign-in-password-hint-teamserver = The password is sent to your Mattermost server once to sign in and is not stored. Whinchat keeps only a session token in the system keyring. With two-step verification, type the password, a space and the current code. To sign in with a personal access token, type [token] as the user name and the token as the password.
@@ -1495,6 +1496,7 @@ lock-shortcut-press = Press the new keys … (Esc cancels)
 lock-shortcut-change = Change
 lock-shortcut-hint = Works while a Whinchat window has the focus. Use Ctrl, Alt or Meta with a letter or digit, or a function key. The tray menu has "Lock now" too.
 lock-shortcut-reserved = { $keys } is used for writing or by the app. Choose another combination.
+lock-shortcut-ptt = { $keys } is your push-to-talk key for calls. Choose another combination.
 lock-shortcut-conflict = The panic shortcut { $keys } is also used for writing or by the app, so it may not lock. Whinchat has not changed it: choose another combination.
 lock-shortcut-conflict-change = Change shortcut
 lock-pass-heading = Passphrase of the lock screen
@@ -2063,6 +2065,7 @@ sign-in-sso-hint = Your browser opens the sign-in page of your homeserver. Whinc
 
 # Chat windows (docs/windows.md)
 window-open = Open in new window
+header-more = More actions
 window-close = Close this window
 window-chat-name = Chat: { $name }
 window-restore = Restore chat windows
@@ -2256,7 +2259,11 @@ call-ring-title-audio = Incoming voice call
 call-ring-title-video = Incoming video call
 call-ring-neutral = Incoming call
 call-ring-via = on { $account }
-call-ring-more = { $n } more calls are ringing.
+call-ring-more =
+    { $n ->
+        [one] One more call is ringing.
+       *[other] { $n } more calls are ringing.
+    }
 call-ring-hint = Enter answers, Esc silences the ring. A silenced call can still be answered in the call list.
 call-accept = Accept
 call-accept-audio = Accept as audio only

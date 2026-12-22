@@ -135,7 +135,8 @@ AppDialog {
             Accessible.name: App.tr("keys-verify-paste-title", App.revision)
         }
     }
-    RowLayout {
+    Flow {
+        Layout.fillWidth: true
         spacing: Theme.s2
         AppButton {
             text: App.tr("keys-verify-check", App.revision)
@@ -162,17 +163,26 @@ AppDialog {
         Accessible.name: text
     }
 
-    RowLayout {
+    // A Flow, not a row: in a small window the long words of the buttons wrap into a second line.
+    Flow {
+        id: buttons
         Layout.fillWidth: true
         spacing: Theme.s2
-        Item { Layout.fillWidth: true }
+        Item {
+            // The room that is left pushes the buttons to the right.
+            height: 1
+            width: Math.max(0, buttons.width - 1 - closeButton.width - buttons.spacing
+                - (markButton.visible ? markButton.width + buttons.spacing : 0))
+        }
         AppButton {
+            id: markButton
             visible: !root.isOwn
             text: App.tr("keys-verify-mark", App.revision)
             enabled: root.key.trust !== "verified"
             onClicked: Pgp.setTrustLevel(root.key.fingerprint, "verified")
         }
         AppButton {
+            id: closeButton
             kind: "primary"
             text: App.tr("dialog-close", App.revision)
             onClicked: root.close()
