@@ -67,7 +67,7 @@ fn row(r: &CallRow) -> Value {
     let connection = match r.route {
         CallRoute::Direct => "direct",
         CallRoute::Relayed => "relayed",
-        _ => "unknown",
+        CallRoute::Unknown => "unknown",
     };
     json!({
         "account": r.account,

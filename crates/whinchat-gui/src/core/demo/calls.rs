@@ -64,6 +64,7 @@ impl Calls {
 impl Shared {
     /// The demo says what a real call would be today: encrypted to the server (or the peer's
     /// media endpoint), never end to end, whatever the level of its messages.
+    #[allow(clippy::unused_self)] // one answer for every level today; a per-level one may return
     pub(super) fn call_security(&self) -> CallSecurity {
         CallSecurity::TransportOnly
     }

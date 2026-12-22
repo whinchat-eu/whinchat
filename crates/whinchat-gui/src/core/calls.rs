@@ -555,7 +555,6 @@ impl CallBook {
         }
     }
 
-
     /// Remembers a hint. A newer hint of the same conversation replaces the older one.
     pub fn add_notice(&mut self, account: &str, notice: &CallNotice, now_ms: i64) {
         self.notices
@@ -750,15 +749,41 @@ mod tests {
     fn the_gate_asks_the_backend_first_and_then_the_policy() {
         let open = PolicyView::none();
         assert_eq!(
-            gate(&caps(false, false), &open, &MediaMode::Synthetic, CallKind::Audio),
+            gate(
+                &caps(false, false),
+                &open,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
             Err(Refusal::Unsupported)
         );
         assert_eq!(
-            gate(&caps(true, false), &open, &MediaMode::Synthetic, CallKind::Video),
+            gate(
+                &caps(true, false),
+                &open,
+                &MediaMode::Synthetic,
+                CallKind::Video
+            ),
             Err(Refusal::Unsupported)
         );
-        assert_eq!(gate(&caps(true, false), &open, &MediaMode::Synthetic, CallKind::Audio), Ok(()));
-        assert_eq!(gate(&caps(true, true), &open, &MediaMode::Synthetic, CallKind::Video), Ok(()));
+        assert_eq!(
+            gate(
+                &caps(true, false),
+                &open,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            gate(
+                &caps(true, true),
+                &open,
+                &MediaMode::Synthetic,
+                CallKind::Video
+            ),
+            Ok(())
+        );
         let policy = |text: &str| {
             let (l, _) = whinchat_policy::parse(&format!("policy_version = 1\n{text}")).unwrap();
             PolicyView::from(whinchat_policy::Policy::merge(
@@ -769,18 +794,41 @@ mod tests {
         };
         let no_calls = policy("calls = \"forbidden\"");
         assert_eq!(
-            gate(&caps(true, true), &no_calls, &MediaMode::Synthetic, CallKind::Audio),
+            gate(
+                &caps(true, true),
+                &no_calls,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
             Err(Refusal::Policy)
         );
         let no_video = policy("call_video = \"forbidden\"");
-        assert_eq!(gate(&caps(true, true), &no_video, &MediaMode::Synthetic, CallKind::Audio), Ok(()));
         assert_eq!(
-            gate(&caps(true, true), &no_video, &MediaMode::Synthetic, CallKind::Video),
+            gate(
+                &caps(true, true),
+                &no_video,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            gate(
+                &caps(true, true),
+                &no_video,
+                &MediaMode::Synthetic,
+                CallKind::Video
+            ),
             Err(Refusal::Policy)
         );
         // A policy never makes up for a backend that cannot.
         assert_eq!(
-            gate(&caps(false, false), &no_calls, &MediaMode::Synthetic, CallKind::Audio),
+            gate(
+                &caps(false, false),
+                &no_calls,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
             Err(Refusal::Unsupported)
         );
         assert_eq!(Refusal::Policy.reason(), Some(EndReason::PolicyBlocked));
@@ -795,7 +843,12 @@ mod tests {
             Err(Refusal::NoEngine)
         );
         assert_eq!(
-            gate(&caps(true, true), &open, &MediaMode::Synthetic, CallKind::Audio),
+            gate(
+                &caps(true, true),
+                &open,
+                &MediaMode::Synthetic,
+                CallKind::Audio
+            ),
             Ok(())
         );
         // A backend without calls stays "unsupported", whatever the engine.
@@ -809,13 +862,19 @@ mod tests {
     fn the_synthetic_engine_is_only_for_the_demo() {
         let exe = std::env::current_exe().unwrap();
         assert_eq!(MediaMode::for_run(true, None), MediaMode::Synthetic);
-        assert_eq!(MediaMode::for_run(true, Some(exe.clone())), MediaMode::Synthetic);
+        assert_eq!(
+            MediaMode::for_run(true, Some(exe.clone())),
+            MediaMode::Synthetic
+        );
         assert_eq!(MediaMode::for_run(false, None), MediaMode::Off);
         assert_eq!(
             MediaMode::for_run(false, Some("/nonexistent/whinchat-media".into())),
             MediaMode::Off
         );
-        assert_eq!(MediaMode::for_run(false, Some(exe.clone())), MediaMode::Process(exe));
+        assert_eq!(
+            MediaMode::for_run(false, Some(exe.clone())),
+            MediaMode::Process(exe)
+        );
         assert!(!MediaMode::Off.has_engine());
     }
 
