@@ -103,6 +103,39 @@ impl Instance {
         (b, AccountId(user.clone()))
     }
 
+    /// Whether the conversation `token` has a call running, as `name` sees it (`None`: no
+    /// answer). A call of an earlier test that ended without hanging up stays until the
+    /// server drops its sessions.
+    pub(super) fn room_has_call(&self, name: &str, token: &str) -> Option<bool> {
+        use std::io::Write;
+        let (user, pw) = &self.users[name];
+        let quoted = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut child = Process::new("curl")
+            .args(["-sS", "--cacert", &self.ca_path, "-K", "-"])
+            .args([
+                "-H",
+                "OCS-APIRequest: true",
+                "-H",
+                "Accept: application/json",
+            ])
+            .arg(format!(
+                "{}/ocs/v2.php/apps/spreed/api/v4/room/{token}",
+                self.url
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("curl is installed");
+        // Secrets go through stdin, never through the arguments.
+        let config = format!("user = \"{}\"\n", quoted(&format!("{user}:{pw}")));
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(config.as_bytes());
+        }
+        let out = child.wait_with_output().ok()?;
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        v["ocs"]["data"]["hasCall"].as_bool()
+    }
+
     /// The person agrees to the login flow `flow_url` in the browser: the
     /// instance's page for the alternative login with an app password. That
     /// password is handed to the client, which revokes it when it signs out, so

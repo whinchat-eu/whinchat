@@ -1318,6 +1318,23 @@ async fn group_rig(name: &str, hpb: &Hpb, hide_ip: bool) -> Option<Group> {
         );
         return None;
     };
+    // A call that already runs when a side first sees the room does not ring there: the call
+    // of an earlier test that failed half-way must be over first.
+    let end = Instant::now() + Duration::from_secs(150);
+    loop {
+        let (talk, room) = (hpb.talk.clone(), hpb.room.clone());
+        let busy = tokio::task::spawn_blocking(move || talk.room_has_call("alice", &room))
+            .await
+            .unwrap();
+        if busy == Some(false) {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "timeout waiting for: no call left in the group conversation"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     let seed = u64::from(std::process::id()) << 20;
     let mut sides = Vec::new();
     for (n, user) in ["alice", "bob", "carol"].into_iter().enumerate() {
@@ -1605,7 +1622,7 @@ async fn a_talk_group_video_call_through_the_hpb_shows_pictures_on_every_side() 
         assert_eq!(s.probe.open_now(Slot::Camera), 1, "{}", s.user);
     }
     // The pictures keep coming (the test pattern moves with every frame).
-    let first: Vec<String> = g.sides.iter().map(|s| picture(s)).collect();
+    let first: Vec<String> = g.sides.iter().map(&picture).collect();
     g.until(15, "a newer picture on every side", |g| {
         g.sides.iter().zip(&first).all(|(s, f)| picture(s) != *f)
     })

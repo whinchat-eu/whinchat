@@ -14,8 +14,6 @@ use whinchat_media::proto::SessionId;
 /// How far one session may run ahead of a quiet one before the quiet one counts as silent
 /// (three frames of 48 kHz mono).
 const LAG: usize = 3 * 960;
-/// The most samples held (a session that runs away does not grow the buffer without end).
-const MAX_HELD: usize = 48_000;
 
 #[derive(Default)]
 pub(super) struct Mixer {
@@ -29,8 +27,8 @@ impl Mixer {
     /// speaker, in the same encoding (empty: nothing yet).
     pub(super) fn push(&mut self, from: SessionId, pcm: &[u8]) -> Vec<u8> {
         let at = *self.cursor.entry(from).or_insert(0);
-        for (i, s) in pcm.chunks_exact(2).enumerate() {
-            let v = i32::from(i16::from_le_bytes([s[0], s[1]]));
+        for (i, s) in pcm.as_chunks::<2>().0.iter().enumerate() {
+            let v = i32::from(i16::from_le_bytes(*s));
             match self.buf.get_mut(at + i) {
                 Some(slot) => *slot += v,
                 None => self.buf.push_back(v),
@@ -39,9 +37,8 @@ impl Mixer {
         self.cursor.insert(from, at + pcm.len() / 2);
         let newest = self.buf.len();
         let slowest = self.cursor.values().copied().min().unwrap_or(newest);
-        let ready = slowest
-            .max(newest.saturating_sub(LAG))
-            .max(newest.saturating_sub(MAX_HELD));
+        // (So the buffer never holds more than `LAG` plus a frame.)
+        let ready = slowest.max(newest.saturating_sub(LAG));
         for c in self.cursor.values_mut() {
             *c = c.saturating_sub(ready);
         }
@@ -72,8 +69,10 @@ mod tests {
     }
 
     fn samples(b: &[u8]) -> Vec<i16> {
-        b.chunks_exact(2)
-            .map(|s| i16::from_le_bytes([s[0], s[1]]))
+        b.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|s| i16::from_le_bytes(*s))
             .collect()
     }
 

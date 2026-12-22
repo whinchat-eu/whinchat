@@ -8,7 +8,8 @@
 #                                                  app from the app store, a few minutes more)
 #   CALL_HPB=1 sh scripts/call-integration.sh    (also the Talk group calls through a local
 #                                                  signaling server, Janus and coturn:
-#                                                  scripts/hpb-instance.sh)
+#                                                  scripts/hpb-instance.sh; without CALL_TALK
+#                                                  the one-to-one Talk call goes through it too)
 # Starts coturn and Synapse (both on 127.0.0.1, random ports, a random shared secret per run),
 # runs the ignored tests `core::tests::e2e_calls`, and removes everything again, also when a test
 # fails or the script is interrupted. Needs podman (or CONTAINER=docker), the images
@@ -137,6 +138,11 @@ if [ -n "${CALL_HPB:-}" ]; then
   "$SCRIPT_DIR/hpb-instance.sh" up
   WHINCHAT_HPB_ENV=$("$SCRIPT_DIR/hpb-instance.sh" env)
   export WHINCHAT_HPB_ENV
+  # Without CALL_TALK the one-to-one Talk test runs through the signaling server.
+  if [ -z "${WHINCHAT_TALK_ENV:-}" ]; then
+    WHINCHAT_TALK_ENV=$HPB_STATE_DIR/talk/talk.env
+    export WHINCHAT_TALK_ENV
+  fi
 fi
 
 cd "$REPO_DIR"

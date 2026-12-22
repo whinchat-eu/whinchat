@@ -203,8 +203,11 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
   out as its only STUN and TURN server. Three cores (alice, bob, carol) join one Talk group call
   through it: the tone of each reaches the other two (the talker hears silence), carol leaves and
   the other two go on, carol joins the running call again; and with "hide my IP address" on all
-  three every datagram goes to the TURN server (none to the media server, `route` is `Relayed`).
-  Audio only: video in group calls is not tested.
+  three every datagram goes to the TURN server (none to the media server, `route` is `Relayed`);
+  a video group call shows the synthetic camera's pictures on every side. Without `CALL_TALK=1`
+  the one-to-one Talk test runs through the signaling server too. Each group test waits until the
+  conversation has no call left: a call that already runs when a side first sees the conversation
+  does not ring there.
 
 The script is not part of the blocking CI: the core needs the Qt build (about 3 minutes of
 compile for the test binary on a warm cache) plus two images.

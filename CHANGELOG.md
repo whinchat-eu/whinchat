@@ -434,7 +434,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
   were played one after the other as one stream of twice the length instead of mixed; and the
   candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
-  Janus and browsers drop.
+  Janus and browsers drop. The caller of a one-to-one Talk call through a signaling server heard
+  nothing: the other side was announced before its joining answered the call, and its session was
+  never opened.
 
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 
