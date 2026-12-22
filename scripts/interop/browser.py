@@ -222,15 +222,20 @@ def until(d, script, secs, what):
 def outside_requests(d):
     """Hosts beyond this machine that the page asked for since the last call (Chromium's network
     log). The network namespace lets nothing out; this shows that the web client did not try."""
-    hosts = set()
+    hosts, seen = set(), 0
     for entry in d.get_log("performance"):
         m = json.loads(entry["message"])["message"]
         if m.get("method") not in ("Network.requestWillBeSent", "Network.webSocketCreated"):
             continue
         url = m["params"].get("request", {}).get("url") or m["params"].get("url", "")
+        seen += 1
         host = urllib.parse.urlsplit(url).hostname
         if url.split(":", 1)[0] in ("http", "https", "ws", "wss") and host not in ("localhost", "127.0.0.1"):
             hosts.add(host)
+    log("network log:", seen, "requests, outside this machine:", sorted(hosts) or "none")
+    # A page that polls its server asks for something in every call: an empty log is a broken one.
+    if not seen:
+        raise RuntimeError("Chromium's network log is empty")
     return sorted(hosts)
 
 

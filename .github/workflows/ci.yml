@@ -107,6 +107,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libdbus-1-dev podman jq curl openssl
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The container tests run in a network namespace without a way out (scripts/lib/egress.sh).
+      - run: sh tools/test-egress.sh
       - run: sh scripts/matrix-integration.sh
 
   # The Mattermost backend against throw-away local containers (Mattermost Team Edition and

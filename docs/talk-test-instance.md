@@ -14,7 +14,10 @@ scripts/talk-instance.sh prepare     # pull, install Nextcloud and Talk into the
 
 The test scripts run `prepare` with network and then `up` in a network namespace with only a
 loopback (`scripts/lib/egress.sh`, `docs/ci.md`): the container of `up` reaches nothing outside
-this machine. Both switch off what calls home: the app store, the update check, the news and
+this machine. The download of `prepare` (the app list of apps.nextcloud.com, the release archive
+it names, a GitHub release of `nextcloud-releases/spreed`) is checked by Nextcloud itself: the
+archive's SHA-512 signature against the app's certificate, which Nextcloud's app store authority
+signed (`lib/private/Installer.php`); the version is logged. Both switch off what calls home: the app store, the update check, the news and
 survey apps, and `has_internet_connection` (else Talk hands out `stun.nextcloud.com`).
 
 Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443),

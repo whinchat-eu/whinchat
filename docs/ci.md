@@ -8,7 +8,7 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | --- | --- | --- | --- | --- |
 | `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
 | `ci.yml` | same | `release-ready` (`scripts/check-release-ready.sh --warn-only`) | no, only warnings | 2 min |
-| `ci.yml` | same | `matrix-integration` (`scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
+| `ci.yml` | same | `matrix-integration` (`tools/test-egress.sh`, then `scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `teamserver-integration` (`scripts/teamserver-integration.sh`: the Mattermost tests against local Mattermost and PostgreSQL containers; `docs/mattermost.md`) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target, 61 targets: 30 min build plus 33 min run) | no (`continue-on-error`) | 60-70 min |
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
@@ -265,6 +265,8 @@ Tests never read or write the real profile, the keyring or the session bus:
   fails the test when Chromium's network log shows a request to any host but `localhost`. Only
   rootless podman can do this; `CONTAINER=docker` is refused. Without it, measured on the
   development machine, every container (host networking or pasta) reached both addresses.
+  `tools/test-egress.sh` tests the check itself without the internet (it lets 1.1.1.1 and
+  9.9.9.9 answer on the loopback of a namespace of its own).
   `tools/run-gui-tests-container.sh` runs with `--network none` already.
 - **Test folders are removed.** The interface's `settings::temp_dir` returns a guard that removes
   the folder when it is dropped, also when the test fails.
