@@ -77,7 +77,9 @@ What exists today:
 - Conversations (`docs/conversations.md`): an "@ me" view of everything that mentions you across
   all accounts, and, shown only where the account's service offers them: pinned messages
   (Matrix, Telegram), threads (Matrix) and polls (Matrix, Talk with the server feature
-  `talk-polls`, Telegram); the demo has all three, Teams none.
+  `talk-polls`, Telegram); the demo has all three, Teams none. The list has no fixed length:
+  it loads more as you scroll, and the search can ask the services for conversations by name
+  that are not loaded yet.
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).

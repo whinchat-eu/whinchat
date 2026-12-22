@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Conversation list without the limit of 50 per account: backends hand it out in pages
+  (`Capabilities::conversation_paging`, `Backend::conversations_page`; Teams, Talk, Mattermost,
+  Matrix, Telegram and the demo). The list loads the next page when scrolled near its end, a few
+  more in the background (one every two seconds), and says "Loading more conversations …" while
+  it goes on. The search shows the conversations whose title matches and, on a click, asks the
+  services for those not loaded yet (`Capabilities::conversation_search`,
+  `Backend::search_conversations`). Wire: the requests `ConversationsPage` and
+  `SearchConversations` and the response `ConversationPage` appended (version 8 stays).
+  `docs/conversations.md`.
+
 - Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 

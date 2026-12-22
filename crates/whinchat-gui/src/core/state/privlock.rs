@@ -39,6 +39,7 @@ impl State {
         // The windows are hidden: nobody works in one, so nothing there counts as read.
         self.wins.focus = None;
         self.cache_ui.search_json = String::new();
+        self.begin_conv_search("", &[]);
         self.cache_ui.jump = String::new();
         self.members = MembersView::default();
         self.forget_previews_and_people();

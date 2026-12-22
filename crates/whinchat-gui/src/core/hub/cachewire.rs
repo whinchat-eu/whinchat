@@ -369,8 +369,14 @@ impl Inner {
             Command::ClearCache(a) => self.clear_cache(Some(&a)),
             Command::ClearAllCaches => self.clear_cache(None),
             Command::RefreshCache => self.refresh_cache_view(),
-            Command::Search { query, filters } => self.search(&query, &filters),
-            Command::ClearSearch => self.clear_search(),
+            Command::Search { query, filters } => {
+                self.conv_search(&query, false);
+                self.search(&query, &filters);
+            }
+            Command::ClearSearch => {
+                self.conv_search("", false);
+                self.clear_search();
+            }
             Command::OpenMessage {
                 account,
                 conversation,

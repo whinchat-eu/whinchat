@@ -251,6 +251,9 @@ pub struct Slot {
     /// Protection of single conversations, by the backend's conversation id.
     pub conv_security: HashMap<String, SecurityInfo>,
     pub conversations: Vec<Conversation>,
+    /// The cursor of the next page of the conversation list; `None` at its end or when the
+    /// backend does not page (`state/paging.rs`).
+    pub more: Option<String>,
     /// The backend sends `Event::Unread`; then messages do not count by themselves.
     pub sends_unread: bool,
     /// The host process of the account; `None` when the backend runs in this process.
@@ -347,6 +350,7 @@ mod media;
 pub use media::{Clip, is_voice};
 mod notices;
 mod offline;
+mod paging;
 mod people;
 mod privlock;
 pub use privlock::Open;
@@ -441,6 +445,8 @@ pub struct State {
     loc: Localizer,
     extra: Extras,
     cache_ui: offline::CacheUi,
+    /// The title search over all conversations.
+    conv_search: paging::ConvSearch,
     procs: Procs,
     /// Files in flight, previews and the people found for a mention.
     mx: Transfers,
@@ -502,6 +508,7 @@ impl State {
             loc: i18n::localizer(init.language),
             extra: Extras::default(),
             cache_ui: offline::CacheUi::default(),
+            conv_search: paging::ConvSearch::default(),
             procs: Procs::default(),
             mx: Transfers::default(),
             media: media::MediaState::default(),
@@ -714,6 +721,7 @@ impl State {
                 security: None,
                 conv_security: HashMap::new(),
                 conversations: Vec::new(),
+                more: None,
                 sends_unread: false,
                 process: None,
             },
@@ -2018,6 +2026,8 @@ impl State {
             second: self.second_json(),
             focused_pane: i32::from(self.focus),
             search_json: self.cache_ui.search_json.clone(),
+            conversations_more: self.conversations_more(),
+            conv_search_json: self.conv_search_json(),
             cache_json: self.cache_ui.cache_json.clone(),
             jump_message: self.cache_ui.jump.clone(),
             current_process_state: current_process.0,

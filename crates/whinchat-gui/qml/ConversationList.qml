@@ -39,6 +39,13 @@ Item {
     function focusList() {
         view.forceActiveFocus()
     }
+    // For the screenshot hook: the end of the list, and the title of a row.
+    function scrollToEnd() {
+        view.positionViewAtEnd()
+    }
+    function titleAt(i) {
+        return i >= 0 && i < rows.items.count ? rows.items.get(i).model.title : ""
+    }
     function pick(i) {
         if (i < 0 || i >= shownRows.length)
             return false
@@ -147,6 +154,33 @@ Item {
         Keys.onReturnPressed: if (currentItem) currentItem.activated()
         Keys.onEnterPressed: if (currentItem) currentItem.activated()
         Keys.onMenuPressed: if (currentItem) currentItem.contextRequested()
+        // Some account has conversations that are not loaded yet: scrolling near the end of the
+        // list asks for the next page (the core keeps one request per account at a time). Only
+        // a scroll asks, so a short filtered list does not pull in every page.
+        onContentYChanged: moreTimer.restart()
+        Timer {
+            id: moreTimer
+            interval: 150
+            onTriggered: {
+                if (App.conversationsMore && view.contentY + view.height >= view.contentHeight - 5 * Theme.rowHeight)
+                    App.loadMoreConversations()
+            }
+        }
+        // The list goes on: its end says so instead of looking like the last conversation.
+        footer: Item {
+            width: ListView.view ? ListView.view.width : 0
+            height: App.conversationsMore ? Theme.rowHeight : 0
+            visible: App.conversationsMore
+            Txt {
+                objectName: "conversationsMore"
+                anchors.centerIn: parent
+                text: App.tr("conversations-loading-more", App.revision)
+                color: Theme.sidebarMuted
+                font.pixelSize: Theme.fontSmall
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+        }
         Keys.onPressed: event => {
             if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier) && currentItem) {
                 currentItem.contextRequested()

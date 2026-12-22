@@ -64,6 +64,13 @@ QtObject {
     property string placeholdersJson: "[]"
     // Message cache and search (docs/gui-contract.md): JSON, the message to scroll to
     property string searchJson: ""
+    // Conversation pages and the title search (docs/gui-contract.md): `moreConvs` holds what the
+    // mock's "service" has and the list has not loaded yet; a test fills it.
+    property var moreConvs: []
+    readonly property bool conversationsMore: moreConvs.length > 0
+    property string convSearchJson: ""
+    property int loadMoreCalls: 0
+    property string serverQuery: ""
     property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "1h", "1d", "7d", "30d", "90d", "1y", "forever"], accounts: [] })
     property string jumpMessage: ""
     property bool checkUpdates: false
@@ -917,6 +924,7 @@ QtObject {
 
     // --- message cache and search (a plain substring search over the mock history)
     function search(query, filtersJson) {
+        convSearch(query, false)
         const q = String(query).trim().toLowerCase()
         if (q.length < 3) {
             searchJson = ""
@@ -985,7 +993,38 @@ QtObject {
         return JSON.stringify(Object.values(seen).filter(p => q === "" || p.name.toLowerCase().indexOf(q) >= 0)
             .sort((a, b) => b.messages - a.messages))
     }
-    function clearSearch() { searchJson = "" }
+    function clearSearch() {
+        searchJson = ""
+        convSearchJson = ""
+    }
+    function loadMoreConversations() {
+        loadMoreCalls += 1
+        setConversations((Store.data.conversations || []).concat(moreConvs.slice(0, 50)))
+        moreConvs = moreConvs.slice(50)
+    }
+    // The loaded titles at once; `server` also the not loaded ones (marked `fromServer`).
+    function convSearch(query, server) {
+        const q = String(query).trim().toLowerCase()
+        if (q.length < 3) {
+            convSearchJson = ""
+            return
+        }
+        const hit = (c, found) => ({ key: c.key, accountId: c.accountId, convId: c.convId, title: c.title,
+                                     kind: c.kind, accountName: c.accountName, accountColor: c.accountColor,
+                                     accountAbbr: c.accountAbbr, fromServer: found })
+        const loaded = Store.data.conversations || []
+        const hits = loaded.filter(c => c.title.toLowerCase().indexOf(q) >= 0).slice(0, 8).map(c => hit(c, false))
+        if (server) {
+            serverQuery = q
+            const found = moreConvs.filter(c => c.title.toLowerCase().indexOf(q) >= 0)
+            setConversations(loaded.concat(found))
+            moreConvs = moreConvs.filter(c => found.indexOf(c) < 0)
+            for (const c of found)
+                hits.push(hit(c, true))
+        }
+        convSearchJson = JSON.stringify({ query: q, running: false, server: true, asked: server === true, hits: hits })
+    }
+    function searchConversationsOnServer(query) { convSearch(query, true) }
     function openMessage(accountId, convId, messageId) {
         selectConversation(accountId, convId)
         jumpMessage = messageId

@@ -11,12 +11,21 @@ Item {
     signal opened(string accountId, string convId, string messageId)
     // A contact (the unified list of the people) was chosen: its card opens.
     signal contactRequested(string accountId, string name)
+    // A conversation whose title matches was chosen (loaded, or found by the service).
+    signal conversationChosen(string accountId, string convId)
 
     readonly property var result: Util.parseObject(App.searchJson)
     readonly property var hits: result && result.hits ? result.hits : []
     readonly property bool building: result ? result.building === true : false
     // The contacts whose name holds the query, a few of them; the book is local.
     readonly property var people: query.trim().length > 2 ? Util.parse(Contacts.find(query.trim())).slice(0, 3) : []
+    // The conversations whose title matches: the loaded ones, and on demand what the services
+    // of the accounts find among all of them (`convSearchJson`, docs/gui-contract.md).
+    readonly property var convResult: Util.parseObject(App.convSearchJson)
+    readonly property var convHits: convResult && convResult.hits ? convResult.hits : []
+    readonly property bool convAsked: convResult ? convResult.asked === true : false
+    readonly property bool convRunning: convResult ? convResult.running === true : false
+    readonly property bool convServer: convResult ? convResult.server === true : false
     readonly property alias filters: filterBar
     readonly property alias hitView: view
 
@@ -103,6 +112,97 @@ Item {
                         wrapMode: Text.NoWrap
                     }
                 }
+            }
+        }
+        ColumnLayout {
+            id: convSection
+            visible: root.convHits.length > 0 || root.convServer
+            spacing: 2
+            Layout.fillWidth: true
+            Txt {
+                text: App.tr("search-conversations", App.revision)
+                color: Theme.sidebarMuted
+                font.pixelSize: Theme.fontSmall
+                font.bold: true
+                Layout.fillWidth: true
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+            Repeater {
+                model: root.convHits
+                delegate: Rectangle {
+                    id: convHit
+                    required property var modelData
+                    implicitHeight: Theme.px(32)
+                    Layout.fillWidth: true
+                    radius: Theme.radiusM
+                    color: convHover.hovered ? Theme.sidebarHover : "transparent"
+                    border.width: activeFocus ? 2 : 0
+                    border.color: Theme.sidebarFocus
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.accountName + ", " + modelData.title
+                        + (modelData.fromServer ? ", " + App.tr("search-conversations-found", App.revision) : "")
+                    Accessible.onPressAction: convHit.open()
+                    Keys.onReturnPressed: convHit.open()
+                    Keys.onEnterPressed: convHit.open()
+                    function open() {
+                        root.conversationChosen(modelData.accountId, modelData.convId)
+                    }
+                    HoverHandler { id: convHover }
+                    TapHandler { onTapped: convHit.open() }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.s2
+                        anchors.rightMargin: Theme.s2
+                        spacing: Theme.s2
+                        AccountDot {
+                            accountColor: convHit.modelData.accountColor
+                            abbr: convHit.modelData.accountAbbr
+                            label: convHit.modelData.accountName
+                            size: Theme.px(18)
+                            showAbbr: true
+                            night: true
+                        }
+                        Txt {
+                            text: convHit.modelData.title
+                            color: Theme.sidebarText
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                            Layout.fillWidth: true
+                        }
+                        Txt {
+                            visible: convHit.modelData.fromServer === true
+                            text: App.tr("search-conversations-found", App.revision)
+                            color: Theme.sidebarMuted
+                            font.pixelSize: Theme.fontSmall
+                            wrapMode: Text.NoWrap
+                        }
+                    }
+                }
+            }
+            // Asks the services for the titles that are not loaded: only when the person says so.
+            AppButton {
+                objectName: "searchServerButton"
+                visible: root.convServer && !root.convAsked
+                kind: "ghost"
+                night: true
+                glyph: "magnifying-glass"
+                text: App.tr("search-conversations-server", App.revision)
+                Accessible.name: text
+                Layout.fillWidth: true
+                onClicked: App.searchConversationsOnServer(root.query.trim())
+            }
+            Txt {
+                visible: root.convAsked
+                text: root.convRunning ? App.tr("search-conversations-running", App.revision)
+                    : root.convHits.some(h => h.fromServer) ? ""
+                    : App.tr("search-conversations-none", App.revision)
+                color: Theme.sidebarMuted
+                font.pixelSize: Theme.fontSmall
+                Layout.fillWidth: true
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
         }
         ListView {
@@ -204,7 +304,7 @@ Item {
             }
         }
         EmptyState {
-            visible: view.count === 0 && !root.building && root.result !== null
+            visible: view.count === 0 && !root.building && root.result !== null && root.convHits.length === 0
             night: true
             glyph: "magnifying-glass"
             title: App.tr("search-empty", App.revision)

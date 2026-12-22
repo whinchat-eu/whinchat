@@ -96,6 +96,8 @@ pub mod qobject {
         #[qproperty(QString, second)]
         #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
         #[qproperty(QString, search_json, cxx_name = "searchJson")]
+        #[qproperty(bool, conversations_more, cxx_name = "conversationsMore")]
+        #[qproperty(QString, conv_search_json, cxx_name = "convSearchJson")]
         #[qproperty(QString, cache_json, cxx_name = "cacheJson")]
         #[qproperty(QString, jump_message, cxx_name = "jumpMessage")]
         #[qproperty(QString, current_process_state, cxx_name = "currentProcessState")]
@@ -422,6 +424,12 @@ pub mod qobject {
         #[cxx_name = "clearSearch"]
         fn clear_search(self: &App);
         #[qinvokable]
+        #[cxx_name = "loadMoreConversations"]
+        fn load_more_conversations(self: &App);
+        #[qinvokable]
+        #[cxx_name = "searchConversationsOnServer"]
+        fn search_conversations_on_server(self: &App, query: &QString);
+        #[qinvokable]
         #[cxx_name = "searchWho"]
         fn search_who(self: &App, query: &QString, accounts_json: &QString) -> QString;
         #[qinvokable]
@@ -536,6 +544,8 @@ pub struct AppRust {
     second: QString,
     focused_pane: i32,
     search_json: QString,
+    conversations_more: bool,
+    conv_search_json: QString,
     cache_json: QString,
     jump_message: QString,
     current_process_state: QString,
@@ -656,6 +666,8 @@ impl qobject::App {
         self.as_mut().set_second(q(&s.second));
         self.as_mut().set_focused_pane(s.focused_pane);
         self.as_mut().set_search_json(q(&s.search_json));
+        self.as_mut().set_conversations_more(s.conversations_more);
+        self.as_mut().set_conv_search_json(q(&s.conv_search_json));
         self.as_mut().set_cache_json(q(&s.cache_json));
         self.as_mut().set_jump_message(q(&s.jump_message));
         self.as_mut()
@@ -1091,6 +1103,14 @@ impl qobject::App {
 
     pub fn clear_search(&self) {
         send(Command::ClearSearch);
+    }
+
+    pub fn load_more_conversations(&self) {
+        send(Command::LoadMoreConversations);
+    }
+
+    pub fn search_conversations_on_server(&self, query: &QString) {
+        send(Command::SearchConversationsOnServer(query.to_string()));
     }
 
     pub fn open_message(&self, account_id: &QString, conv_id: &QString, message_id: &QString) {

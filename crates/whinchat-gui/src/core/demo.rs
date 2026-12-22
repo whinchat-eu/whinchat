@@ -579,6 +579,8 @@ impl Shared {
             mark_unread: self.level != DemoLevel::Unprotected,
             // A recording is sent as a voice message; the demo plays and hears nothing real.
             voice_messages: true,
+            conversation_paging: true,
+            conversation_search: true,
             rich_text: match self.level {
                 DemoLevel::Quantum => whinchat_protocol::RichText::all(),
                 // Like a chat service with a small set: marks, code and links only.
@@ -931,6 +933,18 @@ fn event_stream(shared: Arc<Shared>) -> BoxStream<'static, Event> {
     ))
 }
 
+impl DemoBackend {
+    /// All conversations, newest first.
+    fn sorted_conversations(&self) -> Result<Vec<Conversation>> {
+        let d = lock(&self.shared.data);
+        Shared::require_sign_in(&d)?;
+        self.shared.check_policy(&d)?;
+        let mut list: Vec<Conversation> = d.convs.iter().map(|c| c.info.clone()).collect();
+        list.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        Ok(list)
+    }
+}
+
 impl Backend for DemoBackend {
     fn id(&self) -> &'static str {
         "demo"
@@ -1095,13 +1109,35 @@ impl Backend for DemoBackend {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
-            let d = lock(&self.shared.data);
-            Shared::require_sign_in(&d)?;
-            self.shared.check_policy(&d)?;
-            let mut list: Vec<Conversation> = d.convs.iter().map(|c| c.info.clone()).collect();
-            list.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+            let mut list = self.sorted_conversations()?;
             list.truncate(limit);
             Ok(list)
+        })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        Box::pin(
+            async move { whinchat_protocol::page_of(self.sorted_conversations()?, cursor, limit) },
+        )
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            Ok(whinchat_protocol::search_titles(
+                self.sorted_conversations()?,
+                query,
+                limit,
+            ))
         })
     }
 
@@ -2093,6 +2129,36 @@ mod tests {
         b.mark_read(&acct(), &unread.id).await.unwrap();
         let after = b.conversations(&acct(), 50).await.unwrap();
         assert_eq!(after.iter().find(|c| c.id == unread.id).unwrap().unread, 0);
+    }
+
+    #[tokio::test]
+    async fn the_list_comes_in_pages_and_the_search_finds_titles() {
+        let b = demo();
+        assert!(b.capabilities().conversation_paging && b.capabilities().conversation_search);
+        let all = b.conversations(&acct(), 50).await.unwrap();
+        let first = b.conversations_page(&acct(), None, 3).await.unwrap();
+        let second = b
+            .conversations_page(&acct(), first.next.as_deref(), 50)
+            .await
+            .unwrap();
+        assert_eq!(second.next, None);
+        let paged: Vec<_> = first
+            .conversations
+            .into_iter()
+            .chain(second.conversations)
+            .collect();
+        assert_eq!(paged, all);
+        let e = b
+            .conversations_page(&acct(), Some("x"), 3)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        let named = all.iter().find(|c| !c.title.is_empty()).unwrap();
+        let found = b
+            .search_conversations(&acct(), &named.title, 5)
+            .await
+            .unwrap();
+        assert!(found.iter().any(|c| c.id == named.id));
     }
 }
 

@@ -1,8 +1,46 @@
-# Conversations: "@ me", pinned messages, threads, polls, reactions
+# Conversations: the list in pages, title search, "@ me", pinned messages, threads, polls, reactions
 
 Every feature here is gated by a capability of the account (`Capabilities`); a backend that
 cannot do something does not show the control and the core answers "unsupported" if it is asked
 anyway. Nothing is guessed from message text.
+
+## The list in pages and the title search
+
+The conversation list is not cut at a fixed number per account. A backend with
+`Capabilities::conversation_paging` hands it out in pages of 50
+(`Backend::conversations_page(account, cursor, limit)`, newest first; the cursor is opaque to
+the interface and handed back unchanged). The core loads the first page when the account
+connects, the next page of every account that has one when the list is scrolled near its end
+(`Command::LoadMoreConversations`, at most one request per account at a time), and up to four
+more in the background, one every two seconds, so that no service sees a burst at the start.
+While an account has more, the list ends with "Loading more conversations …" instead of looking
+complete (`App.conversationsMore`). A reload of the first page (a new conversation, a reconnect)
+keeps the pages scrolled to. A backend without the capability keeps the old list of
+`conversations(50)` and the list shows no "more".
+
+The search field (three characters or more) shows the loaded conversations whose title holds
+every word, above the message hits. Where an account's backend has
+`Capabilities::conversation_search`, a button "Search all conversations on the servers" asks
+`Backend::search_conversations` once per account (only on the person's click, at most 20 hits,
+queries of at most 200 characters); what it finds joins the account's list, so it opens like any
+other conversation, and is marked "found on the server". "The servers found no other
+conversations with this name." says when there was nothing. Clearing the field and the panic
+lock end the search.
+
+How each backend pages and searches:
+
+| Backend | Pages | Title search |
+| --- | --- | --- |
+| Teams (corp) | the chat service already hands out every time slice (kept ten minutes); the pages are cut from the list of the first page, kept two minutes, no further request | over that whole list, in the backend |
+| Nextcloud Talk | Talk lists all rooms in one answer; pages are cut from it (one request per first page) | over that list (the search term does not leave the program) |
+| Mattermost | the channels of all teams in one answer (plus the read state); pages cut from it | over that list |
+| Matrix | the joined rooms of the local store that sync keeps (at most 5,000); a room whose latest message is not known yet costs one request, at most 500 per listing as before, the others get it from sync | over that list |
+| Telegram | TDLib: `loadChats` one page more, `getChats` up to the end of the page; TDLib keeps to the service's limits | `searchChatsOnServer` (the query goes to Telegram) |
+| Demo | the generated conversations (`WHINCHAT_DEMO_SCALE` up to 5,000) | over them |
+
+A cursor that is too long (512 bytes) or that the backend did not write is refused with
+`InvalidInput`; the list then ends where it is. The kept lists belong to the account that read
+them and are dropped at sign-out.
 
 ## "@ me" view
 

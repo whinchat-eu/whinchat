@@ -150,6 +150,7 @@ pub(super) fn blank(s: &mut Snapshot) {
     s.current_title.clear();
     s.current_conv_id.clear();
     s.search_json.clear();
+    s.conv_search_json.clear();
     s.second.clear();
     s.jump_message.clear();
     s.members_json.clear();

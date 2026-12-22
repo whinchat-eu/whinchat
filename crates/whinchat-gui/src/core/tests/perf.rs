@@ -275,6 +275,88 @@ async fn perf_core_scaled_demo() {
         ),
     );
 
+    // The title search (P11): the loaded lists at once, then the services on demand.
+    let titles: Vec<String> = core
+        .conversation_rows()
+        .iter()
+        .step_by(7)
+        .take(30)
+        .map(|r| {
+            r.title
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|q| q.chars().count() >= 3)
+        .collect();
+    let search_done = |q: &str, asked: bool| {
+        serde_json::from_str::<serde_json::Value>(&core.snapshot().conv_search_json)
+            .is_ok_and(|j| j["query"] == q && j["running"] == false && j["asked"] == asked)
+    };
+    let mut local = Vec::new();
+    let mut server = Vec::new();
+    for q in &titles {
+        let t = Instant::now();
+        core.dispatch(Command::Search {
+            query: q.clone(),
+            filters: String::new(),
+        });
+        wait("local title search", &|| search_done(q, false));
+        local.push(t.elapsed());
+        let t = Instant::now();
+        core.dispatch(Command::SearchConversationsOnServer(q.clone()));
+        wait("server title search", &|| search_done(q, true));
+        server.push(t.elapsed());
+    }
+    core.dispatch(Command::ClearSearch);
+    if !local.is_empty() {
+        emit("conv_search_local", &spread(local));
+        emit("conv_search_server", &spread(server));
+    }
+
+    // Scrolling the list to its end (P11): one page of every account per step, as the
+    // interface asks when the list nears its end; what the model refresh does with it.
+    let total = scale.accounts * scale.convs_per_account;
+    let mut store = RowStore::<ConvRow>::default();
+    let first = core.conversation_rows();
+    for op in &store.plan(&first) {
+        store.apply(op, &first);
+    }
+    let (mut steps, mut ui) = (Vec::new(), Vec::new());
+    let mut held = first.len();
+    while held < total && core.snapshot().conversations_more {
+        let t = Instant::now();
+        core.dispatch(Command::LoadMoreConversations);
+        let end = Instant::now() + Duration::from_secs(10);
+        while core.conversation_rows().len() <= held && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let took = t.elapsed();
+        let t = Instant::now();
+        let new = core.conversation_rows();
+        for op in &store.plan(&new) {
+            store.apply(op, &new);
+        }
+        ui.push(t.elapsed());
+        if new.len() <= held {
+            break;
+        }
+        steps.push(took);
+        held = new.len();
+    }
+    if !steps.is_empty() {
+        emit(
+            "scroll_conversation_list",
+            &format!(
+                "rows_reached={held} of {total} step: {} ui_refresh: {} rss_kb={}",
+                spread(steps),
+                spread(ui),
+                rss_kb()
+            ),
+        );
+    }
+
     // What the interface thread builds after a change: the rows of the list, the snapshot.
     emit(
         "ui_conversation_rows",
