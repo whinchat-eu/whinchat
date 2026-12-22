@@ -1309,7 +1309,7 @@ async fn the_send_budget_of_a_call_holds() {
         assert!(p.allow_peer(s, to));
     }
     // Packets: twice the budget at once.
-    let tries = 2 * MAX_PACKETS_PER_SECOND as u64;
+    let tries = 2 * u64::from(MAX_PACKETS_PER_SECOND);
     for _ in 0..tries {
         p.net_send(S, SocketId(1), Some(to), vec![0; 100]).unwrap();
     }

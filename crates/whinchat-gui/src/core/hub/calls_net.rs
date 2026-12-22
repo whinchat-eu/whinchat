@@ -699,7 +699,8 @@ impl Pump {
         }
     }
 
-    /// What was dropped of a session's sends so far.
+    /// What was dropped of a session's sends so far (tests; the program logs it at the end).
+    #[cfg(test)]
     #[must_use]
     pub fn dropped(&self, session: SessionId) -> Dropped {
         self.sessions

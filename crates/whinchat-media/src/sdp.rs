@@ -407,10 +407,10 @@ pub fn split_rejected(sdp: &str) -> (String, Vec<Rejected>) {
                     mid: None,
                 });
             }
-        } else if skip {
-            if let (Some(mid), Some(r)) = (bare.strip_prefix("a=mid:"), rejected.last_mut()) {
-                r.mid = Some(mid.to_string());
-            }
+        } else if skip
+            && let (Some(mid), Some(r)) = (bare.strip_prefix("a=mid:"), rejected.last_mut())
+        {
+            r.mid = Some(mid.to_string());
         }
         if !skip {
             out.push_str(line);
@@ -528,7 +528,7 @@ pub fn address_is_allowed(addr: IpAddr) -> bool {
 }
 
 /// A private network: RFC 1918, the shared address space of carrier NAT (100.64.0.0/10) and
-/// unique-local IPv6 (fc00::/7), also written as an IPv4-mapped address. A peer there is on the
+/// unique-local IPv6 (`fc00::/7`), also written as an IPv4-mapped address. A peer there is on the
 /// same network as this device, or claims to be.
 #[must_use]
 pub fn address_is_private(addr: IpAddr) -> bool {

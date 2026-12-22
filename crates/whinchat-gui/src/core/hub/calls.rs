@@ -1061,16 +1061,14 @@ impl Actor {
             CallSignal::Answer(sdp) => {
                 CallSignal::Answer(self.admit_sdp(session, &sdp, private_ok))
             }
-            CallSignal::Candidate(c) => match super::calls_net::peers::admit(&c, private_ok) {
-                Some(addr) => {
-                    let _ = self.pump.allow_peer(session, addr);
-                    CallSignal::Candidate(c)
-                }
-                None => {
+            CallSignal::Candidate(c) => {
+                let Some(addr) = super::calls_net::peers::admit(&c, private_ok) else {
                     tracing::debug!(target: "whinchat::calls", "a candidate of the other side was refused");
                     return;
-                }
-            },
+                };
+                let _ = self.pump.allow_peer(session, addr);
+                CallSignal::Candidate(c)
+            }
             other => other,
         };
         match (signal, we_offer) {
