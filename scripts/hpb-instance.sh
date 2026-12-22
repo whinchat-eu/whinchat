@@ -26,6 +26,10 @@
 # The env file (`env` prints its path) names the Talk env file, the TURN port and the group
 # conversation's token.
 set -eu
+# The users inside the containers read the certificates and the Janus files (the state folder
+# itself is 700); a caller's umask 077 (call-integration.sh) would lock them out. Secret files
+# are written with umask 077 of their own.
+umask 022
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -167,9 +171,16 @@ EOF
   # Janus never gathers loopback addresses, so it gets a network namespace of its own (rootless
   # pasta) with its ports published on 127.0.0.1; in there it may bind to what it finds.
   rtp="$RTP_BASE-$((RTP_BASE + 200))"
-  "$CONTAINER" run -d --name "$(name janus)" --label "$PREFIX=1" --network pasta \
+  if ! "$CONTAINER" run -d --name "$(name janus)" --label "$PREFIX=1" --network pasta \
     -p "127.0.0.1:$JANUS_PORT:$JANUS_PORT/tcp" -p "127.0.0.1:$rtp:$rtp/udp" \
-    -v "$d:/conf:ro" "$JANUS_IMAGE" /opt/janus/bin/janus -F /conf -C /conf/janus.jcfg >/dev/null
+    -v "$d:/conf:ro" "$JANUS_IMAGE" /opt/janus/bin/janus -F /conf -C /conf/janus.jcfg >/dev/null; then
+    # A published port was taken in the meantime: once more with new ones.
+    "$CONTAINER" rm -f "$(name janus)" >/dev/null 2>&1 || true
+    [ "${1:-0}" -lt 2 ] || die "Janus did not start"
+    JANUS_PORT=$(free_port); RTP_BASE=$(( RTP_BASE + 250 ))
+    start_janus $(( ${1:-0} + 1 ))
+    return
+  fi
   wait_listen "$(name janus)" tcp "$JANUS_PORT"
   log "Janus on 127.0.0.1:$JANUS_PORT (media $RTP_BASE-$((RTP_BASE + 200)), announced as $FAKE_IP)"
 }
@@ -228,13 +239,13 @@ nc_occ() { "$CONTAINER" exec -i -u 33 "$TALK_PREFIX-nc" php occ "$@"; }
 # Talk uses the signaling server and hands out only the local coturn. The values go in through
 # stdin (config:import), so the secrets are in no argument list.
 configure_talk() {
-  nc_occ security:certificates:import /certs/ca.crt >/dev/null
+  out=$(nc_occ security:certificates:import /certs/ca.crt 2>&1) || die "Nextcloud did not import the CA: $out"
   jq -n --arg sig "https://localhost:$SIG_PORT" --arg sigsecret "$SIG_SECRET" \
     --arg turn "$FAKE_IP:$TURN_PORT" --arg turnsecret "$TURN_SECRET" '{apps: {spreed: {
       signaling_servers: ({servers: [{server: $sig, verify: true}], secret: $sigsecret} | tojson),
       stun_servers: ([$turn] | tojson),
       turn_servers: ([{schemes: "turn", server: $turn, secret: $turnsecret, protocols: "udp"}] | tojson)
-    }}}' | nc_occ config:import >/dev/null
+    }}}' | nc_occ config:import >/dev/null || die "Nextcloud did not take the Talk settings"
   log "Talk: signaling $(nc_occ talk:signaling:list --output=json | jq -c '[.servers[].server]' 2>/dev/null || echo '?')"
 }
 
@@ -294,13 +305,18 @@ cmd_up() {
       eval "$v=\$(value HPB_$v \"\$ENV_FILE\")"
     done
   else
-    TALK_PORT=$(free_port); TURN_PORT=$(free_port); SIG_PORT=$(free_port); JANUS_PORT=$(free_port)
-    RELAY_BASE=$(( $(free_port) / 2 + 10000 )); RTP_BASE=$(( RELAY_BASE + 300 ))
-    SIG_SECRET=$(rand 24); TURN_SECRET=$(rand 24)
+    TALK_PORT=$(free_port); SIG_SECRET=$(rand 24); TURN_SECRET=$(rand 24)
+    TURN_PORT=; SIG_PORT=; JANUS_PORT=; RELAY_BASE=; RTP_BASE=
   fi
   write_env
   export TALK_PORT
   "$SCRIPT_DIR/talk-instance.sh" up
+  # The other ports are picked only now: Nextcloud takes minutes to start, and a port picked
+  # before may be in use by then (the range overlaps the ephemeral ports of connections).
+  if [ -z "$TURN_PORT" ]; then
+    TURN_PORT=$(free_port); SIG_PORT=$(free_port); JANUS_PORT=$(free_port)
+    RELAY_BASE=$(( $(free_port) / 2 + 10000 )); RTP_BASE=$(( RELAY_BASE + 300 ))
+  fi
   start_turn
   start_janus
   start_signaling
