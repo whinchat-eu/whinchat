@@ -236,6 +236,21 @@ certificate generator in the same directory is our own.
 - `realfft` (MIT) and `rustfft` (MIT OR Apache-2.0) with `primal-check`, `strength_reduce`,
   `transpose` (MIT OR Apache-2.0): the FFT of the echo canceller (and of RNNoise).
 
+## STUN and TURN client (`whinchat-stun`)
+
+The crate is our own code (RFC 8489 and RFC 8656, sans-IO). It uses `hmac`, `sha1`, `md-5`
+(the key derivation of the long-term credential, as the RFC prescribes), `crc32fast` (MIT OR
+Apache-2.0) and `getrandom` (MIT OR Apache-2.0), all in the tree already for other reasons.
+
+## Qt and the system libraries behind calls (not bundled)
+
+The interface links Qt 6 (Quick, Quick Controls, Svg, WebEngine Quick and Multimedia) dynamically
+(LGPL-3.0, compatible with GPL-3.0-or-later). Qt Multimedia loads its backend (FFmpeg or
+GStreamer, LGPL/GPL as the distribution builds it) and the sound server (PulseAudio or PipeWire)
+at run time from the distribution or from the Flatpak runtime. Whinchat ships none of them in
+any package; the Arch package depends on `qt6-multimedia`, the Flatpak uses
+`org.kde.Platform//6.11`, which has Qt Multimedia and both backends.
+
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)
 
 `whinchat-plugins` runs WebAssembly plugins with wasmtime, built with the
