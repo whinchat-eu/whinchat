@@ -20,17 +20,17 @@ use super::*;
 use crate::core::rows::{AccountRow, ConvRow};
 
 #[derive(Clone)]
-struct Instance {
-    url: String,
+pub(super) struct Instance {
+    pub(super) url: String,
     ca_path: String,
-    ca: Vec<u8>,
+    pub(super) ca: Vec<u8>,
     users: HashMap<String, (String, String)>,
     /// The account passwords: only to ask for a fresh app password.
     passwords: HashMap<String, String>,
 }
 
 /// The instance's settings, or `None` (the test skips) without its env file.
-fn instance() -> Option<Instance> {
+pub(super) fn instance() -> Option<Instance> {
     let path = std::env::var_os("WHINCHAT_TALK_ENV").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/talk-instance/talk.env"),
         Into::into,
@@ -278,7 +278,7 @@ fn start_both(name: &str, i: &Instance) -> (Harness, Arc<TestFactory>, Arc<FakeF
 }
 
 /// Signs in to Talk as `user` through the core and returns the account id.
-async fn sign_in_talk(h: &Harness, i: &Instance, user: &str) -> String {
+pub(super) async fn sign_in_talk(h: &Harness, i: &Instance, user: &str) -> String {
     h.send(Command::BeginSignIn {
         backend: "talk".into(),
         kind: AccountKind::Personal,

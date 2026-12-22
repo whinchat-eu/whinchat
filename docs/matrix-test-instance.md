@@ -16,7 +16,9 @@ Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
 8448), `MATRIX_STATE_DIR` (default `target/matrix-instance`), `SYNAPSE_IMAGE`
 (pinned tag, digest printed by `up`), `MATRIX_PREFIX` (name of container, volume
 and label; set it to run a second instance next to another one), `MATRIX_USERS`
-(default `alice bob carol dave erin frank grace`).
+(default `alice bob carol dave erin frank grace`), `MATRIX_TURN_URIS` and
+`MATRIX_TURN_SECRET` (both or none: Synapse then hands out that TURN server at
+`/voip/turnServer`; `scripts/call-integration.sh` sets them for a local coturn).
 
 ## What it creates
 

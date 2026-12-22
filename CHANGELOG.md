@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- End-to-end call tests (`scripts/call-integration.sh`, `core::tests::e2e_calls`, ignored by
+  default): two cores with their own profiles, sandboxed media processes and synthetic devices call
+  each other through a local Synapse and coturn (Matrix), and through a local Nextcloud Talk
+  (`CALL_TALK=1`); a tone arrives both ways, also with "hide my IP address" (relay only), under
+  packet loss, reordering, delay and blackholes (made in the pump's socket layer, no root), and
+  after the media process of one side was killed. `scripts/matrix-instance.sh` can hand out a TURN
+  server (`MATRIX_TURN_URIS`, `MATRIX_TURN_SECRET`). `docs/calls.md`, "End-to-end tests".
+
 - Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
   conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
   of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with

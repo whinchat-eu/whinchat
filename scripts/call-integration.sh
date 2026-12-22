@@ -4,6 +4,8 @@
 # through a throw-away local Synapse and a local coturn.
 #   sh scripts/call-integration.sh [extra test arguments, e.g. --nocapture]
 #   CALL_FILTER=<test name part> sh scripts/call-integration.sh   (one test)
+#   CALL_TALK=1 sh scripts/call-integration.sh   (also the Talk call: Nextcloud and the Talk
+#                                                  app from the app store, a few minutes more)
 # Starts coturn and Synapse (both on 127.0.0.1, random ports, a random shared secret per run),
 # runs the ignored tests `core::tests::e2e_calls`, and removes everything again, also when a test
 # fails or the script is interrupted. Needs podman (or CONTAINER=docker), the images
@@ -40,6 +42,10 @@ free_port() {
 cleanup() {
   status=$?
   trap - EXIT INT TERM
+  if [ -n "${CALL_TALK:-}" ]; then
+    TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down \
+      || echo "warning: the Talk instance could not be removed completely" >&2
+  fi
   MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down \
     || echo "warning: the Synapse instance could not be removed completely" >&2
   "$CONTAINER" rm -f "$NAME" >/dev/null 2>&1 || true
@@ -49,6 +55,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# A clean slate: what a run that was killed hard may have left behind.
+MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down >/dev/null 2>&1 || true
+TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down >/dev/null 2>&1 || true
 
 mkdir -p "$STATE_DIR/turn"
 chmod 700 "$STATE_DIR"
@@ -89,15 +99,24 @@ until ss -lun "sport = :$TURN_PORT" 2>/dev/null | grep -q ":$TURN_PORT"; do
   sleep 0.5
 done
 
-export MATRIX_PREFIX=$PREFIX MATRIX_PORT MATRIX_STATE_DIR=$STATE_DIR/matrix MATRIX_USERS="alice bob"
-export MATRIX_TURN_URIS="turn:$FAKE_IP:$TURN_PORT?transport=udp" MATRIX_TURN_SECRET=$SECRET
+export MATRIX_PREFIX="$PREFIX" MATRIX_PORT MATRIX_STATE_DIR="$STATE_DIR/matrix" MATRIX_USERS="alice bob"
+export MATRIX_TURN_URIS="turn:$FAKE_IP:$TURN_PORT?transport=udp" MATRIX_TURN_SECRET="$SECRET"
 "$SCRIPT_DIR/matrix-instance.sh" up
 unset MATRIX_TURN_SECRET
 WHINCHAT_MATRIX_ENV=$("$SCRIPT_DIR/matrix-instance.sh" env)
 export WHINCHAT_MATRIX_ENV
-export WHINCHAT_CALL_TURN_PORT=$TURN_PORT
+export WHINCHAT_CALL_TURN_PORT="$TURN_PORT"
 # A missing prerequisite fails the tests instead of skipping them.
 export WHINCHAT_CALL_REQUIRED=1
+
+if [ -n "${CALL_TALK:-}" ]; then
+  # Nextcloud with the Talk app (downloaded from the Nextcloud app store; a few minutes).
+  TALK_PORT=$(free_port)
+  export TALK_PREFIX="$PREFIX-talk" TALK_PORT TALK_STATE_DIR="$STATE_DIR/talk"
+  "$SCRIPT_DIR/talk-instance.sh" up
+  WHINCHAT_TALK_ENV=$("$SCRIPT_DIR/talk-instance.sh" env)
+  export WHINCHAT_TALK_ENV
+fi
 
 cd "$REPO_DIR"
 # The media program is a separate binary of the same profile as the test binary.
