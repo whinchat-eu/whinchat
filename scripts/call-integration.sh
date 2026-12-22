@@ -7,10 +7,10 @@
 #   CALL_PREFIX=<name> sh scripts/call-integration.sh   (container names of their own, for runs side by side)
 #   CALL_TALK=1 sh scripts/call-integration.sh   (also the Talk call: Nextcloud and the Talk
 #                                                  app from the app store, a few minutes more)
-#   CALL_CAPTURE=1 sh scripts/call-integration.sh   (podman only: the whole run in a network
-#       namespace of its own, one packet capture per test, a summary of what went where; the
-#       "hide my IP address" tests fail when one packet of theirs went anywhere but the TURN
-#       server. Needs the image docker.io/nicolaka/netshoot (CAPTURE_IMAGE) for tcpdump.)
+#   CALL_CAPTURE=1 sh scripts/call-integration.sh   (one packet capture per test on the loopback
+#       of the run's network namespace, a summary of what went where; the "hide my IP address"
+#       tests fail when one packet of theirs went anywhere but the TURN server. Needs the image
+#       docker.io/nicolaka/netshoot (CAPTURE_IMAGE) for tcpdump.)
 #   CALL_INTEROP=1 ...   also Element Web and a headless browser for the interop tests (see
 #                        scripts/interop-integration.sh, which sets it)
 #   CALL_HPB=1 sh scripts/call-integration.sh    (also the Talk group calls through a local
@@ -22,7 +22,9 @@
 # `core::tests::e2e_calls`, and removes everything again, also when a test fails or the script is
 # interrupted. Needs podman (or CONTAINER=docker), the images docker.io/coturn/coturn and
 # docker.io/matrixdotorg/synapse, curl, jq and openssl. No device is opened (synthetic
-# microphone and speaker), no real service is contacted.
+# microphone and speaker), no real service is contacted: the containers and the tests run in a
+# network namespace whose only interface is the loopback (scripts/lib/egress.sh; rootless podman
+# only). Images, the browser image and the Talk app are fetched before, with network.
 # Not part of the blocking CI. See docs/calls.md, "End-to-end tests".
 set -eu
 
@@ -30,26 +32,13 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 CONTAINER=${CONTAINER:-podman}
 
-# The capture: build first (the namespace has no network), then run this script again in a
-# network namespace of its own, owned by podman's user namespace. Its loopback is the only
-# interface, so every packet in it belongs to this run, and tcpdump may capture it there.
-if [ -n "${CALL_CAPTURE:-}" ] && [ -z "${CALL_IN_NETNS:-}" ]; then
-  [ "$CONTAINER" = podman ] || { echo "error: CALL_CAPTURE needs podman" >&2; exit 1; }
-  [ -z "${CALL_TALK:-}" ] || { echo "error: CALL_CAPTURE has no network for the Talk app" >&2; exit 1; }
-  command -v ip >/dev/null 2>&1 || { echo "error: missing tool: ip" >&2; exit 1; }
-  (cd "$REPO_DIR" && cargo build -p whinchat-media --locked \
-    && cargo test -p whinchat-gui --bin whinchat --locked --no-run)
-  CAPTURE_IMAGE=${CAPTURE_IMAGE:-docker.io/nicolaka/netshoot}
-  podman image exists "$CAPTURE_IMAGE" || podman pull -q "$CAPTURE_IMAGE" >/dev/null
-  export CAPTURE_IMAGE CALL_IN_NETNS=1 CARGO_NET_OFFLINE=true
-  exec podman unshare unshare -n sh "$0" "$@"
-fi
-if [ -n "${CALL_IN_NETNS:-}" ]; then
-  ip link set lo up
-fi
 # Scratch XDG folders, no keyring, no session bus; podman keeps its image store.
 export ISOLATE_PODMAN=1
 . "$SCRIPT_DIR/lib/isolate.sh"
+. "$SCRIPT_DIR/lib/egress.sh"
+# The run's namespace has only a loopback, so every packet in it belongs to this run and tcpdump
+# may capture it there.
+CAPTURE_IMAGE=${CAPTURE_IMAGE:-docker.io/nicolaka/netshoot}
 COTURN_IMAGE=${COTURN_IMAGE:-docker.io/coturn/coturn}
 STATE_DIR=${CALL_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/call-instance}
 # CALL_PREFIX: container names of parallel runs must differ.
@@ -97,10 +86,22 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# A clean slate: what a run that was killed hard may have left behind.
-MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down >/dev/null 2>&1 || true
-TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down >/dev/null 2>&1 || true
-[ -z "${CALL_HPB:-}" ] || HPB_PREFIX=$PREFIX-hpb HPB_STATE_DIR=$STATE_DIR/hpb "$SCRIPT_DIR/hpb-instance.sh" down >/dev/null 2>&1 || true
+if egress_outside; then
+  # A clean slate: what a run that was killed hard may have left behind.
+  MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down >/dev/null 2>&1 || true
+  TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down >/dev/null 2>&1 || true
+  [ -z "${CALL_HPB:-}" ] || HPB_PREFIX=$PREFIX-hpb HPB_STATE_DIR=$STATE_DIR/hpb "$SCRIPT_DIR/hpb-instance.sh" down >/dev/null 2>&1 || true
+  # What needs the network: the images, the browser image, Nextcloud with the Talk app.
+  "$CONTAINER" image exists "$COTURN_IMAGE" >/dev/null 2>&1 || "$CONTAINER" pull -q "$COTURN_IMAGE" >/dev/null
+  MATRIX_PREFIX=$PREFIX "$SCRIPT_DIR/matrix-instance.sh" pull
+  [ -z "${CALL_CAPTURE:-}" ] || "$CONTAINER" image exists "$CAPTURE_IMAGE" >/dev/null 2>&1 \
+    || "$CONTAINER" pull -q "$CAPTURE_IMAGE" >/dev/null
+  [ -z "${CALL_INTEROP:-}" ] || . "$SCRIPT_DIR/interop/images.sh"
+  [ -z "${CALL_TALK:-}" ] || TALK_PORT=$(free_port) TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk \
+    "$SCRIPT_DIR/talk-instance.sh" prepare
+  [ -z "${CALL_HPB:-}" ] || HPB_PREFIX=$PREFIX-hpb HPB_STATE_DIR=$STATE_DIR/hpb "$SCRIPT_DIR/hpb-instance.sh" prepare
+  egress_enter "$0" "$@"
+fi
 
 mkdir -p "$STATE_DIR/turn"
 chmod 700 "$STATE_DIR"
@@ -157,7 +158,6 @@ log-file=stdout
 EOF
 
 echo "[$PREFIX] starting coturn on 127.0.0.1:$TURN_PORT"
-"$CONTAINER" image exists "$COTURN_IMAGE" >/dev/null 2>&1 || "$CONTAINER" pull -q "$COTURN_IMAGE" >/dev/null
 "$CONTAINER" run -d --rm --name "$NAME" --label "$PREFIX=1" --network host --user 0:0 \
   -v "$STATE_DIR/turn:/conf:ro" "$COTURN_IMAGE" -n -c /conf/turnserver.conf >/dev/null
 i=0
@@ -218,11 +218,16 @@ else
   set -- --skip _hpb "$@"
 fi
 
+# The proof, with a container of the browser's network (the tests start the browsers later).
+[ -z "${CALL_INTEROP:-}" ] || "$WHINCHAT_INTEROP_BROWSER" probe "$WHINCHAT_INTEROP_WORK/egress" >/dev/null
+egress_check "$PREFIX"
+[ -z "${CALL_INTEROP:-}" ] || "$WHINCHAT_INTEROP_BROWSER" stop "$WHINCHAT_INTEROP_WORK/egress"
+
 cd "$REPO_DIR"
 # The media program is a separate binary of the same profile as the test binary.
 cargo build -p whinchat-media --locked
 TESTS="cargo test -p whinchat-gui --bin whinchat --locked --"
-if [ -z "${CALL_IN_NETNS:-}" ]; then
+if [ -z "${CALL_CAPTURE:-}" ]; then
   # One test at a time: the tests share the two users, and every call holds real sockets.
   $TESTS --ignored --test-threads=1 "${CALL_FILTER:-core::tests::e2e_calls}" "$@"
   exit 0

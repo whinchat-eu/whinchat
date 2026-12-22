@@ -3,7 +3,7 @@
 # scripts/talk-instance.sh, a signaling server (nextcloud-spreed-signaling), its media server
 # (Janus with the videoroom plugin) and a TURN server (coturn), all on 127.0.0.1.
 #
-#   scripts/hpb-instance.sh up|down|status|env|logs <part>
+#   scripts/hpb-instance.sh up|down|status|env|logs <part>|prepare
 #
 # - four containers with host networking, each listening on 127.0.0.1 only; random free ports
 # - the signaling server speaks TLS with the certificate of the Talk instance (CN localhost) and
@@ -25,6 +25,10 @@
 #
 # The env file (`env` prints its path) names the Talk env file, the TURN port and the group
 # conversation's token.
+#
+# call-integration.sh runs `up` in a network namespace with only a loopback (scripts/lib/egress.sh);
+# `prepare` runs before, with network: the images, Nextcloud and the Talk app (talk-instance.sh
+# prepare). Janus and its pasta namespace then have no way out either.
 set -eu
 # The users inside the containers read the certificates and the Janus files (the state folder
 # itself is 700); a caller's umask 077 (call-integration.sh) would lock them out. Secret files
@@ -292,13 +296,8 @@ write_env() {
   mv "$ENV_FILE.tmp" "$ENV_FILE"
 }
 
-cmd_up() {
-  for p in $PARTS; do
-    if "$CONTAINER" container inspect "$(name "$p")" >/dev/null 2>&1; then
-      owned "$(name "$p")" || die "container $(name "$p") exists but is not ours"
-      die "$(name "$p") exists already; run '$0 down' first"
-    fi
-  done
+# The ports and secrets of `up` (TALK_PORT now, the others in `up`).
+init_env() {
   mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"; : >"$MARKER"
   if [ -f "$ENV_FILE" ]; then
     for v in TALK_PORT TURN_PORT RELAY_BASE SIG_PORT JANUS_PORT RTP_BASE SIG_SECRET TURN_SECRET; do
@@ -310,6 +309,22 @@ cmd_up() {
   fi
   write_env
   export TALK_PORT
+}
+
+cmd_prepare() {
+  for i in "$COTURN_IMAGE" "$JANUS_IMAGE" "$SIGNALING_IMAGE"; do image "$i"; done
+  init_env
+  "$SCRIPT_DIR/talk-instance.sh" prepare
+}
+
+cmd_up() {
+  for p in $PARTS; do
+    if "$CONTAINER" container inspect "$(name "$p")" >/dev/null 2>&1; then
+      owned "$(name "$p")" || die "container $(name "$p") exists but is not ours"
+      die "$(name "$p") exists already; run '$0 down' first"
+    fi
+  done
+  init_env
   "$SCRIPT_DIR/talk-instance.sh" up
   # The other ports are picked only now: Nextcloud takes minutes to start, and a port picked
   # before may be in use by then (the range overlaps the ephemeral ports of connections).
@@ -357,7 +372,8 @@ case ${1:-} in
   down) cmd_down ;;
   status) cmd_status ;;
   env) [ -f "$ENV_FILE" ] || die "no env file; run '$0 up'"; echo "$ENV_FILE" ;;
+  prepare) cmd_prepare ;;
   logs) [ -n "${2:-}" ] || die "usage: $0 logs signaling|janus|turn|nc"
     if [ "$2" = nc ]; then "$SCRIPT_DIR/talk-instance.sh" logs; else "$CONTAINER" logs "$(name "$2")"; fi ;;
-  *) echo "usage: $0 up|down|status|env|logs <part>" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|status|env|logs <part>|prepare" >&2; exit 2 ;;
 esac

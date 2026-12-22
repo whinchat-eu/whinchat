@@ -314,6 +314,9 @@ cmd_prepare() {
   if "$CONTAINER" volume inspect "$VOLUME" >/dev/null 2>&1; then
     owned volume "$VOLUME" || die "volume $VOLUME exists but is not ours"
   fi
+  if command -v ss >/dev/null 2>&1 && ss -ltn "sport = :$TALK_PORT" | grep -q LISTEN; then
+    die "port $TALK_PORT is already in use (set TALK_PORT)"
+  fi
   mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"; : >"$MARKER"
   ensure_image
   gen_certs
