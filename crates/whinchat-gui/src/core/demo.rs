@@ -19,6 +19,7 @@ mod calendar;
 mod calls;
 mod convo;
 mod files;
+pub mod scale;
 
 pub use self::calls::script_incoming_call;
 use self::convo::{seed_poll, seed_thread, seeded_pins};
@@ -258,6 +259,9 @@ pub struct DemoFactory;
 impl DemoFactory {
     /// Areas and account choices for a run without files.
     pub fn seed() -> StoreData {
+        if let Some(scale) = scale::from_env() {
+            return scale::seed(scale);
+        }
         let area = |id: &str, name: &str| Area {
             id: id.into(),
             name: name.into(),
@@ -287,6 +291,9 @@ impl BackendFactory for DemoFactory {
     }
 
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        if let Some(b) = scale::from_env().and_then(|s| scale::backend(s, profile)) {
+            return Ok(b);
+        }
         let backend = if let Some(spec) = SPECS.iter().find(|s| s.profile == profile) {
             DemoBackend::new(spec, profile, true)
         } else {
@@ -308,6 +315,9 @@ impl BackendFactory for DemoFactory {
     }
 
     fn profiles(&self) -> Vec<String> {
+        if let Some(scale) = scale::from_env() {
+            return scale::profiles(scale);
+        }
         SPECS.iter().map(|s| s.profile.to_string()).collect()
     }
 }

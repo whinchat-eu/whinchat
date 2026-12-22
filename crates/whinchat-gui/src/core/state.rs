@@ -91,6 +91,8 @@ pub fn stepwise_error_key(kind: ErrorKind) -> &'static str {
 
 /// The text key when an account that exists already is added again.
 pub const ERROR_ACCOUNT_EXISTS: &str = "error-account-exists";
+/// The disk did not take what the program writes (a full disk, a folder that cannot be written).
+pub const ERROR_STORAGE: &str = "error-storage";
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -147,6 +149,9 @@ pub struct Msg {
     pub text: String,
     /// `text` as safe rich text (`markdown.rs`), made once.
     pub html: String,
+    /// `text` without markup (`markdown::strip`), made once with `html`: a list of thousands of
+    /// rows is built again at every change and must not render every text again.
+    pub plain: String,
     pub sent_at_ms: i64,
     pub from_me: bool,
     pub pending: bool,
@@ -164,6 +169,18 @@ pub struct Msg {
     pub convo: ConvoBits,
 }
 
+/// The rich text and the plain text of a message text. The plain text is the one without
+/// mentions (`markdown::strip`); it is the one the renderer made when there are none.
+pub(super) fn html_and_plain(text: &str, mentions: &[Mention]) -> (String, String) {
+    let rendered = markdown::render(text, mentions);
+    let plain = if mentions.is_empty() {
+        rendered.plain
+    } else {
+        markdown::strip(text)
+    };
+    (rendered.html, plain)
+}
+
 impl Msg {
     pub fn from_message(m: &Message) -> Self {
         // Names only (a backend without details) are shown as the text; with
@@ -173,12 +190,13 @@ impl Msg {
         } else {
             m.text.clone()
         };
-        let html = markdown::render(&text, &m.mentions).html;
+        let (html, plain) = html_and_plain(&text, &m.mentions);
         Self {
             id: m.id.0.clone(),
             sender: m.sender.name.clone(),
             sender_id: m.sender.id.as_ref().map_or_default(|i| i.0.clone()),
             html,
+            plain,
             text,
             sent_at_ms: m.sent_at_ms.unwrap_or(0),
             from_me: m.from_me,
@@ -550,6 +568,20 @@ impl State {
 
     pub fn clear_error(&mut self) {
         self.error = "";
+    }
+
+    /// The disk refused (or takes again) the account store or the settings: the banner says so,
+    /// the changes stay in memory and are written with the next save.
+    pub fn set_storage_failed(&mut self, failed: bool) {
+        if failed {
+            self.error = ERROR_STORAGE;
+        } else if self.error == ERROR_STORAGE {
+            self.error = "";
+        }
+    }
+
+    pub fn storage_failed(&self) -> bool {
+        self.error == ERROR_STORAGE
     }
 
     pub fn add_busy(&mut self, delta: i32) {
@@ -1377,10 +1409,12 @@ impl State {
                     })
                 })
         });
+        let (html, plain) = html_and_plain(text, &mentions);
         let msg = Msg {
             id: local_id.clone(),
             sender,
-            html: markdown::render(text, &mentions).html,
+            html,
+            plain,
             text: text.to_string(),
             sent_at_ms: now,
             from_me: true,
@@ -1702,9 +1736,10 @@ impl State {
             from_me: m.from_me,
             pending: m.pending,
             failed: m.failed,
-            external_unlocked: self
-                .unlocked
-                .contains(&(conv_key.to_string(), m.id.clone())),
+            external_unlocked: !self.unlocked.is_empty()
+                && self
+                    .unlocked
+                    .contains(&(conv_key.to_string(), m.id.clone())),
             cached: m.cached,
             convo_json: m.convo.json(counts.get(&m.id).copied().unwrap_or(0)),
             ..MsgRow::default()

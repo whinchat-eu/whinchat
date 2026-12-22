@@ -586,6 +586,7 @@ macro_rules! list_model {
             fn refresh(mut self: Pin<&mut Self>) {
                 let Some(core) = super::core() else { return };
                 let new = core.$fetch();
+                crate::core::perfmark::rows(stringify!($ty), new.len());
                 let ops = self.rust().store.plan(&new);
                 let none = QModelIndex::default();
                 for op in &ops {

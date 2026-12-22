@@ -980,6 +980,7 @@ cache-state-off = Cache aus
 cache-state-no-keyring = Kein Schlüsselbund des Systems: Der Cache ist für dieses Konto aus.
 cache-state-altered = Der Cache dieses Kontos wurde auf der Platte verändert und wird nicht verwendet.
 cache-state-rolled-back = Der Cache dieses Kontos wurde auf einen älteren Stand zurückgesetzt und wird nicht verwendet.
+cache-state-write-failed = Die Platte hat den Cache dieses Kontos nicht angenommen. Nachrichten werden angezeigt und durchsucht, aber erst wieder gespeichert, wenn die Platte funktioniert.
 cache-clear-account = Cache leeren
 cache-clear-account-named = Cache von { $account } leeren
 cache-clear-all = Alle Caches leeren

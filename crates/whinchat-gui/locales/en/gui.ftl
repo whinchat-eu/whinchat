@@ -980,6 +980,7 @@ cache-state-off = cache off
 cache-state-no-keyring = No system keyring: the cache is off for this account.
 cache-state-altered = The cache of this account was altered on disk and is not used.
 cache-state-rolled-back = The cache of this account was rolled back to an older state and is not used.
+cache-state-write-failed = The disk did not take the cache of this account. Messages are shown and searched, but not saved until the disk works again.
 cache-clear-account = Clear cache
 cache-clear-account-named = Clear the cache of { $account }
 cache-clear-all = Clear all caches

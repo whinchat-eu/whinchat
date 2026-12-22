@@ -8,7 +8,7 @@ use whinchat_protocol::{
     sanitize_filename,
 };
 
-use super::{Msg, State, conv_key, markdown};
+use super::{Msg, State, conv_key};
 use crate::core::mention::{self, Picked};
 use crate::core::rows::MsgRow;
 
@@ -42,7 +42,7 @@ pub fn kind_name(k: AttachmentKind) -> &'static str {
 /// The quote, reactions, files and mentions of `m` as the JSON roles of the row.
 pub(super) fn fill_row(mut row: MsgRow, m: &Msg) -> MsgRow {
     row.html = m.html.clone();
-    row.plain = markdown::strip(&m.text);
+    row.plain = m.plain.clone();
     row.edited = m.edited;
     row.deleted = m.deleted;
     row.reply_json = m.reply.as_ref().map_or_else(String::new, |r| {
@@ -53,16 +53,24 @@ pub(super) fn fill_row(mut row: MsgRow, m: &Msg) -> MsgRow {
         })
         .to_string()
     });
-    row.reactions_json = Value::Array(
-        m.reactions
-            .iter()
-            .filter(|r| r.count > 0 || r.mine)
-            .map(|r| json!({"emoji": r.emoji, "count": r.count, "mine": r.mine}))
-            .collect(),
-    )
-    .to_string();
-    row.attachments_json =
-        Value::Array(m.attachments.iter().map(attachment_json).collect()).to_string();
+    // The common message has neither: the same text as the general case gives, without building it.
+    row.reactions_json = if m.reactions.is_empty() {
+        "[]".to_string()
+    } else {
+        Value::Array(
+            m.reactions
+                .iter()
+                .filter(|r| r.count > 0 || r.mine)
+                .map(|r| json!({"emoji": r.emoji, "count": r.count, "mine": r.mine}))
+                .collect(),
+        )
+        .to_string()
+    };
+    row.attachments_json = if m.attachments.is_empty() {
+        "[]".to_string()
+    } else {
+        Value::Array(m.attachments.iter().map(attachment_json).collect()).to_string()
+    };
     row.mentions_json =
         serde_json::to_string(&mention::picked_of(&m.text, &m.mentions)).unwrap_or_default();
     row
@@ -154,11 +162,12 @@ impl State {
         text: &str,
         mentions: &[Mention],
     ) {
-        let html = markdown::render(text, mentions).html;
+        let (html, plain) = super::html_and_plain(text, mentions);
         self.each_list(key, conversation, |m| {
             if m.id == id {
                 m.text = text.to_string();
                 m.html.clone_from(&html);
+                m.plain.clone_from(&plain);
                 m.mentions = mentions.to_vec();
                 m.edited = true;
             }

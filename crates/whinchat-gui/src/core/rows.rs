@@ -64,10 +64,36 @@ fn ranges(sorted: &[usize]) -> Vec<(usize, usize)> {
     out
 }
 
+/// The positions of one longest strictly increasing run of `seq` (patience sorting, O(n log n)).
+fn longest_increasing(seq: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // index into seq of the smallest tail of each length
+    let mut prev = vec![usize::MAX; seq.len()];
+    for (i, &v) in seq.iter().enumerate() {
+        let at = tails.partition_point(|&t| seq[t] < v);
+        if at > 0 {
+            prev[i] = tails[at - 1];
+        }
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
+    }
+    let mut keep = vec![false; seq.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        keep[i] = true;
+        cur = (prev[i] != usize::MAX).then_some(prev[i]);
+    }
+    keep
+}
+
 impl<R: Row> RowStore<R> {
     /// The operations that turn the held rows into `new`: removals (last
-    /// first), insertions and changes (first first). A different order of the
-    /// rows that stay, or a repeated id, gives a single `Reset`.
+    /// first), insertions and changes (first first). A row that moved is
+    /// removed and inserted again (the list keeps its place and its selection,
+    /// as when a conversation jumps to the top); a repeated id, or a new order
+    /// of most of the rows, gives a single `Reset`.
     pub fn plan(&self, new: &[R]) -> Vec<Op> {
         let old = &self.rows;
         let old_ids: Vec<String> = old.iter().map(Row::id).collect();
@@ -77,20 +103,49 @@ impl<R: Row> RowStore<R> {
         if old_set.len() != old_ids.len() || new_set.len() != new_ids.len() {
             return vec![Op::Reset];
         }
-        let kept_old = old_ids.iter().filter(|i| new_set.contains(i.as_str()));
-        let kept_new = new_ids.iter().filter(|i| old_set.contains(i.as_str()));
-        if !kept_old.eq(kept_new) {
-            return vec![Op::Reset];
+        let kept_old: Vec<&str> = old_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|i| new_set.contains(i))
+            .collect();
+        let kept_new: Vec<&str> = new_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|i| old_set.contains(i))
+            .collect();
+        // The rows that stay put are the longest run that is in the same order in both lists.
+        let mut moved: HashSet<&str> = HashSet::new();
+        if kept_old != kept_new {
+            let rank: HashMap<&str, usize> = kept_old
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (*id, i))
+                .collect();
+            let seq: Vec<usize> = kept_new.iter().map(|id| rank[id]).collect();
+            let stay = longest_increasing(&seq);
+            if stay.iter().filter(|s| !**s).count() > kept_new.len() / 2 {
+                return vec![Op::Reset];
+            }
+            moved = kept_new
+                .iter()
+                .zip(&stay)
+                .filter(|(_, stay)| !**stay)
+                .map(|(id, _)| *id)
+                .collect();
         }
         let mut ops = Vec::new();
         let gone: Vec<usize> = (0..old.len())
-            .filter(|&i| !new_set.contains(old_ids[i].as_str()))
+            .filter(|&i| {
+                !new_set.contains(old_ids[i].as_str()) || moved.contains(old_ids[i].as_str())
+            })
             .collect();
         for (first, last) in ranges(&gone).into_iter().rev() {
             ops.push(Op::Remove { first, last });
         }
         let added: Vec<usize> = (0..new.len())
-            .filter(|&j| !old_set.contains(new_ids[j].as_str()))
+            .filter(|&j| {
+                !old_set.contains(new_ids[j].as_str()) || moved.contains(new_ids[j].as_str())
+            })
             .collect();
         for (first, last) in ranges(&added) {
             ops.push(Op::Insert { first, last });
@@ -98,9 +153,10 @@ impl<R: Row> RowStore<R> {
         let old_by_id: HashMap<&str, &R> = old_ids.iter().map(String::as_str).zip(old).collect();
         let changed: Vec<usize> = (0..new.len())
             .filter(|&j| {
-                old_by_id
-                    .get(new_ids[j].as_str())
-                    .is_some_and(|o| **o != new[j])
+                !moved.contains(new_ids[j].as_str())
+                    && old_by_id
+                        .get(new_ids[j].as_str())
+                        .is_some_and(|o| **o != new[j])
             })
             .collect();
         for (first, last) in ranges(&changed) {
@@ -540,16 +596,88 @@ mod tests {
     }
 
     #[test]
-    fn a_move_or_a_repeated_id_is_a_reset() {
-        let old = rows(&[("a", "1"), ("b", "2")]);
+    fn a_row_that_moves_is_removed_and_inserted_not_a_reset() {
+        let old = rows(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("e", "5")]);
+        // One row jumps to the top (a conversation with a new message).
         assert_eq!(
-            converge(&old, &rows(&[("b", "2"), ("a", "1")])),
+            converge(
+                &old,
+                &rows(&[("d", "4"), ("a", "1"), ("b", "2"), ("c", "3"), ("e", "5")])
+            ),
+            [
+                Op::Remove { first: 3, last: 3 },
+                Op::Insert { first: 0, last: 0 }
+            ]
+        );
+        // Moved and changed at once: the inserted row carries the new data.
+        assert_eq!(
+            converge(
+                &old,
+                &rows(&[("d", "X"), ("a", "1"), ("b", "2"), ("c", "3"), ("e", "5")])
+            ),
+            [
+                Op::Remove { first: 3, last: 3 },
+                Op::Insert { first: 0, last: 0 }
+            ]
+        );
+        // One row moves down, another is new and a third changes.
+        let ops = converge(
+            &old,
+            &rows(&[
+                ("b", "2"),
+                ("c", "3"),
+                ("n", "0"),
+                ("d", "4"),
+                ("a", "1"),
+                ("e", "Y"),
+            ]),
+        );
+        assert!(!ops.contains(&Op::Reset), "{ops:?}");
+    }
+
+    #[test]
+    fn a_new_order_of_most_rows_or_a_repeated_id_is_a_reset() {
+        let old = rows(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")]);
+        assert_eq!(
+            converge(
+                &old,
+                &rows(&[("d", "4"), ("c", "3"), ("b", "2"), ("a", "1")])
+            ),
             [Op::Reset]
         );
         assert_eq!(
             converge(&old, &rows(&[("a", "1"), ("a", "1")])),
             [Op::Reset]
         );
+    }
+
+    #[test]
+    fn a_long_list_with_one_jump_stays_cheap_and_converges() {
+        let ids: Vec<String> = (0..2_000).map(|i| i.to_string()).collect();
+        let old: Vec<AreaRow> = ids.iter().map(|i| r(i, "x")).collect();
+        let mut new = old.clone();
+        let jumped = new.remove(1_500);
+        new.insert(0, jumped);
+        assert_eq!(
+            converge(&old, &new),
+            [
+                Op::Remove {
+                    first: 1_500,
+                    last: 1_500
+                },
+                Op::Insert { first: 0, last: 0 }
+            ]
+        );
+    }
+
+    #[test]
+    fn the_longest_increasing_run_is_found() {
+        let keep = |s: &[usize]| longest_increasing(s).iter().filter(|k| **k).count();
+        assert_eq!(keep(&[]), 0);
+        assert_eq!(keep(&[3, 2, 1]), 1);
+        assert_eq!(keep(&[0, 1, 2, 3]), 4);
+        assert_eq!(keep(&[3, 0, 1, 2]), 3);
+        assert_eq!(keep(&[1, 2, 3, 0, 4]), 4);
     }
 
     #[test]
@@ -566,12 +694,22 @@ mod tests {
             let mut ids: Vec<u64> = (0..8).filter(|_| next(2) == 0).collect();
             if next(5) == 0 {
                 ids.reverse();
+            } else if ids.len() > 1 && next(2) == 0 {
+                // A few rows move: one jumps to the front, two swap.
+                let (i, j) = (
+                    next(ids.len() as u64) as usize,
+                    next(ids.len() as u64) as usize,
+                );
+                let moved = ids.remove(i);
+                ids.insert(0, moved);
+                let last = ids.len() - 1;
+                ids.swap(j, last - j.min(last));
             }
             ids.iter()
                 .map(|i| r(&i.to_string(), &next(3).to_string()))
                 .collect()
         };
-        for _ in 0..500 {
+        for _ in 0..3000 {
             let (a, b) = (list(&mut next), list(&mut next));
             converge(&a, &b);
         }

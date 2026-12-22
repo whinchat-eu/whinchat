@@ -21,7 +21,9 @@ impl State {
             return (None, String::new());
         };
         let mut shown = m.clone();
-        shown.html = markdown::render(&view.text, &[]).html;
+        let rendered = markdown::render(&view.text, &[]);
+        shown.html = rendered.html;
+        shown.plain = rendered.plain;
         shown.text = view.text;
         shown.mentions.clear();
         (Some(shown), view.json)

@@ -44,6 +44,7 @@ pub mod mention;
 pub mod netconf;
 pub mod notify;
 pub mod options;
+pub mod perfmark;
 pub mod pgp;
 pub mod plugins;
 pub mod policy;
@@ -69,6 +70,7 @@ pub use state::file_key;
 mod statussync;
 mod store;
 mod suggest;
+pub mod synth;
 #[cfg(test)]
 mod tests;
 mod themes;

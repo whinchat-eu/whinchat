@@ -466,7 +466,8 @@ time that is not a positive whole number is no limit. `attachmentKind` is `image
 `available` is false when the application has no cache (demo mode, no keyring
 store). `state` per account: `ok`, `off` (retention off), `no-keyring` (no
 system keyring, the cache is off for this account), `altered` (a file was
-changed on disk), `rolled-back` (the files are older than the keyring says).
+changed on disk), `rolled-back` (the files are older than the keyring says),
+`write-failed` (the disk refused a write; messages stay in memory and are written again later).
 Hint text for a state other than `ok` and `off` must be visible on the page.
 
 Offline reading: while an account's state is not `connected`, the history and the

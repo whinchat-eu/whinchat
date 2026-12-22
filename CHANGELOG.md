@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
+  conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
+  of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with
+  samples of memory, file handles and threads, and a verdict on steady growth). All use their own
+  folders and never the real profile. Automated fault tests for a full or refusing disk, a damaged
+  cache folder and the interface's reaction to both.
 - Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
 - The enterprise policy knows the backend `teamserver` (`backends.allow`, `[servers]`), and `network.deny_hosts` now also refuses a server address typed for a Talk, Matrix or Mattermost account.
 - Devices of calls (`docs/device-privacy.md`): microphone, speaker, camera and screen behind
@@ -392,6 +398,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Performance and stability (see `docs/performance.md`): a conversation that moves up the list
+  because of a new message no longer resets the whole list model (rows that move are removed and
+  inserted, the list keeps its scroll position and selection, and a long message list is rebuilt
+  about ten times faster, because the plain text of a message is made once); the cache log no
+  longer grows past the index bound (messages dropped by the bound count as dead records and the
+  log is compacted; start-up reads about 40 % less), the cache index is also bounded in bytes
+  (256 MiB), a write that failed halfway no longer leaves a piece of a frame in front of the
+  next one, a disk that refuses the cache folder is shown as `write-failed` and not as a missing
+  keyring, and what the disk missed is written again later; a disk that refuses the account store
+  or the settings file now shows a banner ("could not be saved") instead of failing silently.
 - The pin bar of a conversation loaded no pins: the account and the conversation id arrive one after the other, and the request went out with an empty id. Also the "@ me" badge and the demo had no state to show.
 - The menus of the conversation list (and the pause menu and the area menu of the rail) had no width and did not show on Qt 6.12.
 - A stored panic shortcut that the app or the text field uses is now said at every start (a line at the top and in the security settings), never switched off or changed silently.
