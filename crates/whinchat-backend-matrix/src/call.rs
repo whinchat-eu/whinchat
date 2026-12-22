@@ -35,6 +35,8 @@ pub const INVITE_LIFETIME_MS: i64 = 60_000;
 const MAX_LIFETIME_MS: i64 = 120_000;
 /// How long a call waits for its offer after `start_call` before it is forgotten.
 const OFFER_WAIT_MS: i64 = 30_000;
+/// The longest Matrix user id (the specification says 255 bytes).
+const MAX_USER_ID_BYTES: usize = 255;
 /// How many calls exist at once.
 pub const MAX_CALLS: usize = 8;
 const MAX_ID_BYTES: usize = 128;
@@ -509,6 +511,10 @@ impl Calls {
         let (Some(sender), Some(content)) = (text(ev, "sender"), ev.get("content")) else {
             return out;
         };
+        // A Matrix user id is at most 255 bytes; a longer one would make an event the wire refuses.
+        if sender.len() > MAX_USER_ID_BYTES {
+            return out;
+        }
         let (Some(id), Some(party)) = (text(content, "call_id"), text(content, "party_id")) else {
             return out;
         };

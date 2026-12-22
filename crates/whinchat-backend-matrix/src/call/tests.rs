@@ -1058,3 +1058,30 @@ fn a_long_multibyte_display_name_stays_within_the_call_text_limit() {
     let info = out.start(ROOM, PEER, &long, CallKind::Audio, NOW).unwrap();
     assert!(info.is_sane());
 }
+
+#[test]
+fn an_event_from_a_sender_longer_than_a_user_id_can_be_is_ignored() {
+    // Found by the fuzzer: such a sender became the `peer` of a signal over `MAX_CALL_TEXT`,
+    // which the wire refuses.
+    let long = format!("@{}:example.invalid", "b".repeat(600));
+    let mut c = Calls::default();
+    let a = c.on_event(
+        &event("invite", &long, invite_content("c1", "p1", OFFER), 1000),
+        &facts(NOW),
+    );
+    assert!(emits(&a).is_empty() && sends(&a).is_empty());
+    let (id, _) = invited(&mut c);
+    let a = c.on_event(
+        &event(
+            "answer",
+            &long,
+            with(
+                base(&id, "p9"),
+                json!({"answer": {"type": "answer", "sdp": OFFER}}),
+            ),
+            1000,
+        ),
+        &facts(NOW),
+    );
+    assert!(emits(&a).is_empty());
+}

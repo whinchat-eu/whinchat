@@ -146,7 +146,7 @@ pub mod fuzzing {
         let check = |actions: &[Action]| {
             for a in actions {
                 match a {
-                    Action::Emit(e) => assert!(e.is_sane(), "an event out of bounds"),
+                    Action::Emit(e) => assert!(e.is_sane(), "an event out of bounds: {e:?}"),
                     Action::Send { content, kind, .. } => {
                         assert!(kind.starts_with("m.call."));
                         assert_eq!(content["version"], "1");
