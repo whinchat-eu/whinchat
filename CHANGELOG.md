@@ -552,6 +552,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   service could send one in the other side's name; an active or broken session now stays closed
   ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
   blocked key no longer ends a session or moves the pinned key.
+- MLS (experimental): a key renewal that brings another identity key than the pinned one is
+  refused (the session is out of step); before, the session went on under the new key while the
+  safety number and the "verified" mark still named the old one.
 
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)

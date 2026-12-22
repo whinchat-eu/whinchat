@@ -392,6 +392,26 @@ impl Session {
         out(Kind::Msg, bundle.commit())
     }
 
+    /// Test only: a renewal that brings a new identity key, as a client handing the session
+    /// to another key would.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn renewal_with_new_key(&mut self, id: &Identity, new: &Identity) -> Result<String, Error> {
+        let group = self.group.as_mut().ok_or(Error::State)?;
+        let signer = NewSignerBundle {
+            signer: &new.keys,
+            credential_with_key: new.credential(),
+        };
+        let bundle = group
+            .self_update_with_new_signer(
+                &self.provider,
+                &id.keys,
+                signer,
+                LeafNodeParameters::default(),
+            )
+            .map_err(|_| Error::Failed)?;
+        out(Kind::Msg, bundle.commit())
+    }
+
     /// The wire text of a text message.
     pub fn encrypt(&mut self, id: &Identity, text: &str) -> Result<String, Error> {
         if self.phase != Phase::Active {
@@ -585,7 +605,11 @@ impl Session {
                 let turn = u64::from(from.u32()) == current % 2;
                 let membership_kept = staged.add_proposals().next().is_none()
                     && staged.remove_proposals().next().is_none();
-                if !turn || !membership_kept {
+                // The pinned and verified key stays the one that signs: no new key in a renewal.
+                let same_key = staged
+                    .update_path_leaf_node()
+                    .is_none_or(|l| Some(l.signature_key().as_slice()) == self.peer_key.as_deref());
+                if !turn || !membership_kept || !same_key {
                     self.phase = Phase::Broken(Broken::OutOfStep);
                     return one(Event::OutOfStep);
                 }

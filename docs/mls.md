@@ -152,8 +152,10 @@ The two members renew their keys in turns: in epoch *n* only the member with lea
 *n mod 2* may commit. Whinchat makes that commit before the 50th message of an epoch it sends.
 Because only one side may commit in an epoch, two honest clients never make concurrent commits.
 A commit from the member whose turn it is not (a damaged or rolled-back client, or a forgery) is
-refused and the session becomes *Broken*. A commit is applied by its sender as it is sent; the
-other side applies it when it arrives.
+refused and the session becomes *Broken*, and so is a commit that adds or removes a member or
+brings another identity key than the pinned one (the safety number and the trust level belong to
+that key). A commit is applied by its sender as it is sent; the other side applies it when it
+arrives.
 
 ### Lost, duplicated, reordered, edited and deleted messages
 
