@@ -10,6 +10,7 @@
 #[cfg(unix)]
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -38,6 +39,8 @@ pub struct ScanView {
 pub struct QrScan {
     decoder: Option<Arc<dyn ImageDecoder>>,
     st: Mutex<ScanView>,
+    /// Counts the resets: a result of a decode begun before the last reset is dropped.
+    generation: AtomicU64,
 }
 
 fn lock(m: &Mutex<ScanView>) -> MutexGuard<'_, ScanView> {
@@ -58,6 +61,7 @@ impl QrScan {
         Arc::new(Self {
             decoder,
             st: Mutex::new(ScanView::default()),
+            generation: AtomicU64::new(0),
         })
     }
 
@@ -69,26 +73,33 @@ impl QrScan {
 
     /// Forgets the last result: a new scan begins.
     pub fn reset(&self) {
-        *lock(&self.st) = ScanView::default();
+        let mut st = lock(&self.st);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        *st = ScanView::default();
     }
 
-    /// Starts a decode unless one runs or a code of ours was read; `false` when nothing started.
-    fn begin(&self) -> bool {
+    /// Starts a decode unless one runs or a code of ours was read; its generation, or `None`
+    /// when nothing started.
+    fn begin(&self) -> Option<u64> {
         let mut st = lock(&self.st);
         if st.busy || st.kind == "key" || st.kind == "mls" {
-            return false;
+            return None;
         }
         if self.decoder.is_none() {
             st.error = "qr-error-unavailable".into();
-            return false;
+            return None;
         }
         st.busy = true;
         st.frames += 1;
-        true
+        Some(self.generation.load(Ordering::SeqCst))
     }
 
-    fn done(&self, result: Result<Option<String>, DecodeError>, from_file: bool) {
+    fn done(&self, generation: u64, result: Result<Option<String>, DecodeError>, from_file: bool) {
         let mut st = lock(&self.st);
+        // The dialog closed or a picture was chosen meanwhile: this answer belongs to no one.
+        if generation != self.generation.load(Ordering::SeqCst) {
+            return;
+        }
         st.busy = false;
         match result {
             Ok(Some(text)) if qr_text_ok(&text) => match kind_of(&text) {
@@ -117,16 +128,16 @@ impl QrScan {
         let Some(grey) = frame.i420.get(..(w * h) as usize).map(<[u8]>::to_vec) else {
             return;
         };
-        if !self.begin() {
+        let Some(generation) = self.begin() else {
             return;
-        }
+        };
         let this = self.clone();
         rt.spawn(async move {
             let Some(d) = this.decoder.clone() else {
                 return;
             };
             let r = d.scan_qr(w, h, &grey).await;
-            this.done(r, false);
+            this.done(generation, r, false);
         });
     }
 
@@ -140,16 +151,16 @@ impl QrScan {
                 return;
             }
         };
-        if !self.begin() {
+        let Some(generation) = self.begin() else {
             return;
-        }
+        };
         let this = self.clone();
         rt.spawn(async move {
             let Some(d) = this.decoder.clone() else {
                 return;
             };
             let r = d.scan_qr(0, 0, &bytes).await;
-            this.done(r, true);
+            this.done(generation, r, true);
         });
     }
 }
@@ -271,6 +282,24 @@ mod tests {
         // No decoder: said, nothing runs.
         let scan = QrScan::new(None);
         assert_eq!(run(&scan, &rt).error, "qr-error-unavailable");
+    }
+
+    #[test]
+    fn an_answer_from_before_a_reset_is_dropped() {
+        let text = "whinchat-key:1?fp=0123456789ABCDEF0123456789ABCDEF01234567";
+        let scan = QrScan::new(Some(Arc::new(Fake(None, AtomicUsize::new(0)))));
+        let old = scan.begin().unwrap();
+        // The dialog closes and opens again while the frame is in the decoder.
+        scan.reset();
+        scan.done(old, Ok(Some(text.into())), false);
+        assert_eq!(
+            scan.view(),
+            ScanView::default(),
+            "the old answer is not taken"
+        );
+        let new = scan.begin().unwrap();
+        scan.done(new, Ok(Some(text.into())), false);
+        assert_eq!(scan.view().text, text);
     }
 
     #[test]
