@@ -8,10 +8,27 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = ["client"]
+default = ["client", "webrtc"]
 # The interface's side: starts the process (or the synthetic engine in-process) and speaks the
 # protocol over pipes. The sandboxed program itself does not need it.
 client = ["dep:tokio", "dep:whinchat-ipc"]
+# The real WebRTC engine (str0m with its pure Rust crypto, and the pure Rust Opus codec). The
+# program `whinchat-media` needs it; the interface links the library without it
+# (`default-features = false, features = ["client"]`), so no engine code runs in its process.
+webrtc = [
+    "dep:str0m",
+    "dep:str0m-proto",
+    "dep:dimpl",
+    "dep:aes",
+    "dep:aes-gcm",
+    "dep:ctr",
+    "dep:hmac",
+    "dep:sha1",
+    "dep:sha2",
+    "dep:p256",
+    "dep:getrandom",
+    "dep:rusty-opus",
+]
 
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
@@ -22,12 +39,30 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "io-util", "process", "macros"], optional = true }
 
+str0m = { version = "0.26", default-features = false, optional = true }
+# The crypto glue (`src/crypto`) is str0m-rust-crypto's, copied without its C dependency; these are
+# the pure Rust crates it needs, at the versions str0m's own tree has.
+str0m-proto = { version = "0.8", default-features = false, features = ["dtls"], optional = true }
+dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"], optional = true }
+aes = { version = "0.9", optional = true }
+aes-gcm = { version = "0.11", optional = true }
+ctr = { version = "0.10", optional = true }
+hmac = { version = "0.13", optional = true }
+sha1 = { version = "0.11", optional = true }
+sha2 = { version = "0.11", optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
+getrandom = { version = "0.4", optional = true }
+rusty-opus = { version = "1", optional = true }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
 
+# The program is the real engine in its sandbox: no engine, no program (a scripted peer must never
+# answer a real call).
 [[bin]]
 name = "whinchat-media"
 path = "src/main.rs"
+required-features = ["webrtc"]
 
 [lints]
 workspace = true

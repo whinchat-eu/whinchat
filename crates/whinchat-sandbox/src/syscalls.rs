@@ -44,8 +44,10 @@ const DECODER: &[i64] = &[
 ];
 
 /// The media process: the decoder's calls plus waiting for its input with a timeout (the
-/// engine's timers drive it) and reading the clock. Still no socket, no file, no new process.
-const MEDIA_EXTRA: &[i64] = &[libc::SYS_ppoll, libc::SYS_clock_gettime];
+/// engine's timers drive it), reading the clock, and the thread id (the engine's lock and
+/// thread-local code ask for it; traced with the real engine in a whole call, which needs no
+/// more). Still no socket, no file, no new process.
+const MEDIA_EXTRA: &[i64] = &[libc::SYS_ppoll, libc::SYS_clock_gettime, libc::SYS_gettid];
 
 /// `poll` exists on x86-64 only (the C library uses it there instead of `ppoll`).
 #[cfg(target_arch = "x86_64")]
@@ -453,7 +455,7 @@ mod tests {
         assert!(decoder.keys().all(|k| media.contains_key(k)));
         assert!(media.contains_key(&libc::SYS_ppoll));
         assert!(media.contains_key(&libc::SYS_clock_gettime));
-        assert!(media.len() <= decoder.len() + 3, "{}", media.len());
+        assert!(media.len() <= decoder.len() + 4, "{}", media.len());
         for nr in [
             libc::SYS_socket,
             libc::SYS_socketpair,
