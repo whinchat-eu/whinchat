@@ -535,6 +535,19 @@ impl Keyring {
         if self.own.len() >= MAX_OWN && !self.own.iter().any(|o| own_fp(o) == fp) {
             return Err(Error::TooMany);
         }
+        // A key the list already holds is merged, not replaced: an older backup must not undo
+        // a revocation or a later expiry date the list knows of.
+        let cert = match self
+            .own
+            .iter()
+            .find(|o| o.kind == OwnKind::Software && own_fp(o) == fp)
+            .and_then(|o| read_cert(&o.cert))
+        {
+            Some(old) => old
+                .merge_public_and_secret(cert)
+                .map_err(|_| Error::Malformed)?,
+            None => cert,
+        };
         let text = armor_secret(&cert)?;
         let rec = Own {
             cert: text,
