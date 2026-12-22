@@ -202,7 +202,7 @@ fn perf_state_load() {
             if let Some(job) = older {
                 let chunk = &loaded[..loaded.len() / 2];
                 let t = Instant::now();
-                s.prepend_older(&job, &chunk[chunk.len() - 100..]);
+                s.prepend_older(&job, &chunk[chunk.len().saturating_sub(100)..]);
                 let prepend = t.elapsed();
                 emit(
                     &format!("older_page_{n}"),
