@@ -106,6 +106,11 @@ them to the job summary. A skip never passes silently. `WHINCHAT_REQUIRE_SANDBOX
 tests that honour it fail instead of skipping; it is not set here because a container on a
 hosted runner may legitimately have no Landlock.
 
+`--show-output` also prints what passing tests wrote, under `successes:`: the panic of a test
+that checks that a panic is contained ("provider bug", "a send panicked") and the compiler error
+of a `compile_fail` doc test (`PluginHttp::for_tests`) are expected there. The failures are the
+`FAILURE:` lines of the summary at the end.
+
 The runner's kernel has Landlock ABI 8; the developer machine has 9 or more. Tests of the
 sandbox must pass without ABI 9 (`docs/sandbox.md`); the job prints the kernel and the active
 security modules before the tests. A Docker or container-runtime seccomp profile that blocks the
