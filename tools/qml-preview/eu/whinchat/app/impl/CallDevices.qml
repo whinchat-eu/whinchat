@@ -26,7 +26,8 @@ QtObject {
     property bool autoGain: false
     property bool pushToTalk: false
     property string pttKey: "Space"
-    readonly property int pttKeyCode: pttKey === "Space" ? 0x20 : pttKey.length === 1 ? pttKey.charCodeAt(0) : 0
+    readonly property int pttKeyCode: pttKey === "Space" ? 0x20 : pttKey.length === 1 ? pttKey.charCodeAt(0)
+        : /^F([1-9]|1[0-2])$/.test(pttKey) ? 0x01000030 + Number(pttKey.slice(1)) - 1 : 0
     property bool cameraOffWhenHidden: true
     property bool testing: false
     property real level: 0
@@ -70,6 +71,7 @@ QtObject {
     function pttKeyName(code) {
         if (code === 0x20) return "Space"
         if ((code >= 0x41 && code <= 0x5a) || (code >= 0x30 && code <= 0x39)) return String.fromCharCode(code)
+        if (code >= 0x01000030 && code <= 0x0100003b) return "F" + (code - 0x01000030 + 1)
         return ""
     }
     function pttPressed(isHeld) {

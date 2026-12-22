@@ -1836,40 +1836,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_the_post_quantum_account_reports_end_to_end_calls() {
+    async fn no_demo_account_claims_end_to_end_calls() {
         use whinchat_protocol::{CallEvent, CallKind, CallSecurity, CallSignal};
-        let spec = SPECS
-            .iter()
-            .find(|s| s.level == DemoLevel::Quantum)
-            .unwrap();
-        let b = demo_of(spec);
-        assert_eq!(b.capabilities().call_security, CallSecurity::EndToEnd);
-        let acct = AccountId(format!("{}-account", spec.profile));
-        let mut s = b.events(&acct).await.unwrap();
-        let conv = b
-            .conversations(&acct, 50)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|c| c.kind == ConversationKind::Direct)
-            .unwrap()
-            .id;
-        let info = b.start_call(&acct, &conv, CallKind::Audio).await.unwrap();
-        let offer = CallSignal::Offer(whinchat_media::synthetic::sample_sdp(
-            whinchat_media::proto::SdpKind::Offer,
-            false,
-        ));
-        b.send_call_signal(&acct, &info.id, "", &offer)
-            .await
-            .unwrap();
-        let got = call_events(&mut s, |c| matches!(c, CallEvent::Security { .. })).await;
-        assert!(matches!(
-            got.last(),
-            Some(CallEvent::Security {
-                security: CallSecurity::EndToEnd,
-                ..
+        for spec in &SPECS {
+            let b = demo_of(spec);
+            assert_eq!(b.capabilities().call_security, CallSecurity::TransportOnly);
+            let acct = AccountId(format!("{}-account", spec.profile));
+            let mut s = b.events(&acct).await.unwrap();
+            let conv = b
+                .conversations(&acct, 50)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|c| c.kind == ConversationKind::Direct)
+                .unwrap()
+                .id;
+            let info = b.start_call(&acct, &conv, CallKind::Audio).await.unwrap();
+            let offer = CallSignal::Offer(whinchat_media::synthetic::sample_sdp(
+                whinchat_media::proto::SdpKind::Offer,
+                false,
+            ));
+            b.send_call_signal(&acct, &info.id, "", &offer)
+                .await
+                .unwrap();
+            let got = call_events(&mut s, |c| {
+                matches!(
+                    c,
+                    CallEvent::Signal {
+                        signal: CallSignal::EndOfCandidates,
+                        ..
+                    }
+                )
             })
-        ));
+            .await;
+            assert!(
+                !got.iter().any(|c| matches!(c, CallEvent::Security { .. })),
+                "{}",
+                spec.profile
+            );
+        }
     }
 
     #[tokio::test]

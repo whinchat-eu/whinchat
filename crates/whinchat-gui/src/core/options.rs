@@ -114,6 +114,10 @@ pub const VIEWS: &[&str] = &[
     "contacts",
     "bookmarks",
     "replyLater",
+    // Calls (docs/calls.md): the ring of a demo call, a running demo call, the call list.
+    "callRinging",
+    "callActive",
+    "callList",
 ];
 
 /// The longest `--draft` text (a demo picture needs a few lines).

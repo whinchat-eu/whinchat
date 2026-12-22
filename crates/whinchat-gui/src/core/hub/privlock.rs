@@ -263,6 +263,7 @@ impl Inner {
         lock(&self.privlock.resume).open = open;
         lock(&self.privlock.texts).unlock = "";
         self.notify_withdraw_all();
+        self.calls_end_all(whinchat_protocol::Block::Privacy);
         self.priv_changed();
         // Step two: the keys and the rest.
         let prefs = lock(&self.privlock.prefs).clone();

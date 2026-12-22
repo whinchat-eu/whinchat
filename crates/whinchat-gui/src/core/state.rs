@@ -319,6 +319,7 @@ pub struct Applied {
 
 mod actions;
 mod ai_view;
+mod callring;
 mod comfort;
 mod convo;
 pub use convo::ConvoBits;

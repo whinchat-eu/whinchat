@@ -59,6 +59,13 @@ Rectangle {
     // What the backend of this conversation's account offers, and the files in flight here.
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
     readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
+    // The call buttons of the header: only where the account can call and the conversation fits
+    // (a person: voice and video; a group: only when the account offers group calls).
+    readonly property var callRules: Util.parseObject(Calls.rulesJson) || ({})
+    readonly property string callKind: hasConversation ? Calls.kindOf(accountId, convId, Calls.revision) : ""
+    readonly property bool callsOn: callRules.callsAllowed !== false && !Privacy.locked
+        && ((callKind === "direct" && caps.callAudio === true) || (callKind === "group" && caps.callAudio === true && caps.callGroup === true))
+    readonly property bool videoCallsOn: callsOn && caps.callVideo === true && callRules.videoAllowed !== false
     readonly property alias messageList: list
     readonly property alias composerItem: composer
     readonly property alias actionMenu: msgMenu
@@ -580,6 +587,20 @@ Rectangle {
                     visible: root.hasConversation && (translationOn || summaryOn)
                     accountId: root.accountId
                     convId: root.convId
+                }
+                IconButton {
+                    objectName: "callAudioButton"
+                    visible: root.callsOn
+                    glyph: "phone"
+                    tip: App.tr("call-start-audio", App.revision)
+                    onClicked: Calls.start(root.accountId, root.convId, "audio")
+                }
+                IconButton {
+                    objectName: "callVideoButton"
+                    visible: root.videoCallsOn
+                    glyph: "video-camera"
+                    tip: App.tr("call-start-video", App.revision)
+                    onClicked: Calls.start(root.accountId, root.convId, "video")
                 }
                 IconButton {
                     visible: root.hasConversation

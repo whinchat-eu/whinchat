@@ -40,6 +40,13 @@ Item {
         case "addAccount": window.openAddAccount(); break
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
+        case "callList": window.openCallList(); break
+        // A call to the open conversation, answered by the demo's scripted peer; the picture is
+        // taken when the call is running (the longer wait is in `save`).
+        case "callActive":
+            if (App.currentKey !== "")
+                Calls.start(App.currentAccountId, App.currentConvId, "video")
+            break
         case "chatWindow": window.openInWindow(App.currentAccountId, App.currentConvId); break
         case "gallery": window.openMediaGallery(); break
         case "viewer": window.openMediaViewer(); break
@@ -260,14 +267,25 @@ Item {
     }
     Timer {
         id: save
-        // A picture of a large file needs a moment to load.
-        interval: hook.spec && hook.spec.view === "viewer" ? 3000 : 1200
+        // A picture of a large file or of a call window needs a moment to load.
+        interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callRinging") ? 3500
+            : hook.spec && hook.spec.view === "viewer" ? 3000 : 1200
         onTriggered: {
             if (hook.spec.report) {
                 reporter.run(!hook.spec.view)
                 return
             }
             // A chat window of its own is saved by itself, the main window is not in the picture.
+            // The ring and the window of a call are windows of their own, like a chat window.
+            const callItem = hook.spec.view === "callActive" ? window.callWindowItem()
+                : hook.spec.view === "callRinging" ? window.ringWindowItem() : null
+            if (callItem) {
+                callItem.grabToImage(result => {
+                    result.saveToFile(hook.spec.path)
+                    Qt.quit()
+                })
+                return
+            }
             const chat = hook.spec.view === "chatWindow" || hook.spec.view === "chatThread" ? window.chatWindowAt(0) : null
             if (chat) {
                 chat.contentItem.children[0].grabToImage(result => {

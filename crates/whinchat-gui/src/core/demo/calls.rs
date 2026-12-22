@@ -18,7 +18,7 @@ use whinchat_protocol::{
     ConversationKind, Error, ErrorKind, Event, IceServer, RemoteEvent, Result,
 };
 
-use super::{DemoLevel, Shared, lock};
+use super::{Shared, lock};
 
 /// How many calls the demo keeps track of at once (the hub allows fewer).
 const MAX_LIVE: usize = 16;
@@ -62,12 +62,10 @@ impl Calls {
 }
 
 impl Shared {
+    /// The demo says what a real call would be today: encrypted to the server (or the peer's
+    /// media endpoint), never end to end, whatever the level of its messages.
     pub(super) fn call_security(&self) -> CallSecurity {
-        if self.level == DemoLevel::Quantum {
-            CallSecurity::EndToEnd
-        } else {
-            CallSecurity::TransportOnly
-        }
+        CallSecurity::TransportOnly
     }
 
     fn signal(call: &CallId, signal: CallSignal) -> Event {
@@ -146,17 +144,10 @@ impl Shared {
     }
 
     pub(super) fn accept_call(&self, call: &CallId) -> Result<()> {
-        let mut d = lock(&self.data);
+        let d = lock(&self.data);
         Self::require_sign_in(&d)?;
         if !d.calls.live.iter().any(|(c, _)| c == call) {
             return Err(Error::new(ErrorKind::NotFound, "no such call"));
-        }
-        let level = self.call_security();
-        if level == CallSecurity::EndToEnd {
-            d.outbox.push(Event::Call(CallEvent::Security {
-                call: call.clone(),
-                security: level,
-            }));
         }
         Ok(())
     }
@@ -179,7 +170,6 @@ impl Shared {
         };
         if let CallSignal::Offer(sdp) = signal {
             let video = sdp.contains("m=video");
-            let security = self.call_security();
             d.outbox.extend([
                 Event::Call(CallEvent::Remote {
                     call: call.clone(),
@@ -189,12 +179,6 @@ impl Shared {
                 Self::signal(call, CallSignal::Candidate(SAMPLE_CANDIDATE.into())),
                 Self::signal(call, CallSignal::EndOfCandidates),
             ]);
-            if security == CallSecurity::EndToEnd {
-                d.outbox.push(Event::Call(CallEvent::Security {
-                    call: call.clone(),
-                    security,
-                }));
-            }
         }
         Ok(())
     }

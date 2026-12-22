@@ -99,6 +99,11 @@ What exists today:
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
   it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
   recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
+- Calls (interface): a ring window, a call window with tiles, an honest lock and a direct or
+  relayed notice, a call list with missed calls, a settings page for devices and "Hide my IP
+  address", and ring rules that follow your notification rules. A button appears only where the
+  account can call; no backend offers calls yet, the demo runs them through a synthetic engine.
+  See `docs/calls.md` and `docs/calls-architecture.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,

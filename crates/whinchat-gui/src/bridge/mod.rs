@@ -9,6 +9,7 @@
 pub mod ai;
 pub mod app;
 pub mod calendar;
+pub mod calls;
 pub mod comfort;
 pub mod contacts;
 pub mod convo;

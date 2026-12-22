@@ -16,7 +16,7 @@ ApplicationWindow {
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
-        || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+        || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || view0.dialogOpen || view1.dialogOpen
         || sidebar.conversationList.contextMenu.visible
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
@@ -57,6 +57,7 @@ ApplicationWindow {
         Windows.init()
         Messaging.init()
         Convo.init()
+        Calls.init()
         Notifications.windowActive(appInUse)
     }
 
@@ -247,6 +248,7 @@ ApplicationWindow {
         case "calendar": openCalendar(); break
         case "people": openQuickSwitcher("@"); break
         case "shortcuts": openShortcutHelp(); break
+        case "calls": openCallList(); break
         }
     }
     Connections {
@@ -268,6 +270,33 @@ ApplicationWindow {
     }
     function openShortcutHelp() {
         help.open()
+    }
+    // The calls (docs/calls.md): the list, and the call the shortcuts act on (the one that runs; else the one that rings).
+    function openCallList() {
+        callList.show()
+    }
+    // The windows of the calls, for the screenshot hook.
+    function ringWindowItem() {
+        return ringWindow.visible ? ringWindow.content : null
+    }
+    function callWindowItem() {
+        for (let i = 0; i < callWindows.instances.count; i++) {
+            const w = callWindows.instances.objectAt(i)
+            if (w && w.visible)
+                return w.content
+        }
+        return null
+    }
+    function liveCall(state) {
+        const calls = Util.parse(Calls.callsJson)
+        return calls.find(c => c.state === state) || null
+    }
+    function currentCall() {
+        return liveCall("active") || liveCall("reconnecting") || liveCall("connecting") || liveCall("calling")
+    }
+    function ringingCall() {
+        const calls = Util.parse(Calls.callsJson)
+        return calls.find(c => c.state === "ringing" && !c.silent) || calls.find(c => c.state === "ringing") || null
     }
     // The read-only calendar of all accounts that offer one.
     function openCalendar() {
@@ -340,6 +369,7 @@ ApplicationWindow {
         laterEditor.close()
         bookmarksView.close()
         mentionsView.close()
+        callList.close()
         bookmarkEditor.close()
         help.close()
         calendarDialog.close()
@@ -442,6 +472,58 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+M"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openMentions()
+    }
+    // Calls: answer, decline, hang up, mute, camera. Ctrl+Alt+<letter> is not used by the app, the text
+    // fields or the panic lock's default (Ctrl+Alt+L); PanicKeys.js refuses these as the panic key.
+    Shortcut {
+        sequence: "Ctrl+Alt+A"
+        context: Qt.ApplicationShortcut
+        enabled: !win.showSignIn && !Privacy.locked && win.ringingCall() !== null
+        onActivated: {
+            const c = win.ringingCall()
+            if (c)
+                Calls.accept(c.account, c.call, c.kind)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+D"
+        context: Qt.ApplicationShortcut
+        enabled: !win.showSignIn && !Privacy.locked && win.ringingCall() !== null
+        onActivated: {
+            const c = win.ringingCall()
+            if (c)
+                Calls.decline(c.account, c.call)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+H"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.hangup(c.account, c.call)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+M"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.setMute(c.account, c.call, !c.muted)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+V"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null && win.currentCall().kind === "video"
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.setVideo(c.account, c.call, !c.videoOn)
+        }
     }
     Shortcut {
         sequence: "Ctrl+Shift+K"
@@ -563,6 +645,7 @@ ApplicationWindow {
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
                     onMentionsRequested: win.openMentions()
+                    onCallsRequested: win.openCallList()
                     onSettingsRequested: win.openSettings("general")
                 }
                 Sidebar {
@@ -734,6 +817,20 @@ ApplicationWindow {
     }
     CalendarDialog {
         id: calendarDialog
+    }
+    CallList {
+        id: callList
+        onShowRequested: (accountId, callId) => {
+            callList.close()
+            callWindows.raiseCall(accountId, callId)
+        }
+    }
+    // The ring and the windows of the calls that run (docs/calls.md).
+    CallRingWindow {
+        id: ringWindow
+    }
+    CallWindows {
+        id: callWindows
     }
     ContactsDialog {
         id: contactsDialog

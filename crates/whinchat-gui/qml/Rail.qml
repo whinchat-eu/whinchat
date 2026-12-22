@@ -19,6 +19,8 @@ Rectangle {
     signal bookmarksRequested
     // The "@ me" list was asked for.
     signal mentionsRequested
+    // The call list was asked for.
+    signal callsRequested
     signal settingsRequested
     function focusFirst() {
         allItem.forceActiveFocus()
@@ -27,6 +29,13 @@ Rectangle {
         areaMenu.close()
         pauseMenu.close()
         dialogs.close()
+    }
+
+    // Some account can call (the button of the call list is shown).
+    readonly property bool canCall: {
+        const caps = Util.parseObject(Messaging.capsJson) || ({})
+        const rules = Util.parseObject(Calls.rulesJson) || ({})
+        return rules.callsAllowed !== false && Object.keys(caps).some(k => caps[k].callAudio === true)
     }
 
     color: Theme.rail
@@ -151,6 +160,45 @@ Rectangle {
                     anchors.centerIn: parent
                     text: Convo.mentionsCount > 9 ? "9+" : String(Convo.mentionsCount)
                     color: Theme.accentText
+                    font.bold: true
+                    font.pixelSize: Theme.px(10)
+                    wrapMode: Text.NoWrap
+                }
+            }
+        }
+        // Calls: the badge counts the missed calls nobody has looked at; the button is there when
+        // a call is running or logged, or when an account can call.
+        Item {
+            id: callsItem
+            objectName: "callsItem"
+            visible: Calls.callsJson !== "[]" || Calls.logJson !== "[]" || root.canCall
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: callsButton.implicitWidth
+            implicitHeight: callsButton.implicitHeight
+            IconButton {
+                id: callsButton
+                objectName: "callsButton"
+                glyph: "phone"
+                tip: Calls.missedUnseen > 0 ? App.trArgs("call-list-rail-missed", JSON.stringify({ n: Calls.missedUnseen }), App.revision) : App.tr("call-list-rail", App.revision)
+                night: true
+                iconColor: Calls.missedUnseen > 0 || Calls.ringing > 0 ? Theme.accent : Theme.sidebarText
+                onClicked: root.callsRequested()
+            }
+            Rectangle {
+                objectName: "callsBadge"
+                visible: Calls.missedUnseen > 0
+                x: parent.width - width
+                y: 0
+                height: Theme.px(16)
+                width: Math.max(height, callsBadgeText.implicitWidth + Theme.s1)
+                radius: height / 2
+                color: Theme.danger
+                Accessible.ignored: true
+                Txt {
+                    id: callsBadgeText
+                    anchors.centerIn: parent
+                    text: Calls.missedUnseen > 9 ? "9+" : String(Calls.missedUnseen)
+                    color: Theme.dangerOn
                     font.bold: true
                     font.pixelSize: Theme.px(10)
                     wrapMode: Text.NoWrap

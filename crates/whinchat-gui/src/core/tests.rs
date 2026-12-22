@@ -32,6 +32,7 @@ mod calendar;
 mod calendar_edit;
 mod calls;
 mod callsnet;
+mod callui;
 mod capsrefresh;
 mod comfort;
 mod convo;

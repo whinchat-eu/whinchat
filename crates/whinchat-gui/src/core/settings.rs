@@ -50,6 +50,9 @@ pub struct Settings {
     pub comfort: super::comfort::Comfort,
     /// Detached chat windows: what was open, where (never exported).
     pub windows: super::winprefs::WinPrefs,
+    /// What the person chose for calls: ring, devices' behaviour, push to talk, hide my address
+    /// (never exported).
+    pub calls: super::callprefs::CallPrefs,
 }
 
 /// What the file holds, as a writer sees it.
@@ -70,6 +73,7 @@ struct File {
     focus: serde_json::Value,
     comfort: serde_json::Value,
     windows: serde_json::Value,
+    calls: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -130,6 +134,7 @@ impl Settings {
             focus: super::focus::FocusPrefs::default(),
             comfort: super::comfort::Comfort::default(),
             windows: super::winprefs::WinPrefs::default(),
+            calls: super::callprefs::CallPrefs::default(),
         }
     }
 
@@ -176,6 +181,9 @@ impl Settings {
         s.windows = super::winprefs::WinPrefs::from_value(
             v.get("windows").unwrap_or(&serde_json::Value::Null),
         );
+        s.calls = super::callprefs::CallPrefs::from_value(
+            v.get("calls").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -195,6 +203,7 @@ impl Settings {
             focus: self.focus.to_value(),
             comfort: self.comfort.to_value(),
             windows: self.windows.to_value(),
+            calls: self.calls.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -293,6 +302,11 @@ mod tests {
                     super::super::winprefs::Geometry::checked(10, 20, 400, 500).unwrap(),
                 );
                 w
+            },
+            calls: {
+                let mut c = super::super::callprefs::CallPrefs::default();
+                c.set("ringVolume", "35");
+                c
             },
         };
         s.save(&path).unwrap();

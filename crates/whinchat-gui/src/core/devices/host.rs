@@ -604,7 +604,9 @@ impl DeviceHost {
         st.spk.write(&samples);
     }
 
-    /// A picture of the other side, for the call window.
+    /// A picture of the other side for `CallDevices.videoUrl("remote")`. The call view reads its
+    /// pictures from `calls.frames` (`callframe.rs`, one per call), so only tests feed this slot.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_remote_video(&self, frame: VideoFrame) {
         let mut st = lock(&self.st);
         if st.locked || !st.in_call() || !frame.is_valid() {

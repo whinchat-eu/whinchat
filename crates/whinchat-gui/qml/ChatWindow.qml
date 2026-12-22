@@ -11,6 +11,9 @@ import "WindowGeometry.js" as Geo
 ApplicationWindow {
     id: root
     required property int winId
+    // A window of its own, not a child of the main window: while the main window sits hidden in
+    // the tray, a window that is transient for it would stay hidden too.
+    transientParent: null
     // The windows of the app in a row for Ctrl+Tab (the main window asks the others).
     signal cycleRequested(int delta)
     // What a window of its own leaves to the main window: the contact card, the verification.

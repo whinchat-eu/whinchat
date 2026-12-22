@@ -189,7 +189,7 @@ Item {
             verify(!conflictNotice.visible)
         }
         function test_a_combination_of_the_app_is_refused_as_the_panic_shortcut() {
-            for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6"])
+            for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6", "Ctrl+Alt+A", "Ctrl+Alt+D", "Ctrl+Alt+H", "Ctrl+Alt+M", "Ctrl+Alt+V"])
                 verify(PanicKeys.isReserved(s), s)
             verify(!PanicKeys.isReserved("Ctrl+Alt+L"))
             verify(!PanicKeys.isReserved("F9"))

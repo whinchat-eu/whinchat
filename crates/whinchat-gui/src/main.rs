@@ -447,6 +447,13 @@ fn main() {
                 std::time::Duration::from_secs(4),
                 whinchat_protocol::CallKind::Video,
             ),
+            // A picture of the ring (`--view callRinging`) needs one.
+            _ if options.view.as_deref() == Some("callRinging") => {
+                core::demo::script_incoming_call(
+                    std::time::Duration::from_secs(1),
+                    whinchat_protocol::CallKind::Video,
+                );
+            }
             _ => {}
         }
         (
@@ -556,6 +563,13 @@ fn main() {
         core.start_calendar_scheduler();
     }
     bridge::install_core(core.clone());
+    if options.demo && options.view.as_deref() == Some("callList") {
+        let core = core.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            core.calls_seed_demo_log();
+        });
+    }
     if options.screenshot.is_some() || options.ui_report {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
