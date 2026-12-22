@@ -317,10 +317,12 @@ def talk(d):
     def join(texts, what, secs):
         if not click_text(d, texts, secs):
             raise TimeoutError(what)
-        # The device check before a call (if shown) has its own button of the same name.
+        # The device check before a call (if shown) has its own button of the same name. On a
+        # loaded machine it opens late: without waiting for it the call button of the page was
+        # clicked again and the call never started.
         time.sleep(2)
         d.save_screenshot(os.path.join(WORK, ROUND[0] + "room.png"))
-        click_text(d, texts, 5)
+        click_text(d, texts, 15, tags=("[role=dialog] button",))
         until(d, "window.__connected", 150, "the call did not come up")
         d.save_screenshot(os.path.join(WORK, ROUND[0] + "call.png"))
 
