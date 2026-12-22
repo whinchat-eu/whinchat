@@ -36,6 +36,8 @@ pub struct Layer {
     pub call_video_forbidden: bool,
     /// No screen sharing in calls.
     pub screen_share_forbidden: bool,
+    /// Calls always hide this device's address: only relayed routes.
+    pub calls_hide_ip: bool,
     /// The backends that may be used; `None` allows all.
     pub backends_allow: Option<Vec<String>>,
     /// Per backend, the host names a server may have: exact names, or
@@ -155,6 +157,7 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             "calls",
             "call_video",
             "screen_share",
+            "calls_hide_ip",
             "backends",
             "servers",
             "retention",
@@ -185,6 +188,7 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     gate(&root, "calls", &mut l.calls_forbidden)?;
     gate(&root, "call_video", &mut l.call_video_forbidden)?;
     gate(&root, "screen_share", &mut l.screen_share_forbidden)?;
+    flag(&root, "calls_hide_ip", &mut l.calls_hide_ip)?;
 
     if let Some(v) = root.get("backends") {
         let Value::Table(t) = v else {
