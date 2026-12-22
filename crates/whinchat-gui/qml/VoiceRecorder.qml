@@ -5,9 +5,12 @@ import eu.whinchat.app
 
 // Recording a voice message: the consent text, then the bar that shows the microphone is open
 // (red dot, time, level, a way to cancel and to send). The microphone opens only in `start()`,
-// which the record button calls after the person agreed in the dialog, and closes when the
-// recording is sent or cancelled, the conversation changes or the screen locks. The
-// recording never goes to disk: it is encoded in the decoder process and sent as a file.
+// which the record button calls after the person agreed in the dialog, or in `resume()` (a click).
+// It closes when the recording is sent or cancelled, and it pauses (closed, what was recorded is
+// kept) when the window is minimised or hidden, the pane shows another conversation or the screen
+// locks: a recording is never dropped without the person's click. A paused recording shows in
+// its conversation, and the other panes say that one waits. The recording never goes to disk: it
+// is encoded in the decoder process and sent as a file.
 Item {
     id: root
     property string accountId
@@ -16,16 +19,19 @@ Item {
     property bool usable: true
     // The person agreed to the microphone text in this run; asked again after a restart.
     property bool consented: false
-    // This bar's conversation holds the recording (there is one microphone for all panes).
-    readonly property bool mine: Media.recording && owner === accountId + "|" + convId
-    property string owner: ""
+    // This bar's conversation holds the recording (there is one microphone for all panes; the
+    // owner is kept by `Media`, so it outlives the pane that started it).
+    readonly property bool mine: Media.recording && Media.recordOwner === accountId + "|" + convId
     readonly property bool busyElsewhere: Media.recording && !mine
-    readonly property string errorText: !Media.recording && Media.recordError !== "" && tried ? App.tr(Media.recordError, App.revision) : ""
+    readonly property bool paused: mine && Media.recordPaused
+    // A paused recording of another conversation: said here, so it is not forgotten.
+    readonly property bool waitsElsewhere: busyElsewhere && Media.recordPaused
+    readonly property string errorText: (!Media.recording || paused) && Media.recordError !== "" && tried ? App.tr(Media.recordError, App.revision) : ""
     property bool tried: false
     readonly property alias dialog: consent
     readonly property int maxSeconds: Media.maxRecordSeconds()
 
-    implicitHeight: mine || errorText !== "" ? bar.implicitHeight + Theme.s2 : 0
+    implicitHeight: mine || waitsElsewhere || errorText !== "" ? bar.implicitHeight + Theme.s2 : 0
     height: implicitHeight
     visible: height > 0
 
@@ -44,46 +50,52 @@ Item {
     }
     function start() {
         tried = true
-        owner = accountId + "|" + convId
+        Media.recordOwner = accountId + "|" + convId
         Media.recordStart(accountId)
     }
     function send() {
         Media.recordSend(accountId, convId)
-        owner = ""
     }
     function cancel() {
         Media.recordCancel()
-        owner = ""
     }
-    // The microphone belongs to the conversation it was opened for.
-    onConvIdChanged: if (Media.recording && owner !== "") cancel()
-    onAccountIdChanged: if (Media.recording && owner !== "") cancel()
-    Component.onDestruction: if (Media.recording && owner !== "") Media.recordCancel()
-    // Nobody sees the red bar of a window that is hidden (to the tray) or covered by the lock
-    // screen: the microphone closes then, whatever the way the window went away.
-    function dropIfOpen() {
-        if (Media.recording && owner !== "")
-            cancel()
+    function resume() {
+        tried = true
+        Media.recordResume()
+    }
+    // The microphone belongs to the conversation it was opened for: shown no longer (another
+    // conversation, the pane closed), the recording pauses and waits there.
+    onMineChanged: if (!mine && Media.recording) Media.recordPause()
+    Component.onDestruction: if (mine) Media.recordPause()
+    // Nobody sees the red bar of a window that is minimised, hidden (to the tray) or covered by
+    // the lock screen: the microphone closes then, whatever the way the window went away.
+    function pauseIfOpen() {
+        if (mine)
+            Media.recordPause()
     }
     Connections {
         target: root.Window.window
         function onVisibleChanged() {
             if (!root.Window.window.visible)
-                root.dropIfOpen()
+                root.pauseIfOpen()
+        }
+        function onVisibilityChanged() {
+            if (root.Window.window.visibility === Window.Minimized)
+                root.pauseIfOpen()
         }
     }
     Connections {
         target: Privacy
         function onLockedChanged() {
             if (Privacy.locked)
-                root.dropIfOpen()
+                root.pauseIfOpen()
         }
     }
 
     Timer {
         interval: 100
         repeat: true
-        running: root.mine
+        running: root.mine && !root.paused
         onTriggered: Media.poll()
     }
 
@@ -100,12 +112,19 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.s2
         Icon {
-            visible: root.mine
+            objectName: "recordPausedIcon"
+            visible: root.paused
+            name: "pause"
+            color: Theme.muted
+            size: Theme.px(14)
+        }
+        Icon {
+            visible: root.mine && !root.paused
             name: "circle-fill"
             color: Theme.danger
             size: Theme.px(14)
             SequentialAnimation on opacity {
-                running: root.mine && !App.motionReduced
+                running: root.mine && !root.paused && !App.motionReduced
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.3; duration: 600 }
                 NumberAnimation { to: 1; duration: 600 }
@@ -118,10 +137,10 @@ Item {
             font.bold: true
             wrapMode: Text.NoWrap
             Accessible.role: Accessible.StaticText
-            Accessible.name: App.tr("record-active", App.revision) + ", " + text
+            Accessible.name: App.tr(root.paused ? "record-paused-active" : "record-active", App.revision) + ", " + text
         }
         Rectangle {
-            visible: root.mine
+            visible: root.mine && !root.paused
             Layout.preferredWidth: Theme.px(80)
             Layout.preferredHeight: Theme.px(6)
             radius: height / 2
@@ -136,14 +155,30 @@ Item {
         }
         Txt {
             objectName: "recordNote"
-            text: root.mine ? (Media.recordLimit ? App.tr("record-limit", App.revision) : App.tr("record-note", App.revision)) : root.errorText
-            color: root.mine && !Media.recordLimit ? Theme.muted : Theme.danger
+            text: root.errorText !== "" ? root.errorText
+                : root.mine ? App.tr(Media.recordLimit ? "record-limit" : root.paused ? "record-paused" : "record-note", App.revision)
+                : root.waitsElsewhere ? App.tr("record-elsewhere", App.revision) : ""
+            color: root.errorText !== "" || (root.mine && Media.recordLimit) ? Theme.danger : Theme.muted
             font.pixelSize: Theme.fontSmall
             elide: Text.ElideRight
             wrapMode: Text.NoWrap
             Layout.fillWidth: true
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+        }
+        AppButton {
+            objectName: "recordResume"
+            visible: root.paused
+            glyph: "microphone"
+            text: App.tr("record-resume", App.revision)
+            enabled: root.usable
+            onClicked: root.resume()
+        }
+        AppButton {
+            objectName: "recordDiscard"
+            visible: root.waitsElsewhere
+            text: App.tr("record-discard", App.revision)
+            onClicked: root.cancel()
         }
         AppButton {
             objectName: "recordCancel"
@@ -161,7 +196,7 @@ Item {
             onClicked: root.send()
         }
         IconButton {
-            visible: !root.mine && root.errorText !== ""
+            visible: !root.mine && !root.waitsElsewhere && root.errorText !== ""
             glyph: "x"
             tip: App.tr("dialog-close", App.revision)
             onClicked: root.tried = false

@@ -39,7 +39,9 @@ pub struct MediaClient {
     pub sandbox: SandboxReport,
     /// Dropped with the handle: the task that owns the child process then ends the process
     /// (set for a real process only).
-    reaper: Option<tokio::sync::oneshot::Sender<()>>,
+    reaper: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Taken by [`MediaClient::stop`]: the pipe to the process closes at once.
+    stop: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl MediaClient {
@@ -67,6 +69,25 @@ impl MediaClient {
     /// Asks the process to end. Dropping the handle ends it as well.
     pub async fn shutdown(self) {
         let _ = self.commands.send(Command::Shutdown).await;
+    }
+
+    /// Ends the process now, from any thread and without waiting (the lock): the pipe closes,
+    /// commands still queued are dropped, and a process that does not end on the closed pipe is
+    /// killed after [`KILL_AFTER`].
+    pub fn stop(&self) {
+        let take = |m: &std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>| {
+            m.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        };
+        drop(take(&self.stop));
+        drop(take(&self.reaper));
+    }
+
+    /// The pipe to the process is closed: stopped, or the process is gone.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.commands.is_closed()
     }
 }
 
@@ -141,8 +162,21 @@ async fn read_events<R: AsyncRead + Unpin>(
 async fn write_commands<W: AsyncWrite + Unpin>(
     mut writer: W,
     mut commands: mpsc::Receiver<Command>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
 ) {
-    while let Some(c) = commands.recv().await {
+    loop {
+        let c = tokio::select! {
+            biased;
+            // `stop` (or the handle dropped): the other side reads the end of its input.
+            _ = &mut stop => {
+                let _ = writer.shutdown().await;
+                return;
+            }
+            c = commands.recv() => match c {
+                Some(c) => c,
+                None => return,
+            },
+        };
         let Ok(bytes) = encode(&c) else {
             continue;
         };
@@ -168,7 +202,8 @@ where
     let (cmd_tx, cmd_rx) = mpsc::channel(CHANNEL_DEPTH);
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     tokio::spawn(read_events(reader, ev_tx, ready_tx));
-    tokio::spawn(write_commands(writer, cmd_rx));
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(write_commands(writer, cmd_rx, stop_rx));
     let sandbox = tokio::time::timeout(Duration::from_secs(10), ready_rx)
         .await
         .map_err(|_| StartError::Unavailable)?
@@ -177,7 +212,8 @@ where
         MediaClient {
             commands: cmd_tx,
             sandbox,
-            reaper: None,
+            reaper: std::sync::Mutex::new(None),
+            stop: std::sync::Mutex::new(Some(stop_tx)),
         },
         ev_rx,
     ))
@@ -228,8 +264,11 @@ pub async fn spawn_process(
             }
         }
     });
-    let (mut client, events) = attach(stdout, stdin).await?;
-    client.reaper = Some(reaper);
+    let (client, events) = attach(stdout, stdin).await?;
+    *client
+        .reaper
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reaper);
     Ok((client, events))
 }
 

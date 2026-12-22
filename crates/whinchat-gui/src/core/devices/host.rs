@@ -134,7 +134,10 @@ struct State {
     prefs: DevicePrefs,
     prefs_path: Option<PathBuf>,
     locked: bool,
+    /// The main window is hidden: the settings test ends, a held push-to-talk key is let go.
     hidden: bool,
+    /// No call window is on screen: the camera of calls follows the windows that show it.
+    call_hidden: bool,
     /// The policy: calls at all, and video (camera and screen) in them. A device that a call or
     /// a test of the settings page needs is not opened where the policy forbids the call.
     calls_ok: bool,
@@ -210,10 +213,12 @@ impl State {
     }
 
     fn want_camera(&self) -> bool {
-        if !self.calls_ok || !self.video_ok || (self.hidden && self.prefs.camera_off_when_hidden) {
+        if !self.calls_ok || !self.video_ok {
             return false;
         }
-        self.calls.iter().any(|c| c.video) || self.test.is_some_and(|t| t.camera)
+        let off = self.prefs.camera_off_when_hidden;
+        (self.calls.iter().any(|c| c.video) && !(off && self.call_hidden))
+            || (self.test.is_some_and(|t| t.camera) && !(off && self.hidden))
     }
 
     fn want_screen(&self) -> bool {
@@ -366,6 +371,7 @@ impl DeviceHost {
             prefs_path,
             locked: false,
             hidden: false,
+            call_hidden: false,
             calls_ok: true,
             video_ok: true,
             calls: Vec::new(),
@@ -704,6 +710,25 @@ impl DeviceHost {
                 // A test of the settings page is for someone who looks at it: hidden to the
                 // tray or minimised, it ends (the microphone does not listen to nobody).
                 st.test = None;
+            }
+            st.reconcile()
+        };
+        self.changed();
+        failures
+    }
+
+    /// No call window is on screen (all minimised or hidden), or one is shown again. The camera
+    /// of calls follows the windows that show it, not the main window: with "camera off when
+    /// hidden" (the default) it closes and opens again when a call window is shown.
+    pub fn set_call_window_hidden(&self, hidden: bool) -> Vec<Failure> {
+        let failures = {
+            let mut st = lock(&self.st);
+            if st.call_hidden == hidden {
+                return Vec::new();
+            }
+            st.call_hidden = hidden;
+            if hidden {
+                st.ptt_held = false;
             }
             st.reconcile()
         };
@@ -1226,23 +1251,42 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_closes_while_the_window_is_hidden_if_chosen() {
+    fn the_camera_closes_while_the_call_windows_are_hidden_if_chosen() {
         let (h, _, p) = host();
         h.sync_calls(&[call("a", true)]);
         assert!(h.open_devices().camera);
-        h.set_window_hidden(true);
+        h.set_call_window_hidden(true);
         let o = h.open_devices();
         assert!(
             !o.camera && o.microphone,
             "the call goes on, without picture"
         );
-        h.set_window_hidden(false);
-        assert!(h.open_devices().camera);
-        h.set_prefs(|p| p.camera_off_when_hidden = false);
+        assert_eq!(p.open_now(Slot::Camera), 0, "the device itself is closed");
+        h.set_call_window_hidden(false);
+        assert!(
+            h.open_devices().camera,
+            "shown again: the picture comes back"
+        );
+        // The camera follows the window that shows it: the main window in the tray changes
+        // nothing while a call window is on screen.
         h.set_window_hidden(true);
-        assert!(h.open_devices().camera, "the person chose to keep it");
+        assert!(h.open_devices().camera);
         h.set_window_hidden(false);
+        h.set_prefs(|p| p.camera_off_when_hidden = false);
+        h.set_call_window_hidden(true);
+        assert!(h.open_devices().camera, "the person chose to keep it");
+        h.set_call_window_hidden(false);
         h.sync_calls(&[]);
+        assert!(!p.any_open());
+    }
+
+    #[test]
+    fn the_settings_test_camera_follows_the_main_window_not_the_call_windows() {
+        let (h, _, p) = host();
+        h.set_call_window_hidden(true);
+        assert!(h.test_start(false, true).unwrap().is_empty());
+        assert!(h.open_devices().camera, "the test is on the main window");
+        h.set_window_hidden(true);
         assert!(!p.any_open());
     }
 

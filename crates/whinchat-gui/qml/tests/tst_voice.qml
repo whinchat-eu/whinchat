@@ -251,32 +251,82 @@ Item {
             compare(find(bar(), "recordTime").text, "5:00 of 5:00")
             verify(find(bar(), "recordNote").text.indexOf("limit") >= 0)
         }
-        function test_changing_the_conversation_stops_the_microphone() {
-            startRecording()
-            composer.convId = "c2"
-            verify(!Media.recording)
-            verify(calls("record-cancel").length >= 1)
+        // A recording is never dropped without a click: it pauses (the microphone closes) and is
+        // kept; a click resumes, sends or drops it (F9).
+        function pausedHere() {
+            verify(Media.recording && Media.recordPaused, "kept, the microphone is off")
+            compare(calls("record-cancel").length, 0)
+            verify(find(bar(), "recordPausedIcon").visible)
+            verify(find(bar(), "recordNote").text.indexOf("Paused, the microphone is off") === 0)
+            verify(find(bar(), "recordTime").Accessible.name.indexOf("Recording paused") === 0)
+            verify(find(bar(), "recordResume").visible)
+            verify(find(bar(), "recordSend").visible && find(bar(), "recordCancel").visible)
         }
-        function test_changing_the_account_stops_the_microphone() {
+        function test_changing_the_conversation_pauses_and_the_other_conversation_says_so() {
+            startRecording()
+            Media.advance(2000)
+            composer.convId = "c2"
+            verify(Media.recording && Media.recordPaused)
+            compare(calls("record-cancel").length, 0)
+            // Here the recording of c1 waits: said, and it can be dropped with a click.
+            tryVerify(() => bar().visible)
+            verify(find(bar(), "recordNote").text.indexOf("waits in another conversation") >= 0)
+            verify(find(bar(), "recordDiscard").visible)
+            verify(!find(bar(), "recordSend").visible && !find(bar(), "recordResume").visible)
+            verify(!recordButton().enabled, "one microphone: no second recording")
+            // Back in its conversation it is there, paused, with what was recorded.
+            composer.convId = "c1"
+            tryVerify(() => bar().mine)
+            pausedHere()
+            compare(find(bar(), "recordTime").text, "0:02 of 5:00")
+            composer.convId = "c2"
+            mouseClick(find(bar(), "recordDiscard"))
+            verify(!Media.recording)
+            compare(calls("record-cancel").length, 1)
+        }
+        function test_changing_the_account_pauses_the_microphone() {
             startRecording()
             composer.accountId = "corp:beta"
-            verify(!Media.recording)
-            verify(calls("record-cancel").length >= 1)
+            verify(Media.recording && Media.recordPaused)
+            compare(calls("record-cancel").length, 0)
         }
-        function test_the_lock_screen_stops_the_microphone() {
+        function test_the_lock_screen_closes_the_microphone_and_keeps_the_recording() {
             startRecording()
+            Media.advance(3000)
             Privacy.panicLock()
-            verify(!Media.recording)
-            verify(calls("record-cancel").length >= 1)
+            verify(Media.recordPaused, "the microphone is off at once")
             Privacy.locked = false
+            pausedHere()
+            compare(find(bar(), "recordTime").text, "0:03 of 5:00")
+            Media.advance(5000)
+            compare(Media.recordMs, 3000, "nothing is recorded while paused")
         }
-        function test_hiding_the_window_stops_the_microphone() {
+        function test_hiding_the_window_pauses_the_microphone() {
             startRecording()
             const w = bar().Window.window
             w.visible = false
-            verify(!Media.recording)
-            verify(calls("record-cancel").length >= 1)
+            verify(Media.recording && Media.recordPaused)
             w.visible = true
+            pausedHere()
+        }
+        function test_minimising_the_window_pauses_and_only_a_click_resumes() {
+            startRecording()
+            Media.advance(1000)
+            const w = bar().Window.window
+            w.showMinimized()
+            tryVerify(() => Media.recordPaused, 3000)
+            w.showNormal()
+            tryVerify(() => w.visibility !== Window.Minimized, 3000)
+            wait(50)
+            pausedHere()
+            verify(calls("record-resume").length === 0, "shown again: still paused")
+            mouseClick(find(bar(), "recordResume"))
+            verify(!Media.recordPaused)
+            Media.advance(1000)
+            compare(find(bar(), "recordTime").text, "0:02 of 5:00")
+            verify(find(bar(), "recordNote").text.indexOf("microphone is on") >= 0)
+            mouseClick(find(bar(), "recordSend"))
+            compare(calls("record-send corp:alpha c1").length, 1)
         }
         function test_the_second_recording_in_a_run_does_not_ask_again() {
             startRecording()

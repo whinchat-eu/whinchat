@@ -147,6 +147,8 @@ Item {
         case "muteList": muteList(); break
         case "voiceCard": voiceCard(); break
         case "voiceRecord": voiceRecord(); break
+        // The recording, then the window minimised and shown again: the bar shows it paused.
+        case "voicePaused": voicePaused(); break
         default:
             if (name.startsWith("wizard:")) {
                 window.openSetupWizard()
@@ -180,7 +182,7 @@ Item {
     // voice message and an "@ me", c2 a poll, c4 a thread).
     // Which conversation a view needs when none was chosen.
     readonly property var viewChats: ({ errorDemo: "c1", formatBar: "c1", pollCreate: "c2", pinned: "c1", thread: "c4", chatThread: "c4", pollCard: "c2", threadCard: "c4", mentions: "c1",
-        voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1", messageList: "c1", messageMenu: "c1", reply: "c1", emoji: "c1", mention: "c1",
+        voiceCard: "c1", voiceRecord: "c1", voicePaused: "c1", gallery: "c1", viewer: "c1", messageList: "c1", messageMenu: "c1", reply: "c1", emoji: "c1", mention: "c1",
         callActive: "c1", callSharing: "c1" })
     // The texts of the pictures, per language (the demo data itself is English and German).
     readonly property var shotTexts: ({
@@ -258,6 +260,23 @@ Item {
             r.consented = true
             r.start()
         }, 300)
+    }
+    function voicePaused() {
+        voiceRecord()
+        later3.run(() => {
+            window.showMinimized()
+            later3.run(() => window.showNormal(), 200)
+        }, 700)
+    }
+    Timer {
+        id: later3
+        property var action: null
+        function run(fn, ms) {
+            action = fn
+            interval = ms
+            restart()
+        }
+        onTriggered: if (action) action()
     }
     // Runs `fn` after `ms` (one at a time: the views need one such step).
     Timer {
@@ -357,7 +376,7 @@ Item {
         id: save
         // A picture of a large file or of a call window needs a moment to load.
         interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callSharing" || hook.spec.view === "callRinging") ? 3500
-            : hook.spec && hook.spec.view === "viewer" ? 6000 : 1200
+            : hook.spec && hook.spec.view === "viewer" ? 6000 : hook.spec && hook.spec.view === "voicePaused" ? 2000 : 1200
         onTriggered: {
             if (hook.spec.report) {
                 reporter.run(!hook.spec.view)

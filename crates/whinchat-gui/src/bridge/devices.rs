@@ -17,7 +17,8 @@
 //! `refresh()`, `watch(on)` while the page is visible, `setMicrophone(id)` and its siblings,
 //! `testStart(mic, camera)`, `testStop()` (leave the page: stop), `enablePushToTalk(on)`,
 //! `choosePttKey(text)`, `pttPressed(held)` (from `Keys.onPressed`/`onReleased`, not for
-//! auto-repeat, only while a call window has the keyboard), `setWindowHidden(hidden)`.
+//! auto-repeat, only while a call window has the keyboard), `setWindowHidden(hidden)` (the main
+//! window), `setCallWindowHidden(hidden)` (no call window on screen).
 
 #![allow(clippy::float_cmp)]
 
@@ -161,6 +162,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setWindowHidden"]
         fn set_window_hidden(self: Pin<&mut CallDevices>, hidden: bool);
+        /// No call window is on screen (minimised or hidden), or one is shown again.
+        #[qinvokable]
+        #[cxx_name = "setCallWindowHidden"]
+        fn set_call_window_hidden(self: Pin<&mut CallDevices>, hidden: bool);
         /// Starts the test of the microphone level and/or the camera picture. Only on a click.
         #[qinvokable]
         #[cxx_name = "testStart"]
@@ -1024,6 +1029,13 @@ impl qobject::CallDevices {
     pub fn set_window_hidden(mut self: Pin<&mut Self>, hidden: bool) {
         if let Some(h) = host() {
             shared().note_failures(&h.set_window_hidden(hidden));
+        }
+        self.as_mut().refresh_view();
+    }
+
+    pub fn set_call_window_hidden(mut self: Pin<&mut Self>, hidden: bool) {
+        if let Some(h) = host() {
+            shared().note_failures(&h.set_call_window_hidden(hidden));
         }
         self.as_mut().refresh_view();
     }

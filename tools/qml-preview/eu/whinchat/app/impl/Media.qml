@@ -20,6 +20,8 @@ QtObject {
     property real recordLevel: 0
     property bool recordLimit: false
     property string recordError: ""
+    property bool recordPaused: false
+    property string recordOwner: ""
 
     property var calls: []
     property var pictures: ({})
@@ -138,7 +140,7 @@ QtObject {
             if (positionMs >= durationOf(playingKey))
                 stop()
         }
-        if (recording) {
+        if (recording && !recordPaused) {
             recordMs = recordMs + ms
             recordLevel = 0.5
             if (recordMs >= maxSeconds * 1000) {
@@ -159,6 +161,7 @@ QtObject {
         recordError = ""
         recordLimit = false
         recordMs = 0
+        recordPaused = false
         recording = true
     }
     function recordSend(accountId, convId) {
@@ -167,6 +170,8 @@ QtObject {
             return
         const ms = recordMs
         recording = false
+        recordPaused = false
+        recordOwner = ""
         recordMs = 0
         recordLevel = 0
         App.mutateMessages(accountId, convId, list => {
@@ -181,8 +186,22 @@ QtObject {
     function recordCancel() {
         log("record-cancel")
         recording = false
+        recordPaused = false
+        recordOwner = ""
         recordMs = 0
         recordLevel = 0
         recordLimit = false
+    }
+    function recordPause() {
+        log("record-pause")
+        if (recording && !recordLimit) {
+            recordPaused = true
+            recordLevel = 0
+        }
+    }
+    function recordResume() {
+        log("record-resume")
+        if (recording && recordPaused)
+            recordPaused = false
     }
 }

@@ -505,6 +505,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Lock and panic lock stop the microphone, the camera and the media process locally at once
+  (under 200 ms, tested with a backend that does not answer); hang-ups and refusals go to the
+  server in the background with a 20 s bound and never hold up the calls' actor (review F4).
+- The camera of a call follows the call window: it stops while no call window is on screen
+  (minimised or hidden) and comes back when one is shown; the main window in the tray no longer
+  decides it (review F8).
+- A voice recording pauses (microphone off, recording kept) when its window is minimised or
+  hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
+  microphone again. A started recording is no longer dropped without a click (review F9).
+
 - A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
   would have gone out as plain text); like a file, it is refused with a reason.
 - Restoring a key backup or importing a secret key that the key list already holds merges it

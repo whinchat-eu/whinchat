@@ -3032,6 +3032,12 @@ impl Core {
         self.inner.calls_end_all(why);
     }
 
+    /// The media process of calls runs (tests).
+    #[cfg(test)]
+    pub fn calls_media_running(&self) -> bool {
+        self.inner.calls_media_running()
+    }
+
     /// The host of the devices of calls: lists, choices, the settings test, push-to-talk.
     pub fn call_devices(&self) -> std::sync::Arc<super::devices::DeviceHost> {
         self.inner.calls.devices.clone()

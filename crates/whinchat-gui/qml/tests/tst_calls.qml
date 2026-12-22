@@ -271,6 +271,32 @@ Item {
             Calls.setCalls([running()])
             tryVerify(() => find(w.content, "callStatus").text.indexOf("Connected · 1:") === 0)
         }
+        // F8: the camera of a call follows the call window, not the main window.
+        function test_the_camera_follows_the_call_window() {
+            caps()
+            const hiddenNow = () => {
+                const a = CallDevices.calls.filter(c => c.name === "setCallWindowHidden")
+                return a.length ? a[a.length - 1].args[0] : null
+            }
+            Calls.setCalls([running({ call: "v1", kind: "video", videoOn: true })])
+            tryVerify(() => callWindow() !== null && callWindow().visible)
+            const w = callWindow()
+            tryCompare(windows, "cameraShown", true)
+            compare(hiddenNow(), false)
+            w.showMinimized()
+            tryVerify(() => hiddenNow() === true, 3000, "minimised: the camera stops")
+            w.showNormal()
+            tryVerify(() => hiddenNow() === false, 3000, "shown again: the camera comes back")
+            w.hide()
+            tryVerify(() => hiddenNow() === true, 3000, "hidden: the camera stops")
+            w.show()
+            tryVerify(() => hiddenNow() === false)
+            // The window goes with its call: no call window is on screen.
+            Calls.setCalls([])
+            Calls.setLog([])
+            w.finished()
+            tryVerify(() => hiddenNow() === true)
+        }
         function test_the_lock_of_a_call_is_honest_about_what_was_negotiated() {
             caps()
             Calls.setCalls([running({ call: "s1", security: "none" })])

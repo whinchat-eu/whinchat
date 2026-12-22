@@ -14,15 +14,24 @@ not done. It belongs to `docs/calls-architecture.md` (section 6).
 * **Hang-up**, a hang-up of the other side, a timeout, a failure: the call leaves the book and the
   devices close in the same step. No device outlives its call.
 * **Lock and panic lock** (`hub/privlock.rs`): `DeviceHost::lock_down` closes every device
-  synchronously, before the lock returns, and keeps them closed until unlock. The calls end right
-  after (`end_all_calls(Block::Privacy)`, logged as "blocked for privacy"). While locked, nothing
-  opens: not for a call, not for a test.
+  synchronously, before the lock returns, and keeps them closed until unlock. The media process
+  is stopped in the same step (`MediaClient::stop`: the pipe closes, a process that does not end
+  on it is killed two seconds later), without waiting for the calls' actor, which may be waiting
+  for a slow server. The calls end right after (`end_all_calls(Block::Privacy)`, logged as
+  "blocked for privacy"); the hang-up goes to the server afterwards and nobody waits for its
+  answer (20 seconds at most, in the background). While locked, nothing opens: not for a call,
+  not for a test. Measured in `the_lock_stops_everything_locally_at_once_while_the_backend_hangs`
+  (devices and media process stopped in less than 200 ms while the backend does not answer).
 * **Errors**: a microphone or speaker that does not open, or breaks during the call, ends the call
   (`Failed(Device)`) and closes everything. A camera that does not open or breaks only turns the
   video off; the call goes on.
-* **Window hidden** (tray, minimised): with the choice *camera off while hidden* (default on) the
-  camera closes while the window is hidden and opens again when it is shown. The call and the
-  microphone go on; use mute or hang up to stop the microphone.
+* **Window hidden** (tray, minimised): the camera follows the window that shows it, the call
+  window. With the choice *camera off while hidden* (default on) the camera of calls closes while
+  no call window is on screen (all minimised, hidden or gone; `CallDevices.setCallWindowHidden`,
+  from `CallWindows.qml`) and opens again when one is shown. The main window in the tray does not
+  stop it while a call window is shown; the main window ends the settings test and lets a held
+  push-to-talk key go (`setWindowHidden`). The call and the microphone go on; use mute or hang up
+  to stop the microphone.
 * **Mute** drops the microphone's frames before they leave the interface process. The microphone
   stays open for the length of the call (the level and push-to-talk need it). Hang up to close it.
 * **Nothing records.** Frames go to the call and are dropped; there is no recording feature, no
@@ -97,7 +106,8 @@ Calls: `init()`, `refresh()` (when the settings page opens), `watch(on)` (while 
 see plugged devices), `setMicrophone(id)`, `setSpeaker(id)`, `setCamera(id)`,
 `enableEchoCancel(on)`, `enableNoiseSuppress(on)`, `enableAutoGain(on)`, `enablePushToTalk(on)`,
 `choosePttKey(text) -> bool`, `pttKeyName(code) -> text`, `pttPressed(held)`,
-`enableCameraOffWhenHidden(on)`, `setWindowHidden(hidden)`, `testStart(mic, camera)`, `testStop()`,
+`enableCameraOffWhenHidden(on)`, `setWindowHidden(hidden)` (main window),
+`setCallWindowHidden(hidden)` (no call window on screen), `testStart(mic, camera)`, `testStop()`,
 `previewUrl(rev)`, `videoUrl("local"|"remote", maxWidth, rev)` (a `data:` URL of a picture, `""`
 for none). Error texts: `calldev-error-none|failed|locked`.
 

@@ -106,6 +106,7 @@ pub const VIEWS: &[&str] = &[
     "muteList",
     "voiceCard",
     "voiceRecord",
+    "voicePaused",
     "chatThread",
     "conversationMenu",
     "pollCard",

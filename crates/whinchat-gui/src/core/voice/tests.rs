@@ -250,3 +250,85 @@ fn levels_and_peaks_stay_in_range() {
     assert_eq!(peaks_of(&[0; 50], 10), vec![0; 10]);
     assert_eq!(peaks_of(&[1, 2, 3], 64).len(), 3);
 }
+
+/// A source that says whether the microphone is open.
+struct OpenProbe(Arc<std::sync::atomic::AtomicBool>, ClockSource);
+
+impl AudioSource for OpenProbe {
+    fn start(&mut self) -> Result<(), AudioError> {
+        self.1.start()?;
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn drain(&mut self) -> Vec<i16> {
+        self.1.drain()
+    }
+    fn stop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.1.stop();
+    }
+}
+
+#[test]
+fn a_paused_recording_closes_the_microphone_and_keeps_what_was_recorded() {
+    let (t, c) = clock();
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_open = || open.load(std::sync::atomic::Ordering::SeqCst);
+    let mut r = Recorder::new(Box::new(OpenProbe(open.clone(), ClockSource::new(c))));
+    r.start().unwrap();
+    at(&t, 1000);
+    r.pause();
+    assert!(!is_open(), "paused: the microphone is closed");
+    let v = r.poll();
+    assert!(
+        v.recording && v.paused && (990..=1010).contains(&v.elapsed_ms),
+        "{v:?}"
+    );
+    assert!(v.level.abs() < f32::EPSILON);
+    // Time while paused adds nothing; pausing again changes nothing.
+    at(&t, 60_000);
+    r.pause();
+    assert!((990..=1010).contains(&r.poll().elapsed_ms));
+    // Only a resume opens it again, and the recording goes on from where it was.
+    r.resume().unwrap();
+    assert!(is_open() && !r.poll().paused);
+    at(&t, 61_000);
+    assert!((1990..=2010).contains(&r.poll().elapsed_ms));
+    // A paused recording can be sent as it is.
+    r.pause();
+    let pcm = r.finish().unwrap();
+    // Two seconds, the paused minute not counted.
+    let samples = pcm.len() / 2;
+    assert!(
+        (2 * IN_RATE as usize - 1000..=2 * IN_RATE as usize + 1000).contains(&samples),
+        "{samples}"
+    );
+    assert!(!is_open() && !r.poll().paused);
+    // Or cancelled: then nothing is left.
+    r.start().unwrap();
+    at(&t, 63_000);
+    r.pause();
+    r.cancel();
+    assert!(!r.is_recording() && !is_open());
+    assert_eq!(r.poll().elapsed_ms, 0);
+    // Resume without a pause, and pause of nothing, do nothing.
+    r.resume().unwrap();
+    r.pause();
+    assert!(!is_open() && !r.poll().recording);
+}
+
+#[test]
+fn a_microphone_that_does_not_come_back_leaves_the_recording_paused() {
+    let (t, c) = clock();
+    let mut r = Recorder::new(Box::new(ClockSource::new(c)));
+    r.start().unwrap();
+    at(&t, 1000);
+    r.pause();
+    // A ClockSource that fails now stands for a microphone that was unplugged.
+    let mut failing = ClockSource::new(clock().1);
+    failing.fail = Some(AudioError::NoDevice);
+    r.source = Box::new(failing);
+    assert_eq!(r.resume(), Err(AudioError::NoDevice));
+    let v = r.poll();
+    assert!(v.paused && v.recording && v.elapsed_ms >= 990);
+}

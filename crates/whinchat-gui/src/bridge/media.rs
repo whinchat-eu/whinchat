@@ -57,6 +57,11 @@ pub mod qobject {
         #[qproperty(f64, record_level, cxx_name = "recordLevel")]
         #[qproperty(bool, record_limit, cxx_name = "recordLimit")]
         #[qproperty(QString, record_error, cxx_name = "recordError")]
+        /// The microphone is closed and the recording is kept (window minimised or hidden, lock).
+        #[qproperty(bool, record_paused, cxx_name = "recordPaused")]
+        /// `account|conversation` the recording is for (set by the interface; it outlives the
+        /// pane that started it, so a paused recording is never lost from sight).
+        #[qproperty(QString, record_owner, cxx_name = "recordOwner")]
         type Media = super::MediaRust;
 
         #[qinvokable]
@@ -142,6 +147,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "recordCancel"]
         fn record_cancel(self: Pin<&mut Media>);
+        /// Closes the microphone and keeps the recording.
+        #[qinvokable]
+        #[cxx_name = "recordPause"]
+        fn record_pause(self: Pin<&mut Media>);
+        /// Opens the microphone again for a paused recording. Only after a click.
+        #[qinvokable]
+        #[cxx_name = "recordResume"]
+        fn record_resume(self: Pin<&mut Media>);
         /// The longest recording in seconds.
         #[qinvokable]
         #[cxx_name = "maxRecordSeconds"]
@@ -239,6 +252,8 @@ pub struct MediaRust {
     record_level: f64,
     record_limit: bool,
     record_error: QString,
+    record_paused: bool,
+    record_owner: QString,
     player: Option<Player>,
     recorder: Option<Recorder>,
 }
@@ -423,6 +438,10 @@ impl qobject::Media {
                 .set_record_ms(i32::try_from(r.elapsed_ms).unwrap_or(i32::MAX));
             self.as_mut().set_record_level(f64::from(r.level));
             self.as_mut().set_record_limit(r.at_limit);
+            self.as_mut().set_record_paused(r.paused);
+            if !r.recording {
+                self.as_mut().set_record_owner(QString::default());
+            }
         }
     }
 
@@ -464,6 +483,27 @@ impl qobject::Media {
     pub fn record_cancel(mut self: Pin<&mut Self>) {
         if self.rust().recorder.is_some() {
             self.as_mut().rust_mut().recorder().cancel();
+        }
+        self.poll();
+    }
+
+    pub fn record_pause(mut self: Pin<&mut Self>) {
+        if self.rust().recorder.is_some() {
+            self.as_mut().rust_mut().recorder().pause();
+        }
+        self.poll();
+    }
+
+    pub fn record_resume(mut self: Pin<&mut Self>) {
+        if self.rust().recorder.is_none() {
+            return;
+        }
+        // The microphone and the player do not run at once.
+        self.as_mut().rust_mut().player().stop();
+        if let Err(e) = self.as_mut().rust_mut().recorder().resume() {
+            self.as_mut().set_record_error(q(e.key(true)));
+        } else {
+            self.as_mut().set_record_error(QString::default());
         }
         self.poll();
     }
