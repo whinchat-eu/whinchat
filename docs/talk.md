@@ -1,0 +1,116 @@
+# Nextcloud Talk backend: calls
+
+This page describes the calls of the Talk backend (`crates/whinchat-backend-selfhosted`, backend id
+`talk`). The call model, the media process and the decisions behind them are in
+`docs/calls-architecture.md`; the test server is in `docs/talk-test-instance.md`.
+
+## What works
+
+Calls are offered when the server says it can carry them: `config.call.enabled` is not false and
+the features `audio`, `signaling-v3`, `in-call-flags` and `conversation-call-flags` are present. If
+one is missing, every call capability stays off and the interface shows no call button.
+
+| Capability | Value |
+| --- | --- |
+| `call_audio` | on, when the server features above are present |
+| `call_video` | off (`ENGINE_VIDEO` in `calls.rs` is `false`; the media engine has no video yet) |
+| `call_screen_share` | off (`ENGINE_SCREEN_SHARE` in `calls.rs`; same reason) |
+| `call_group` | on only with a signaling server (HPB) that has a media server, see below |
+| `call_security` | `TransportOnly`: DTLS-SRTP up to the peer or the media server. Never `EndToEnd` |
+
+Flipping the two constants is all the backend needs once the media engine can do video and
+screen capture. The privacy switch `calls` (feature key `calls`, shown as "Calls") turns every
+call function off for an account.
+
+### One-to-one calls (internal signaling)
+
+* Rooms of type one-to-one, group and public can be called. Notes to self and changelog rooms
+  cannot.
+* The backend joins the room as a session (`POST v4/room/{token}/participants/active`, with
+  `force`), joins the call with the flags in-call, audio (and video, once offered), and polls
+  `GET v3/signaling/{token}` (long poll, about 30 s). Offer, answer and candidates travel as
+  signaling messages (`POST v3/signaling/{token}`). The PHP session cookie is kept by hand
+  because the HTTP client has no cookie store; it is never logged and never leaves the account's
+  server.
+* STUN and TURN servers come from `GET v3/signaling/settings` (time-limited credentials). Only
+  `stun`, `stuns`, `turn` and `turns` addresses are accepted, a TURN entry without login is
+  dropped, at most 8 servers with 8 addresses each are used.
+* A ring is detected from the room list: a room whose `hasCall` turns from false to true rings,
+  unless the account is busy, the room's call notifications are off (`notificationCalls`), or the
+  call was dismissed. A call that was already running when the stream started does not ring. A
+  call that ends while it rings is reported as a missed call (`Remote::Hangup`).
+* The caller's offer waits until the other session shows up in the call's participant list; the
+  answer and candidates are sent to that session. Messages from or to other sessions, with a
+  wrong `sid` or a room type other than `video`, are dropped.
+* Timeouts: an unanswered outgoing call ends as `TimedOut` after `Timing.call_ring` (90 s). A POST
+  that fails is repeated once, then the call fails with `Signaling`.
+* Declining: Talk has **no API to refuse a call**. `decline_call` only dismisses the ring on this
+  side; the caller sees nothing. The interface treats it as "not answering".
+
+### Group calls (signaling server, HPB)
+
+A group call needs the signaling server (nextcloud-spreed-signaling, "high-performance backend")
+**and** a media server behind it (the `mcu` feature of its `welcome` message). Without the media
+server (a signaling server alone, or none) group calls are not offered (`call_group = false`) and
+starting one in a group room is refused with `Unsupported`.
+
+* The WebSocket URL is the server address from the settings, `https` to `wss`, plus `/spreed`.
+  Credentials, queries and fragments in that address are refused. A plain `ws://` is used only if
+  the account allows unprotected connections and does not require quantum-safe TLS.
+* The connection follows the account's network settings: it is routed through the configured
+  proxy (HTTP CONNECT, no https proxy), `require_quantum_safe` is checked on the handshake, and
+  the host is recorded in the data sheet before the first byte is sent.
+* The signaling server must be on the same host as the Nextcloud server, or on another host
+  name. A loopback, unspecified, multicast or link-local IP address is refused for a different
+  host. Under the host sandbox only the Nextcloud server's port is reachable; a signaling server
+  on another port needs that port allowed.
+* Flow: `hello` (v2 token, or v1 user id and ticket), `room`, then the call is joined through
+  the REST API. The backend sends `CallEvent::MediaServer`; the interface then publishes its
+  own session (the offer goes to our own signaling session id and the server's answer comes
+  back from it) and, for each `PeerJoined`, opens one received session: the backend sends
+  `requestoffer` (repeated every `Timing.call_retry`, 10 s, until the offer arrives), the
+  server's offer comes from that participant's session, and the answer goes back to it with the
+  same `sid`. The interface keys its media sessions by `(call, peer)`; at most 24 participants
+  are received per call (`MAX_PEERS`), more stay in the list without media.
+* A one-to-one call can also run through the signaling server; it then behaves like the group
+  call with a single participant.
+
+## Hosts and the data sheet
+
+The data sheet gets a flow `calls` (optional, categories "metadata" and "presence") with:
+
+* the Nextcloud server's host (signaling, settings, call list),
+* the signaling server's host, once a call used it,
+* the STUN and TURN hosts that the server announced, once a call used them.
+
+A host that is not in the sheet is refused, as everywhere else. With the proxy setting
+`require_proxy` or `deny_hosts`, the signaling WebSocket obeys them; the media transport itself
+(STUN, TURN, UDP) is the media process's concern and is covered by the privacy work, not here.
+
+## Limits
+
+* **Mock only.** Everything above is tested against the mock server and a fake signaling WebSocket
+  (`calls_tests.rs`, `hpb_tests.rs`) and, for the interface, against the hub tests with the
+  synthetic media engine. No call has run against a real Talk server, a real signaling server or a
+  real TURN server, and no real WebRTC media engine is built in.
+* **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
+  the Nextcloud app store, which needs internet; the official image does not bundle it. An
+  integration test for calls could therefore not run in the offline environment this was built
+  in. It also would need a signaling server and a TURN container to cover more than the
+  internal signaling. The mock stands in for it; the checklist of a real run is in the report.
+* **Glare with a browser.** In a one-to-one call, Talk's web client makes the session with the
+  larger session id offer. This backend lets the caller offer. If both offer, the interface
+  ignores the offer of the other side while it has its own outgoing offer, so a call with a
+  browser can fail. Browser interop is untested.
+* **No reconnect.** A broken signaling WebSocket, a `bye` from the server or a dead pull session
+  ends the call with `Failed(Signaling)`. There is no `resumeid` and no rejoin. The pull loop
+  itself retries with a back-off and gives up after `Timing.call_pull_fails` (8) failures in a
+  row, or at once for 401, 403, 404 or 409.
+* **Joining takes the session over.** The room is joined with `force`, as the other Talk clients
+  do, so a session of the same account elsewhere in that room is replaced.
+* **Not end-to-end.** The lock level is "transport only" (DTLS-SRTP up to the peer or the media
+  server). The interface never shows a stronger level for Talk calls.
+* **Hostile input.** The parsers for the signaling messages, the settings, the call list and the
+  HPB frames are bounded (frame 256 KiB, 256 pulled items, 512 roster entries, 4096-byte
+  candidates, 24 peers) and fuzzed (`fuzz/fuzz_targets/talk_signaling.rs`, seeds in
+  `fuzz/seeds/talk_signaling/`).

@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Nextcloud Talk calls (tested against a mock server and a fake signaling WebSocket only; no real
+  Talk server, signaling server, TURN server or WebRTC media engine was involved): voice calls one to one
+  through the internal signaling (join, ring detection from the room list, offer, answer and
+  candidates, STUN and TURN from the server's settings) and group calls through the high-performance
+  backend (WebSocket, one published session and one received session per participant). The lock level
+  is "transport only". Video and screen sharing stay off until the media engine has them
+  (`ENGINE_VIDEO`, `ENGINE_SCREEN_SHARE`), declining only dismisses the ring (Talk has no API for
+  it), and there is no reconnect of the signaling connection. New fuzz target `talk_signaling`, a new
+  privacy switch key `calls`, and a note in `docs/talk.md`. Wire: `CallEvent` gets a last variant
+  `MediaServer` (wire version unchanged at 8); the interface keys its media sessions by call and
+  participant.
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
