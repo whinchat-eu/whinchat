@@ -607,6 +607,67 @@ fn signature_states_bad_expired_revoked() {
 }
 
 #[test]
+fn a_known_key_that_gains_a_pinned_address_is_a_key_change() {
+    use sequoia_openpgp::cert::prelude::*;
+    let mut ring = Keyring::new();
+    let bob = generate("bob@example.invalid", None);
+    // One key with two addresses; the contact is stored with the first only.
+    let (full, _) = CertBuilder::general_purpose([
+        "Mallory <mallory@example.invalid>",
+        "Bob <bob@example.invalid>",
+    ])
+    .generate()
+    .unwrap();
+    let thin = full
+        .clone()
+        .retain_userids(|u| u.userid().email().ok().flatten() == Some("mallory@example.invalid"));
+    ring.import_public(&public_armor(&bob), Source::File, now())
+        .unwrap();
+    ring.import_public(&public_armor(&thin), Source::File, now())
+        .unwrap();
+    ring.set_trust(&fp(&thin), Trust::Verified);
+    // An update that adds bob's address is no silent update: it waits, nothing is stored.
+    let r = ring
+        .import_public(&public_armor(&full), Source::Keyserver, now())
+        .unwrap();
+    assert_eq!(
+        r,
+        vec![Imported::KeyChange {
+            email: "bob@example.invalid".into(),
+            old: vec![fp(&bob)],
+            new: fp(&full)
+        }]
+    );
+    assert!(
+        !ring
+            .contact(&fp(&thin))
+            .unwrap()
+            .userids()
+            .any(|u| u.userid().email().ok().flatten() == Some("bob@example.invalid"))
+    );
+    assert!(
+        matches!(ring.recipients(&[fp(&bob)], now()), Err(Error::KeyChangePending(e)) if e == "bob@example.invalid")
+    );
+    // Again: still one waiting change.
+    ring.import_public(&public_armor(&full), Source::Keyserver, now())
+        .unwrap();
+    assert_eq!(ring.pending(now()).len(), 1);
+    // Reject leaves the key as it was and encryption to bob works again.
+    let mut rejected = Keyring::from_bytes(&ring.to_bytes().unwrap()).unwrap();
+    rejected
+        .resolve(&fp(&full), Resolution::Reject, now())
+        .unwrap();
+    assert!(rejected.recipients(&[fp(&bob)], now()).is_ok());
+    assert_eq!(rejected.contacts(now()).len(), 2);
+    // Keep both: the same key is updated (no second entry), keeps its level, and both are usable.
+    ring.resolve(&fp(&full), Resolution::KeepBoth, now())
+        .unwrap();
+    assert_eq!(ring.contacts(now()).len(), 2);
+    assert_eq!(ring.trust_of(&fp(&full)), Some(Trust::Verified));
+    assert!(ring.recipients(&[fp(&bob), fp(&full)], now()).is_ok());
+}
+
+#[test]
 fn key_change_for_a_known_address_waits_and_blocks_encryption() {
     let mut ring = Keyring::new();
     let old = generate("dana@example.invalid", None);

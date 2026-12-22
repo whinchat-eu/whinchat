@@ -51,7 +51,8 @@ unknown and leaves seen and blocked as they are.
 ### Key change
 
 The first key seen for an address is pinned. A **different** key for the same address (from a file,
-a lookup, anywhere) is stored as *waiting*, shown as a warning banner at the top of the view and
+a lookup, anywhere), and also a key you already hold that **gains** an address another contact's key
+is pinned to (an update with a new name), is stored as *waiting*, shown as a warning banner at the top of the view and
 in the card of the contact, and:
 
 - **no encrypted message is sent** to that address while the change waits (for every level, and

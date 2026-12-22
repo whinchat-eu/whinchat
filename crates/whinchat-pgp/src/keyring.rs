@@ -306,6 +306,42 @@ impl Keyring {
             if text.as_str() == self.contacts[i].cert.as_str() {
                 return Ok(Imported::Unchanged(fp));
             }
+            // A key that gains an address that another contact's key is pinned to is a key
+            // change as well: it waits for the person, the stored key stays as it was.
+            let had = emails(&old, now);
+            for email in emails(&merged, now)
+                .into_iter()
+                .filter(|e| !had.contains(e))
+            {
+                let others: Vec<String> = self
+                    .contact_certs()
+                    .filter(|(j, c)| *j != i && emails(c, now).contains(&email))
+                    .map(|(_, c)| fp_hex(&c.fingerprint()))
+                    .collect();
+                if others.is_empty() {
+                    continue;
+                }
+                let waiting = self.pending.iter().any(|p| {
+                    p.email == email
+                        && read_cert(&p.new_cert).is_some_and(|c| fp_hex(&c.fingerprint()) == fp)
+                });
+                if !waiting {
+                    if self.pending.len() >= MAX_PENDING {
+                        return Err(Error::TooMany);
+                    }
+                    self.pending.push(PendingRec {
+                        email: email.clone(),
+                        new_cert: text,
+                        source,
+                        since_ms: ms(now),
+                    });
+                }
+                return Ok(Imported::KeyChange {
+                    email,
+                    old: others,
+                    new: fp,
+                });
+            }
             self.contacts[i].cert = text;
             // A revocation or new expiry is a change of state, not of identity.
             return Ok(Imported::Updated(fp));
@@ -416,6 +452,16 @@ impl Keyring {
                 self.remove_contact(fp);
             }
             removed = doomed;
+        }
+        // A known key that gained the address: its stored key is updated and keeps its level.
+        let fp = fp_hex(&cert.fingerprint());
+        let known = self
+            .contact_certs()
+            .find(|(_, c)| fp_hex(&c.fingerprint()) == fp)
+            .map(|(i, _)| i);
+        if let Some(i) = known {
+            self.contacts[i].cert = armor_public(&cert)?;
+            return Ok(removed);
         }
         if self.contacts.len() >= MAX_CONTACTS {
             return Err(Error::TooMany);

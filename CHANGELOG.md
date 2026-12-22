@@ -485,6 +485,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mattermost: a post that carries another display name (a webhook or integration) shows the real
   account in brackets; attachment names and types are made safe like those of the other
   backends; a user id that is not an id of the server is refused at sign-in.
+- A key that is already in the list and gains an address another contact's key is pinned to (an
+  update that adds a name) is a key change now: it waits for the decision instead of being merged.
 - Names in keys and in key-comparison codes lose direction marks and zero-width characters (a
   name could read as another one); a code with such a name is refused.
 - Importing an encrypted settings file accepts a scrypt work factor of at most 2^20 (1 GiB), not
