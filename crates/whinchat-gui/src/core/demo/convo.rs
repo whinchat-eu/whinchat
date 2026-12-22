@@ -11,10 +11,11 @@ use super::{Shared, lock};
 /// The most pinned messages one demo conversation holds (as in the Matrix backend).
 const MAX_PINS: usize = 50;
 
-/// What the seeded conversations show: a pinned message in the second one.
+/// What the seeded conversations show: two pinned messages in the second one (the list of pins
+/// has something to list).
 pub(super) fn seeded_pins(messages: &[Message], index: usize) -> Vec<MessageId> {
-    match (index, messages.get(2)) {
-        (1, Some(m)) => vec![m.id.clone()],
+    match (index, messages.get(2), messages.get(5)) {
+        (1, Some(a), Some(b)) => vec![a.id.clone(), b.id.clone()],
         _ => Vec::new(),
     }
 }
@@ -392,18 +393,18 @@ mod tests {
         let b = demo();
         let conv = ConversationId("c1".into());
         let seeded = b.list_pinned(&acct(), &conv).await.unwrap();
-        assert_eq!(seeded.len(), 1, "the seeded pin");
+        assert_eq!(seeded.len(), 2, "the seeded pins");
         let all = b.messages(&acct(), &conv, 100).await.unwrap();
         let other = all[4].id.clone();
         b.pin_message(&acct(), &conv, &other).await.unwrap();
         b.pin_message(&acct(), &conv, &other).await.unwrap();
         let pins = b.list_pinned(&acct(), &conv).await.unwrap();
-        assert_eq!(pins.len(), 2);
+        assert_eq!(pins.len(), 3);
         assert_eq!(pins[0].id, seeded[0].id);
-        assert_eq!(pins[1].id, other);
+        assert_eq!(pins[2].id, other);
         b.unpin_message(&acct(), &conv, &other).await.unwrap();
         b.unpin_message(&acct(), &conv, &other).await.unwrap();
-        assert_eq!(b.list_pinned(&acct(), &conv).await.unwrap().len(), 1);
+        assert_eq!(b.list_pinned(&acct(), &conv).await.unwrap().len(), 2);
     }
 
     #[tokio::test]

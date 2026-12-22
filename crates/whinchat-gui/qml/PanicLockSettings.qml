@@ -105,6 +105,15 @@ ColumnLayout {
             }
         }
     }
+    // A stored combination that the app uses itself: said every time, never changed on its own.
+    Txt {
+        objectName: "shortcutConflict"
+        visible: PanicKeys.isReserved(root.view.panicShortcut || "")
+        text: App.trArgs("lock-shortcut-conflict", JSON.stringify({ keys: root.view.panicShortcut || "" }), App.revision)
+        color: Theme.danger
+        Layout.fillWidth: true
+        Accessible.role: Accessible.AlertMessage
+    }
     Txt {
         objectName: "shortcutRefused"
         visible: root.refused !== ""

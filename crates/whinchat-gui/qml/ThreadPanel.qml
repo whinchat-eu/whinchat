@@ -7,7 +7,13 @@ import eu.whinchat.app
 // of its own. It shows while `Convo.threadJson` is not empty; closing it clears that.
 Rectangle {
     id: root
-    readonly property var thread: Util.parseObject(Convo.threadJson)
+    // The core holds one thread. It shows in the window that shows its conversation: `owns` (a
+    // function of the thread's JSON object, or null for any) says whether this panel is that one.
+    property var owns: null
+    readonly property var thread: {
+        const t = Util.parseObject(Convo.threadJson)
+        return t !== null && (owns === null || owns(t)) ? t : null
+    }
     readonly property bool open: thread !== null
     readonly property var entries: thread ? (thread.root ? [thread.root] : []).concat(thread.replies || []) : []
     signal closeRequested

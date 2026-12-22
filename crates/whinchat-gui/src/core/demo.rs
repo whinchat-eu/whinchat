@@ -834,7 +834,7 @@ impl Shared {
         d.counter += 1;
         let id = MessageId(format!("in{}", d.counter));
         let conv = &mut d.convs[index];
-        let message = Message {
+        let mut message = Message {
             id,
             conversation: conv.info.id.clone(),
             sender: Sender {
@@ -847,6 +847,12 @@ impl Shared {
             from_me: false,
             ..Default::default()
         };
+        // The first message of the fifth conversation names the account: the "@ me" view and
+        // its badge have something to show from the start.
+        if index == 4 && n == 0 {
+            message.text = format!("@{} {}", self.display_name, message.text);
+            message.mentions_me = true;
+        }
         conv.info.preview = Some(message.text.clone());
         conv.info.last_activity_ms = message.sent_at_ms;
         conv.info.unread += 1;

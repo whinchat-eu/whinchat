@@ -32,6 +32,13 @@ Item {
                 tryVerify(() => !win.modalOpen)
             }
         }
+        function test_the_menu_of_the_conversation_list_counts_as_modal() {
+            const m = win.sidebarItem.conversationList.contextMenu
+            m.popup()
+            tryVerify(() => win.modalOpen)
+            m.close()
+            tryVerify(() => !win.modalOpen)
+        }
         function test_the_lock_closes_the_poll_and_the_space_rooms_and_they_stay_closed() {
             win.pane0.pollAsk.ask("corp:alpha", "c2")
             win.spaceRoomsDialog.show("corp:alpha", "s1", "Space", false)

@@ -158,14 +158,60 @@ Item {
         }
 
         // ---- dialogs, the lock and the thread entries of a window of its own ----
-        function test_a_window_of_its_own_offers_no_thread_entries() {
+        function thread(conv, root) {
+            return JSON.stringify({ accountId: "corp:alpha", convId: conv, rootId: root, count: 1,
+                root: { id: root, sender: "Demo Delta", text: "root", sentAtMs: 1, fromMe: false, deleted: false, pending: false, failed: false },
+                replies: [] })
+        }
+        function test_a_window_of_its_own_has_the_thread_entries_and_its_panel() {
             App.init()
             Messaging.capsOverride = ({ "corp:alpha": { threads: true } })
             Windows.open("corp:alpha", "c2")
             const w = chat(0)
             compare(w.messages.caps.threads, true)
-            compare(w.messages.bubbleCaps.threads, false, "the thread panel is in the main window")
-            compare(w.messages.bubbleCaps.pins, w.messages.caps.pins)
+            // "Reply in thread" of the window asks the core to open the thread.
+            Convo.calls = []
+            w.messages.threadRequested("corp:alpha", "c2", "rich1")
+            verify(Convo.calls.some(c => c.op === "threadOpen" && c.root === "rich1"))
+            // The panel shows the thread of this chat, and only that one.
+            Convo.threadJson = thread("c3", "x")
+            verify(!w.threadPanel.open, "a thread of another chat is not shown here")
+            Convo.threadJson = thread("c2", "rich1")
+            tryVerify(() => w.threadPanel.open)
+            Convo.threadJson = ""
+            Messaging.capsOverride = ({})
+        }
+        function test_the_thread_of_a_chat_with_a_window_is_not_shown_in_the_main_window() {
+            // The rule the main window's panel uses (Main.qml): `!windowOf(account, conv)`.
+            Windows.open("corp:alpha", "c2")
+            verify(wins.windowOf("corp:alpha", "c2") !== null)
+            verify(wins.windowOf("corp:alpha", "c3") === null)
+        }
+        function test_closing_the_window_closes_its_thread() {
+            Windows.open("corp:alpha", "c2")
+            const w = chat(0)
+            Convo.threadJson = thread("c2", "rich1")
+            Convo.calls = []
+            w.closeWindow()
+            verify(Convo.calls.some(c => c.op === "threadClose"))
+            Convo.threadJson = ""
+        }
+        function test_the_pin_bar_and_the_poll_dialog_are_in_the_window() {
+            Messaging.capsOverride = ({ "corp:alpha": { pins: true, polls: true } })
+            Convo.pinsMap = ({ "corp:alpha|c2": [{ id: "m1", sender: "Demo Delta", preview: "pinned", sentAtMs: 1 }] })
+            Convo.touch()
+            Windows.open("corp:alpha", "c2")
+            const w = chat(0)
+            tryVerify(() => w.messages.pinnedBar.visible)
+            Convo.calls = []
+            w.messages.pollAsk.ask("corp:alpha", "c2")
+            w.messages.pollAsk.questionField.text = "Q"
+            w.messages.pollAsk.setAnswer(0, "A")
+            w.messages.pollAsk.setAnswer(1, "B")
+            w.messages.pollAsk.submit()
+            verify(Convo.calls.some(c => c.op === "pollCreate" && c.conv === "c2"))
+            Convo.pinsMap = ({})
+            Convo.touch()
             Messaging.capsOverride = ({})
         }
         function test_the_keys_of_the_window_rest_under_every_dialog() {

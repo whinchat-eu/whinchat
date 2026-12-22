@@ -12,6 +12,8 @@ Item {
     width: 700; height: 900
     LockScreen { id: lockScreen }
     PanicLockSettings { id: panic; width: 600 }
+    PanicShortcutNotice { id: conflictNotice; width: 600 }
+    SignalSpy { id: noticeSpy; target: conflictNotice; signalName: "changeRequested" }
     TrackerSettings { id: tracker; x: 0; y: 0; width: 600; visible: false }
     MessageView { id: view; x: 0; y: 0; width: 600; height: 500; pane: 0; visible: false }
 
@@ -165,6 +167,26 @@ Item {
             keyClick(Qt.Key_Escape)
             verify(!panic.capturing)
             compare(Privacy.view.panicShortcut, "Ctrl+Shift+J", "Esc keeps it")
+        }
+        // A stored combination of the app (a settings file by hand or an older version): said, never changed.
+        function test_a_stored_reserved_shortcut_is_warned_about_and_kept() {
+            verify(!conflictNotice.visible, "the default is fine")
+            verify(!findChild(panic, "shortcutConflict").visible)
+            Privacy.setShortcut("Ctrl+K")
+            verify(conflictNotice.visible, "the line at the top")
+            verify(findChild(panic, "shortcutConflict").visible, "and in the settings")
+            verify(findChild(panic, "shortcutConflict").text.indexOf("Ctrl+K") >= 0)
+            compare(Privacy.view.panicShortcut, "Ctrl+K", "nothing is switched off or changed")
+            compare(conflictNotice.Accessible.role, Accessible.AlertMessage)
+            noticeSpy.clear()
+            conflictNotice.changeRequested()
+            compare(noticeSpy.count, 1)
+            conflictNotice.dismissed = true
+            verify(!conflictNotice.visible, "dismissed for this run")
+            compare(Privacy.view.panicShortcut, "Ctrl+K", "still unchanged")
+            conflictNotice.dismissed = false
+            Privacy.setShortcut("Ctrl+Alt+L")
+            verify(!conflictNotice.visible)
         }
         function test_a_combination_of_the_app_is_refused_as_the_panic_shortcut() {
             for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6"])

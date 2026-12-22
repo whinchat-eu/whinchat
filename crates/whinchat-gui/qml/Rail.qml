@@ -208,6 +208,7 @@ Rectangle {
         property string areaId
         property string areaName
         background: Rectangle {
+            implicitWidth: Theme.px(240)
             radius: Theme.radiusM
             color: Theme.card
             border.color: Theme.line

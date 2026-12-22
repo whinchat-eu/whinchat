@@ -58,7 +58,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(Theme.settingsWidth, (Overlay.overlay ? Overlay.overlay.width : 800) - 2 * Theme.s4)
     height: compact ? (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4
-        : Math.min(640, (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4)
+        : Math.min(Theme.px(760), (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4)
     padding: Theme.s5
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 

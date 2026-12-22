@@ -32,10 +32,34 @@ impl Net {
 }
 
 impl Inner {
+    /// The network page of a run that has no settings file: the defaults and how the paths
+    /// are routed under them. Nothing is stored, applied or restarted.
+    fn net_publish_defaults(&self) {
+        let saved = Saved::default();
+        let mut conf = netconf::conf_of(&saved, Default::default(), false);
+        conf.require_proxy = self.policy.proxy_required();
+        let env = netconf::env_proxy_shown(&|n| std::env::var(n).ok());
+        let proxy = if env.is_empty() { "off" } else { "environment" };
+        let paths = whinchat_plugin_net::Egress::new(conf, None, Vec::new()).statuses();
+        let paths: Vec<(&str, &str)> = paths.iter().map(|(id, s)| (*id, s.key())).collect();
+        self.update(|s| {
+            s.set_net_json(
+                netconf::view_json(&saved, false, "", &env, &paths),
+                0,
+                proxy,
+            );
+        });
+    }
+
     /// Hands the settings to this process's clients and to the hosts; `restart` makes
     /// running hosts start again with them.
     pub(super) fn net_apply(self: &Arc<Self>, restart: bool) {
-        let Some(store) = &self.net.store else { return };
+        let Some(store) = &self.net.store else {
+            // A run without files (the demo): nothing is applied or restarted, but the page
+            // still says how each path is routed with the defaults.
+            self.net_publish_defaults();
+            return;
+        };
         let saved = lock(&self.net.saved).clone();
         let roots = store.roots(&saved);
         let has = !saved.user.is_empty() && netconf::has_password(self.net.secrets.as_ref());

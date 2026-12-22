@@ -1,9 +1,13 @@
 //! The files of the demo accounts: invented, made on demand, never read from disk.
 
 use futures::stream::BoxStream;
+use std::io::Write as _;
 use whinchat_protocol::{
     AttachmentChunk, AttachmentKind, Error, ErrorKind, Result, attachment::CHUNK_BYTES,
 };
+
+/// The size of the demo picture, in pixels.
+const PICTURE: (u32, u32) = (480, 300);
 
 /// What a demo attachment id stands for.
 pub struct Blob {
@@ -25,7 +29,7 @@ pub fn blob(id: &str) -> Option<Blob> {
             mime: "image/png",
             kind: AttachmentKind::Image,
             image: true,
-            size: picture(96, 60).len() as u64,
+            size: picture(PICTURE.0, PICTURE.1).len() as u64,
             slow: false,
         },
         "demo-notes" => Blob {
@@ -93,36 +97,46 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// A PNG of `w` x `h` pixels with a colour gradient, stored without compression.
+/// The colour of a pixel of the demo picture: a harbour at dusk (sky, sun, water with ripples).
+fn pixel(x: u32, y: u32, w: u32, h: u32) -> [u8; 3] {
+    let mix = |a: [u32; 3], b: [u32; 3], n: u32, m: u32| {
+        let m = m.max(1);
+        [0, 1, 2]
+            .map(|i| u8::try_from((a[i] * (m - n.min(m)) + b[i] * n.min(m)) / m).unwrap_or(255))
+    };
+    let horizon = h * 6 / 10;
+    let (dx, dy) = (
+        i64::from(x) - i64::from(w) * 7 / 10,
+        i64::from(y) - i64::from(h) * 35 / 100,
+    );
+    let r = i64::from(h) * 9 / 100;
+    if dx * dx + dy * dy <= r * r {
+        [255, 214, 120]
+    } else if y < horizon {
+        mix([96, 150, 214], [250, 214, 170], y, horizon)
+    } else {
+        let sea = mix([40, 100, 150], [14, 40, 84], y - horizon, h - horizon);
+        // Light ripples, wider towards the viewer.
+        let ripple = (x * 5 + y * y / 6) % 23 < 2 + (y - horizon) / 40;
+        sea.map(|c| if ripple { c.saturating_add(34) } else { c })
+    }
+}
+
+/// A PNG of `w` x `h` pixels (a harbour scene), compressed.
 pub fn picture(w: u32, h: u32) -> Vec<u8> {
     let mut raw = Vec::new();
     for y in 0..h {
         raw.push(0);
         for x in 0..w {
-            let v = |n: u32, m: u32| u8::try_from(n * 255 / m.max(1)).unwrap_or(255);
-            raw.extend_from_slice(&[v(x, w), v(y, h), 160]);
+            raw.extend_from_slice(&pixel(x, y, w, h));
         }
     }
-    let mut z = vec![0x78, 0x01];
-    let mut rest = raw.as_slice();
-    loop {
-        let (now, later) = rest.split_at(rest.len().min(65_535));
-        z.push(u8::from(later.is_empty()));
-        let n = u16::try_from(now.len()).unwrap_or(0);
-        z.extend_from_slice(&n.to_le_bytes());
-        z.extend_from_slice(&(!n).to_le_bytes());
-        z.extend_from_slice(now);
-        rest = later;
-        if rest.is_empty() {
-            break;
-        }
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &x in &raw {
-        a = (a + u32::from(x)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    // Small enough for the viewer's data URL.
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let z = enc
+        .write_all(&raw)
+        .and_then(|()| enc.finish())
+        .unwrap_or_default();
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut head = Vec::new();
     head.extend_from_slice(&w.to_be_bytes());
@@ -137,7 +151,7 @@ pub fn picture(w: u32, h: u32) -> Vec<u8> {
 /// The bytes of a file: the picture, or invented text up to its size.
 pub fn content(b: &Blob) -> Vec<u8> {
     if b.image {
-        return picture(96, 60);
+        return picture(PICTURE.0, PICTURE.1);
     }
     if b.kind == AttachmentKind::Audio {
         return voice();

@@ -35,6 +35,14 @@ the badge are the program's and do not depend on windows. Dialogs a window needs
 details, people, reply later, bookmarks, shortcut help) open inside that window; the contact
 card and the verification of a person open in the main window, which then comes to the front.
 
+Pinned messages, threads and polls work in a window of its own as in the main window: the pin
+line above the history (a click jumps to the pin **in that window**; a pin that is not loaded
+there is not opened in the main window), the poll button and the poll dialog, "Reply in thread" and
+the thread chip, and the thread panel. The core holds one thread at a time, and it shows in the
+window that shows its conversation: beside the messages in a chat window (over them when the window
+is narrower than 640 px), in the main window for a chat that has no window. Closing the window closes
+its thread.
+
 ## What counts as read
 
 Only the conversation of the window you are working in counts as read: a message is marked
