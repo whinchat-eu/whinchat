@@ -7551,6 +7551,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -7571,6 +7572,7 @@ dependencies = [
  "whinchat-protocol",
  "whinchat-redact",
  "whinchat-sandbox",
+ "whinchat-stun",
  "whinchat-tls",
  "whinchat-translate",
  "windows-native-keyring-store",
@@ -7740,6 +7742,18 @@ dependencies = [
  "libc",
  "seccompiler",
  "serde",
+]
+
+[[package]]
+name = "whinchat-stun"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "crc32fast",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "md-5",
+ "sha1",
+ "tokio",
 ]
 
 [[package]]

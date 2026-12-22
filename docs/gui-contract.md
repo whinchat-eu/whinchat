@@ -98,6 +98,7 @@ are the usual `<name>Changed`.
 | `requireQuantumSafe` | bool | global switch "only quantum-safe connections" (default false); change: `setRequireQuantumSafe` |
 | `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
 | `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
+| `callsHideIp` | bool | "Hide my IP address" in calls: only relayed routes, no call without a relay server (default false; the policy key `calls_hide_ip` forces it on and the setting is then shown as managed); change: `setCallsHideIp` |
 | `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
 | `backupJson` | string | state of the settings export and import, see "Settings export and import" below |
 | `placeholdersJson` | string | `[{"id","backend","label","color","abbr","server","area"}]`: accounts from an imported file that wait for a sign-in (`[]` when none) |

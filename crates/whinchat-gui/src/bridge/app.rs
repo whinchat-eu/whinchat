@@ -70,6 +70,7 @@ pub mod qobject {
         #[qproperty(bool, require_quantum_safe, cxx_name = "requireQuantumSafe")]
         #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
         #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
+        #[qproperty(bool, calls_hide_ip, cxx_name = "callsHideIp")]
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
         #[qproperty(QString, backup_json, cxx_name = "backupJson")]
         #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
@@ -274,6 +275,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setNotificationHideContent"]
         fn set_notification_hide_content_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setCallsHideIp"]
+        fn set_calls_hide_ip_to(self: &App, on: bool);
         #[qinvokable]
         #[cxx_name = "loadDataSheet"]
         fn load_data_sheet(self: &App, account_id: &QString);
@@ -500,6 +504,7 @@ pub struct AppRust {
     require_quantum_safe: bool,
     load_external_on_click: bool,
     notification_hide_content: bool,
+    calls_hide_ip: bool,
     data_sheet_account: QString,
     backup_json: QString,
     placeholders_json: QString,
@@ -617,6 +622,7 @@ impl qobject::App {
             .set_load_external_on_click(s.load_external_on_click);
         self.as_mut()
             .set_notification_hide_content(s.notification_hide_content);
+        self.as_mut().set_calls_hide_ip(s.calls_hide_ip);
         self.as_mut()
             .set_data_sheet_account(q(&s.data_sheet_account));
         self.as_mut().set_backup_json(q(&s.backup_json));
@@ -1177,6 +1183,10 @@ impl qobject::App {
 
     pub fn set_notification_hide_content_to(&self, on: bool) {
         send(Command::SetNotificationHideContent(on));
+    }
+
+    pub fn set_calls_hide_ip_to(&self, on: bool) {
+        send(Command::SetCallsHideIp(on));
     }
 
     pub fn load_data_sheet(&self, account_id: &QString) {

@@ -208,6 +208,8 @@ pub enum Command {
     SetRequireQuantumSafe(bool),
     SetLoadExternalOnClick(bool),
     SetNotificationHideContent(bool),
+    /// "Hide my IP address" in calls: only relayed routes.
+    SetCallsHideIp(bool),
     SetLanguage(String),
     SetTheme(String),
     /// `#rrggbb`, or empty for the theme's own accent.
@@ -1053,6 +1055,7 @@ pub struct Snapshot {
     pub require_quantum_safe: bool,
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
+    pub calls_hide_ip: bool,
     pub data_sheet_account: String,
     /// `{"state", "error", "items", ...}` of the settings export and import,
     /// see `docs/gui-contract.md`.

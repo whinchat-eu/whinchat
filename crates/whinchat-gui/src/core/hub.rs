@@ -24,6 +24,7 @@ mod ai;
 mod backupenc;
 mod calendar;
 mod calls;
+pub(in crate::core) mod calls_net;
 mod comfort;
 mod contactbook;
 mod convo;
@@ -407,11 +408,12 @@ impl Inner {
 
     /// Stores a change of a global switch, in the state and in the file.
     fn save_switches(self: &Arc<Self>) {
-        let (q, e, n) = self.read(|s| {
+        let (q, e, n, h) = self.read(|s| {
             (
                 s.require_quantum_safe,
                 s.load_external_on_click,
                 s.notification_hide_content,
+                s.calls_hide_ip,
             )
         });
         // A setting the organisation fixes is not written: the file keeps the person's choice.
@@ -425,6 +427,9 @@ impl Inner {
             }
             if p.forced("notification_hide_content").is_none() {
                 f.notification_hide_content = n;
+            }
+            if p.forced("calls_hide_ip").is_none() {
+                f.calls_hide_ip = h;
             }
         });
     }
@@ -2406,6 +2411,10 @@ impl Inner {
             Command::Notify(c) => self.notify_command(c),
             Command::SetNotificationHideContent(on) => {
                 self.update(|s| s.notification_hide_content = on);
+                self.save_switches();
+            }
+            Command::SetCallsHideIp(on) => {
+                self.update(|s| s.calls_hide_ip = on);
                 self.save_switches();
             }
             Command::SetLanguage(code) => {

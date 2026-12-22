@@ -6,10 +6,14 @@
 //! moves the call's state machine (`CallBook`), talks to the backend (`start_call`, `hangup`,
 //! `send_call_signal`, ...) and to the media process, and tells the interface through a revision.
 //!
-//! What it does not do (yet): open sockets for the media process (every `NetOpen` is refused with
-//! `Blocked`, the network pump comes with the first real engine), capture or play (the
-//! interface does, after the person accepted), or end calls by itself on lock and panic (the hook
-//! is [`Inner::calls_end_all`]). Nothing here logs a name, a text, an address or a credential.
+//! Every socket of a call is the network pump's ([`super::calls_net`]): the media process has none.
+//! The pump applies the network rules (`deny_hosts`, `require_proxy`, "hide my IP address") to each
+//! socket and each datagram; a call for which no allowed route exists ends as
+//! `EndReason::NetworkBlocked` with the reason in the log.
+//!
+//! What it does not do (yet): capture or play (the interface does, after the person accepted), or
+//! end calls by itself on lock and panic (the hook is [`Inner::calls_end_all`]). Nothing here logs
+//! a name, a text, an address or a credential.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -20,18 +24,19 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use whinchat_media::client::{self, MediaClient};
 use whinchat_media::proto::{
-    Command as MediaCommand, Event as MediaEvent, MediaError, MediaPolicy, MediaState, NetFailure,
-    SdpKind, SessionConfig, SessionId,
+    Command as MediaCommand, Event as MediaEvent, MediaError, MediaPolicy, MediaState, PathKind,
+    SdpKind, SessionConfig, SessionId, SocketId,
 };
 use whinchat_protocol::{
     AccountId, Block, CallDirection, CallError, CallEvent, CallId, CallInput, CallKind, CallSignal,
     CallState, ConversationId, ErrorKind, IceServer,
 };
 
+use super::calls_net::{NetMsg, Pump};
 use super::{Inner, lock};
 use crate::core::calls::{
     self, ApplyError, CallBook, CallCommand, CallsConfig, CallsView, LogEntry, LogOutcome,
-    MAX_BUFFERED_SIGNALS, MediaMode, Refusal,
+    MAX_BUFFERED_SIGNALS, MediaMode, NetBlock, Refusal,
 };
 use crate::core::state::now_ms;
 
@@ -85,6 +90,12 @@ enum Work {
     ForgetAccount(String),
 }
 
+/// What the actor loop picked up.
+enum Next {
+    Work(Work),
+    Net(NetMsg),
+}
+
 type CallKey = (String, CallId);
 
 /// The media session of a call's own media (the offer of this side in a call through a media
@@ -111,6 +122,8 @@ struct Actor {
     /// The ICE servers a call was opened with (its participants' sessions use them too).
     ice: HashMap<CallKey, Vec<IceServer>>,
     next_session: u32,
+    /// Every socket of every call.
+    pump: Pump,
     /// Signals of a call that is still ringing (no media session yet), with their sender.
     pending: HashMap<CallKey, Vec<(String, CallSignal)>>,
     epochs: HashMap<CallKey, u64>,
@@ -123,6 +136,7 @@ impl Inner {
         let Some(mut rx) = lock(&self.calls.rx).take() else {
             return;
         };
+        let (net_tx, mut net_rx) = mpsc::channel(512);
         let mut actor = Actor {
             inner: Arc::downgrade(self),
             tx: self.calls.tx.clone(),
@@ -134,18 +148,35 @@ impl Inner {
             offered: std::collections::HashSet::new(),
             ice: HashMap::new(),
             next_session: 1,
+            pump: self.calls.cfg.net.pump(net_tx),
             pending: HashMap::new(),
             epochs: HashMap::new(),
             next_epoch: 1,
         };
         self.spawn(async move {
-            while let Some(work) = rx.recv().await {
+            loop {
+                let work = tokio::select! {
+                    w = rx.recv() => match w {
+                        Some(w) => Next::Work(w),
+                        None => break,
+                    },
+                    Some(n) = net_rx.recv() => Next::Net(n),
+                };
                 let Some(inner) = actor.inner.upgrade() else {
                     break;
                 };
-                actor.handle(&inner, work).await;
+                match work {
+                    Next::Work(w) => actor.handle(&inner, w).await,
+                    Next::Net(n) => actor.net_msg(&inner, n).await,
+                }
             }
         });
+    }
+
+    /// Whether the address is hidden in calls now: the person's switch (the state holds it with
+    /// the organisation's fixed value already applied), or the organisation's requirement.
+    pub(super) fn calls_hide_ip(&self) -> bool {
+        self.policy.hide_ip_required() || self.read(|s| s.calls_hide_ip)
     }
 
     pub(super) fn calls_command(&self, command: CallCommand) {
@@ -202,6 +233,7 @@ impl Actor {
             Work::Media(event) => self.media_event(inner, event).await,
             Work::MediaGone => {
                 self.media = None;
+                self.pump.close_all();
                 let open: std::collections::BTreeSet<(String, CallId)> =
                     self.routes.keys().map(|(ck, _)| ck.clone()).collect();
                 for (key, call) in open {
@@ -692,21 +724,37 @@ impl Actor {
                 }
             }
             MediaEvent::Stats { stats, .. } => {
-                if let Some(r) = lock(&inner.calls.book).get_mut(&key, &call) {
-                    r.path = stats.path;
-                }
+                let direct_while_hidden = {
+                    let mut book = lock(&inner.calls.book);
+                    book.get_mut(&key, &call).is_some_and(|r| {
+                        r.path = stats.path;
+                        r.relayed_only && stats.path == Some(PathKind::Direct)
+                    })
+                };
                 inner.calls_changed();
+                if direct_while_hidden {
+                    // The address would be visible to the peer: this was never allowed to happen
+                    // (no direct socket is opened). The call ends rather than leaks.
+                    self.step(inner, &key, &call, CallInput::Blocked(Block::Privacy), true)
+                        .await;
+                }
             }
-            MediaEvent::NetOpen { socket, .. } => {
-                // No socket is opened for the media process until the network pump exists, which
-                // checks every one against the proxy and deny rules first.
-                self.send_media(MediaCommand::NetFailed {
-                    session,
-                    socket,
-                    failure: NetFailure::Blocked,
-                })
-                .await;
+            MediaEvent::NetOpen {
+                socket,
+                transport,
+                target,
+                ..
+            } => {
+                self.pump.net_open(session, socket, transport, target);
             }
+            MediaEvent::NetSend {
+                socket, to, data, ..
+            } => {
+                if let Err(block) = self.pump.net_send(session, socket, to, data) {
+                    self.note_block(inner, session, block);
+                }
+            }
+            MediaEvent::NetClose { socket, .. } => self.pump.net_close(session, socket),
             MediaEvent::Error { error, .. } => {
                 let input = match error {
                     MediaError::NetworkBlocked => Some(CallInput::Blocked(Block::Network)),
@@ -813,8 +861,31 @@ impl Actor {
             .insert((key.to_string(), call.clone()), ice.clone());
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
+        // "Hide my IP address": only relays, and no call without one.
+        let relay_only = inner.calls_hide_ip();
+        match self.pump.open_session(session, &ice, relay_only) {
+            Ok(plan) => {
+                if let Some(r) = lock(&inner.calls.book).get_mut(key, call) {
+                    r.hide_ip = relay_only;
+                    r.relayed_only = relay_only || !plan.direct_possible;
+                    r.net_block = r.net_block.or(plan.note);
+                }
+                inner.calls_changed();
+            }
+            Err(block) => {
+                // No allowed route: the call ends here, with the reason, and nothing was opened.
+                tracing::info!(target: "whinchat::calls", "a call was blocked by the network rules");
+                if let Some(r) = lock(&inner.calls.book).get_mut(key, call) {
+                    r.net_block = Some(block);
+                    r.hide_ip = relay_only;
+                }
+                self.step(inner, key, call, CallInput::Blocked(Block::Network), true)
+                    .await;
+                return false;
+            }
+        }
         let policy = MediaPolicy {
-            relay_only: false,
+            relay_only,
             allow_video: inner.policy.call_video_allowed(),
             allow_screen: inner.policy.screen_share_allowed(),
         };
@@ -831,6 +902,7 @@ impl Actor {
             .await
             .is_err()
         {
+            self.pump.close_session(session);
             self.step(inner, key, call, CallInput::Failed(CallError::Media), true)
                 .await;
             return false;
@@ -891,6 +963,92 @@ impl Actor {
         }
     }
 
+    // ---- the network pump ----
+
+    /// What the pump reports: answers for the media process, and candidates it gathered.
+    async fn net_msg(&mut self, inner: &Arc<Inner>, msg: NetMsg) {
+        match msg {
+            NetMsg::Opened {
+                session,
+                socket,
+                local,
+            } => {
+                self.send_media(MediaCommand::NetOpened {
+                    session,
+                    socket,
+                    local,
+                })
+                .await;
+            }
+            NetMsg::Failed {
+                session,
+                socket,
+                failure,
+                block,
+            } => {
+                if let Some(b) = block {
+                    self.note_block(inner, session, b);
+                }
+                self.send_media(MediaCommand::NetFailed {
+                    session,
+                    socket,
+                    failure,
+                })
+                .await;
+            }
+            NetMsg::Recv {
+                session,
+                socket,
+                from,
+                data,
+            } => {
+                self.send_media(MediaCommand::NetRecv {
+                    session,
+                    socket,
+                    from,
+                    data,
+                })
+                .await;
+            }
+            NetMsg::Closed { session, socket } => {
+                if self.back.contains_key(&session) && socket.0 < super::calls_net::OWN_SOCKET_BASE
+                {
+                    self.send_media(MediaCommand::NetClosed { session, socket })
+                        .await;
+                }
+            }
+            NetMsg::Candidate {
+                session,
+                socket,
+                line,
+            } => {
+                if let Some(command) = local_candidate_command(session, socket, &line)
+                    && self.back.contains_key(&session)
+                {
+                    self.send_media(command).await;
+                }
+            }
+            NetMsg::GatherDone { session } => {
+                if self.back.contains_key(&session) {
+                    self.send_media(MediaCommand::LocalGatheringDone { session })
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Remembers the first thing the rules refused on a call (for the log and the message).
+    fn note_block(&self, inner: &Arc<Inner>, session: SessionId, block: NetBlock) {
+        let Some(((key, call), _)) = self.back.get(&session) else {
+            return;
+        };
+        if let Some(r) = lock(&inner.calls.book).get_mut(key, call)
+            && r.net_block.is_none()
+        {
+            r.net_block = Some(block);
+        }
+    }
+
     // ---- the state machine ----
 
     /// Moves a call by one input. `tell_backend`: the backend does not know yet that this end of
@@ -946,6 +1104,8 @@ impl Actor {
             self.routes.remove(&(ck.clone(), peer));
             self.back.remove(&session);
             self.offered.remove(&session);
+            // Every socket of the call goes first: nothing is left open when the call is over.
+            self.pump.close_session(session);
             self.send_media(MediaCommand::Close { session }).await;
         }
         if tell_backend && let (Some(i), Some(a)) = (inner.instance(key), account_of(inner, key)) {
@@ -1001,6 +1161,7 @@ impl Actor {
             direction: CallDirection::Outgoing,
             kind,
             outcome: LogOutcome::Ended(reason),
+            net_block: None,
             started_ms: now_ms(),
             duration_ms: 0,
         });
@@ -1031,4 +1192,18 @@ fn session_of(event: &MediaEvent) -> Option<SessionId> {
         MediaEvent::Error { session, .. } => *session,
         MediaEvent::Ready { .. } => None,
     }
+}
+
+/// The media command that hands a candidate the pump gathered (a relayed address, a reflexive one)
+/// to the engine, bound to the pump's socket that carries it.
+fn local_candidate_command(
+    session: SessionId,
+    socket: SocketId,
+    line: &str,
+) -> Option<MediaCommand> {
+    Some(MediaCommand::AddLocalCandidate {
+        session,
+        socket,
+        candidate: line.to_string(),
+    })
 }

@@ -51,6 +51,7 @@ QtObject {
     property bool requireQuantumSafe: false
     property bool loadExternalOnClick: true
     property bool notificationHideContent: false
+    property bool callsHideIp: false
     property string dataSheetAccount: ""
     property string screenshotSpec: ""
     // Settings export and import, placeholders, update check (docs/gui-contract.md)
@@ -878,6 +879,7 @@ QtObject {
     function setRequireQuantumSafe(on) { requireQuantumSafe = on }
     function setLoadExternalOnClick(on) { loadExternalOnClick = on; showMessages() }
     function setNotificationHideContent(on) { notificationHideContent = on }
+    function setCallsHideIp(on) { callsHideIp = on }
     function loadDataSheet(accountId) {
         if (accountId === "app" && !sheets["app"])
             sheets["app"] = [{ feature: "updates", hosts: "api.github.com", categories: "metadata", thirdParty: true,

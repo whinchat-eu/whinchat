@@ -33,6 +33,7 @@ pub const LOCKABLE: &[&str] = &[
     "check_updates",
     "load_external_on_click",
     "notification_hide_content",
+    "calls_hide_ip",
 ];
 
 /// The only value a policy may fix a setting to: the one that protects more or keeps an

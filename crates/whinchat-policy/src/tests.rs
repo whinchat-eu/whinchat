@@ -40,6 +40,34 @@ fn no_folder_means_no_policy() {
 }
 
 #[test]
+fn hide_ip_can_only_be_forced_on() {
+    let view = |text: &str| {
+        let (l, w) = parse(&format!("policy_version = 1\n{text}")).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        PolicyView::from(Policy::merge(
+            &[("10-x.toml".into(), l)],
+            Vec::new(),
+            Vec::new(),
+        ))
+    };
+    let none = view("");
+    assert!(!none.hide_ip_required());
+    // Without the key the person's choice stands.
+    assert!(!none.effective("calls_hide_ip", false) && none.effective("calls_hide_ip", true));
+    let forced = view("calls_hide_ip = true");
+    assert!(forced.hide_ip_required());
+    assert_eq!(forced.forced("calls_hide_ip"), Some(true));
+    assert!(forced.effective("calls_hide_ip", false));
+    assert_eq!(forced.source("calls_hide_ip"), Some("10-x.toml"));
+    // `false` forces nothing (a policy cannot widen), and a wrong type invalidates the file.
+    assert!(!view("calls_hide_ip = false").hide_ip_required());
+    assert!(parse("policy_version = 1\ncalls_hide_ip = \"yes\"").is_err());
+    // The same through `[locked]`: only the safer value is taken.
+    let locked = view("[locked]\ncalls_hide_ip = true");
+    assert_eq!(locked.forced("calls_hide_ip"), Some(true));
+}
+
+#[test]
 fn calls_video_and_screen_share_can_be_forbidden_one_by_one() {
     let view = |text: &str| {
         let (l, w) = parse(&format!("policy_version = 1\n{text}")).unwrap();

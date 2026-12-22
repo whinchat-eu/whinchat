@@ -61,10 +61,26 @@ impl Default for Timeouts {
 }
 
 /// How the core handles calls.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CallsConfig {
     pub media: MediaMode,
     pub timeouts: Timeouts,
+    /// The network pump (the defaults are the real sockets and the process's network settings).
+    pub net: super::hub::calls_net::NetSetup,
+}
+
+impl Default for CallsConfig {
+    fn default() -> Self {
+        Self {
+            media: MediaMode::default(),
+            timeouts: Timeouts::default(),
+            // The program gathers its relay candidates through the pump (tests opt in themselves).
+            net: super::hub::calls_net::NetSetup {
+                gather: true,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// A user action on calls.
@@ -146,6 +162,55 @@ pub enum LogOutcome {
     Ended(EndReason),
 }
 
+/// Why the network rules refused (part of) a call's network use. Shown with the end of the call, so
+/// the person knows what to change; no address, no host name, no credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetBlock {
+    /// The organisation's deny list names the call server.
+    DeniedHost,
+    /// A proxy is required and the call server cannot be reached through one.
+    ProxyRequired,
+    /// The proxy setting does not check out.
+    ProxySetting,
+    /// A proxy applies, and a proxy cannot carry UDP: only a TURN relay over TCP or TLS can.
+    ProxyNoUdp,
+    /// The address (or the name that stands for it) may not be contacted: a local network, a
+    /// loopback, a link-local address, an address spelled into a name.
+    Address,
+    /// "Hide my IP address" is on and the server offers no relay.
+    NoRelay,
+    /// "Hide my IP address" is on: direct routes are not used.
+    DirectForbidden,
+}
+
+impl NetBlock {
+    /// The text key of the message (`call-net-*` in `gui.ftl`).
+    #[must_use]
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Self::DeniedHost => "call-net-denied-host",
+            Self::ProxyRequired => "call-net-proxy-required",
+            Self::ProxySetting => "call-net-proxy-setting",
+            Self::ProxyNoUdp => "call-net-proxy-no-udp",
+            Self::Address => "call-net-address",
+            Self::NoRelay => "call-net-no-relay",
+            Self::DirectForbidden => "call-net-direct-forbidden",
+        }
+    }
+}
+
+/// Whether the peer sees this device's address.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CallRoute {
+    /// Not known yet (the call has no route).
+    #[default]
+    Unknown,
+    /// Straight to the peer: the peer sees this device's address.
+    Direct,
+    /// Through a relay: the peer sees the relay's address.
+    Relayed,
+}
+
 /// One line of the call log. No media, no text of the call: who, when, how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogEntry {
@@ -156,6 +221,8 @@ pub struct LogEntry {
     pub direction: CallDirection,
     pub kind: CallKind,
     pub outcome: LogOutcome,
+    /// What the network rules refused during the call, if they did.
+    pub net_block: Option<NetBlock>,
     /// When the call began (milliseconds since the Unix epoch).
     pub started_ms: i64,
     /// How long it carried media, in milliseconds; 0 for a call that never connected.
@@ -176,12 +243,37 @@ pub struct Record {
     /// What the backend reached or expects (end-to-end only if it says so).
     pub backend: CallSecurity,
     pub path: Option<PathKind>,
+    /// The media can only be relayed: "hide my IP address" is on, or the network rules (a proxy, a
+    /// required proxy) leave no direct route. Set when the media session opens.
+    pub relayed_only: bool,
+    /// "Hide my IP address" was in force when the call began.
+    pub hide_ip: bool,
+    /// The first thing the network rules refused (kept for the log).
+    pub net_block: Option<NetBlock>,
     pub muted: bool,
     pub video_on: bool,
     pub peers: Vec<CallPeer>,
 }
 
 impl Record {
+    /// Whether the peer sees this device's address: a relay-only call never does, otherwise the
+    /// path the media process reports.
+    #[must_use]
+    pub fn route(&self) -> CallRoute {
+        if self.relayed_only {
+            return if self.active_ms.is_some() || self.path.is_some() {
+                CallRoute::Relayed
+            } else {
+                CallRoute::Unknown
+            };
+        }
+        match self.path {
+            Some(PathKind::Direct) => CallRoute::Direct,
+            Some(PathKind::Relay) => CallRoute::Relayed,
+            None => CallRoute::Unknown,
+        }
+    }
+
     /// The level to show: the strongest that was really negotiated. A backend's expectation at
     /// the start of the call (`CallInfo::security`) is not a negotiation: until the media
     /// transport is up, only what the backend reported with `CallEvent::Security` counts, which
@@ -228,6 +320,9 @@ impl CallBook {
             transport: CallSecurity::None,
             backend: CallSecurity::None,
             path: None,
+            relayed_only: false,
+            hide_ip: false,
+            net_block: None,
             muted: false,
             peers: Vec::new(),
             info,
@@ -299,6 +394,7 @@ impl CallBook {
                 CallState::Ended(r) => LogOutcome::Ended(r),
                 _ => LogOutcome::Missed,
             },
+            net_block: rec.net_block,
             started_ms: rec.started_ms,
             duration_ms: rec.active_ms.map_or(0, |a| (now_ms - a).max(0)),
         };
@@ -373,6 +469,11 @@ pub struct CallRow {
     pub group: bool,
     /// Whether the media goes straight to the peer (the peer sees this device's address).
     pub direct_path: bool,
+    /// What the peer sees: this device's address (`Direct`) or the relay's (`Relayed`). The lock of
+    /// the call and the notice "the other side sees your address" read this.
+    pub route: CallRoute,
+    /// "Hide my IP address" is in force for this call.
+    pub hide_ip: bool,
     pub muted: bool,
     pub video_on: bool,
     pub peers: Vec<CallPeer>,
@@ -401,7 +502,9 @@ impl From<&Record> for CallRow {
             state: r.state,
             security: r.security(),
             group: r.info.group,
-            direct_path: r.path == Some(PathKind::Direct),
+            direct_path: r.route() == CallRoute::Direct,
+            route: r.route(),
+            hide_ip: r.hide_ip,
             muted: r.muted,
             video_on: r.video_on,
             peers: r.peers.clone(),

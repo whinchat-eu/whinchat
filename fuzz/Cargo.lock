@@ -6851,6 +6851,7 @@ dependencies = [
  "whinchat-plugins",
  "whinchat-policy",
  "whinchat-protocol",
+ "whinchat-stun",
  "whinchat-tls",
  "whinchat-translate",
  "zeroize",
@@ -6977,6 +6978,17 @@ dependencies = [
  "libc",
  "seccompiler",
  "serde",
+]
+
+[[package]]
+name = "whinchat-stun"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "crc32fast",
+ "getrandom 0.4.4",
+ "hmac 0.13.0",
+ "md-5",
+ "sha1",
 ]
 
 [[package]]

@@ -31,6 +31,7 @@ mod cache;
 mod calendar;
 mod calendar_edit;
 mod calls;
+mod callsnet;
 mod capsrefresh;
 mod comfort;
 mod convo;
@@ -925,6 +926,8 @@ struct Fake {
     signals_out: Mutex<Vec<whinchat_protocol::CallSignal>>,
     /// The same signals with the participant they were sent for.
     signals_peers: Mutex<Vec<(String, whinchat_protocol::CallSignal)>>,
+    /// What `call_ice_servers` answers (default: one STUN server).
+    ice: Mutex<Vec<whinchat_protocol::IceServer>>,
     call_error: Mutex<Option<ErrorKind>>,
     caps: Mutex<Capabilities>,
     /// Plays a backend behind IPC: the capabilities it reports until `refresh_capabilities` is
@@ -1015,6 +1018,11 @@ impl Fake {
             call_seq: Mutex::new(0),
             signals_out: Mutex::new(Vec::new()),
             signals_peers: Mutex::new(Vec::new()),
+            ice: Mutex::new(vec![whinchat_protocol::IceServer {
+                urls: vec!["stun:stun.example.invalid:3478".into()],
+                username: None,
+                credential: None,
+            }]),
             call_error: Mutex::new(None),
             caps: Mutex::new(all_caps()),
             caps_snapshot: Mutex::new(None),
@@ -1935,11 +1943,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::IceServer>>> {
         Box::pin(async move {
             self.log("call_ice_servers");
-            Ok(vec![whinchat_protocol::IceServer {
-                urls: vec!["stun:stun.example.invalid:3478".into()],
-                username: None,
-                credential: None,
-            }])
+            Ok(self.ice.lock().unwrap().clone())
         })
     }
     fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {

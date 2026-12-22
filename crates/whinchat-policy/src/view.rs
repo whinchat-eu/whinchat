@@ -37,6 +37,7 @@ pub struct Policy {
     pub calls_forbidden: bool,
     pub call_video_forbidden: bool,
     pub screen_share_forbidden: bool,
+    pub calls_hide_ip: bool,
     pub backends_allow: Option<Vec<String>>,
     /// Per backend one list per file that names one; a server must be on every list.
     pub servers: BTreeMap<String, Vec<Vec<String>>>,
@@ -143,6 +144,12 @@ impl Policy {
                 "screen_share",
                 &mut p.sources,
             );
+            or(
+                l.calls_hide_ip,
+                &mut p.calls_hide_ip,
+                "calls_hide_ip",
+                &mut p.sources,
+            );
             if let Some(allow) = &l.backends_allow {
                 p.backends_allow = Some(match p.backends_allow.take() {
                     None => allow.clone(),
@@ -191,6 +198,9 @@ impl Policy {
         }
         if p.plugins_forbidden {
             p.locked.insert("plugins_enabled".into(), false);
+        }
+        if p.calls_hide_ip {
+            p.locked.insert("calls_hide_ip".into(), true);
         }
         p
     }
@@ -363,6 +373,13 @@ impl PolicyView {
     #[must_use]
     pub fn call_video_allowed(&self) -> bool {
         self.calls_allowed() && !self.0.call_video_forbidden
+    }
+
+    /// Whether calls must hide this device's address (only relayed routes). The person may
+    /// switch it on without a policy; a policy can only force it on.
+    #[must_use]
+    pub fn hide_ip_required(&self) -> bool {
+        self.0.calls_hide_ip
     }
 
     /// Screen sharing in calls: it is a video track, so it follows video as well.

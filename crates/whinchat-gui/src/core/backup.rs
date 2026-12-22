@@ -570,6 +570,9 @@ fn loosened_settings(cur: &Settings, new: &Settings) -> Vec<&'static str> {
     if cur.notification_hide_content && !new.notification_hide_content {
         out.push("notificationHideContent");
     }
+    if cur.calls_hide_ip && !new.calls_hide_ip {
+        out.push("callsHideIp");
+    }
     let areas = cur
         .notifications
         .areas
@@ -1087,6 +1090,7 @@ mod tests {
             "requireQuantumSafe",
             "loadExternalOnClick",
             "notificationHideContent",
+            "callsHideIp",
             "notifications",
             "closeToTray",
             "all",
@@ -1392,6 +1396,7 @@ mod tests {
         s.require_quantum_safe = true;
         s.load_external_on_click = true;
         s.notification_hide_content = true;
+        s.calls_hide_ip = true;
         s.notifications.all.hide_content = true;
         let flagged = |change: &dyn Fn(&mut Settings)| -> Vec<String> {
             let mut file = parse(&export(&s, &st), None).unwrap();
@@ -1415,6 +1420,7 @@ mod tests {
             flagged(&|f| f.notification_hide_content = false),
             ["notification-hide-content"]
         );
+        assert_eq!(flagged(&|f| f.calls_hide_ip = false), ["calls-hide-ip"]);
         assert_eq!(
             flagged(&|f| f.notifications.all.hide_content = false),
             ["notifications"]

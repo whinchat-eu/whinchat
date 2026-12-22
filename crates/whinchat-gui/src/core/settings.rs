@@ -35,6 +35,9 @@ pub struct Settings {
     pub load_external_on_click: bool,
     /// Notifications show no message text.
     pub notification_hide_content: bool,
+    /// Calls hide this device's address: only relayed routes (default off). The organisation may
+    /// force it on (`calls_hide_ip` in the policy).
+    pub calls_hide_ip: bool,
     /// Font size, compact and split view, how Enter sends, reduced motion.
     pub ui: super::ui::Ui,
     /// Notifications per area, the do-not-disturb schedule, closing to the tray.
@@ -59,6 +62,7 @@ struct File {
     require_quantum_safe: Option<bool>,
     load_external_on_click: Option<bool>,
     notification_hide_content: Option<bool>,
+    calls_hide_ip: Option<bool>,
     #[serde(flatten)]
     ui: super::ui::Ui,
     notifications: serde_json::Value,
@@ -119,6 +123,7 @@ impl Settings {
             require_quantum_safe: false,
             load_external_on_click: true,
             notification_hide_content: false,
+            calls_hide_ip: false,
             ui: super::ui::Ui::default(),
             notifications: super::notify::NotifyPrefs::default(),
             alarm: super::alarm::AlarmPrefs::default(),
@@ -154,6 +159,7 @@ impl Settings {
         s.require_quantum_safe = flag("requireQuantumSafe", s.require_quantum_safe);
         s.load_external_on_click = flag("loadExternalOnClick", s.load_external_on_click);
         s.notification_hide_content = flag("notificationHideContent", s.notification_hide_content);
+        s.calls_hide_ip = flag("callsHideIp", s.calls_hide_ip);
         s.ui = super::ui::Ui::from_json(v);
         s.notifications = super::notify::NotifyPrefs::from_value(
             v.get("notifications").unwrap_or(&serde_json::Value::Null),
@@ -182,6 +188,7 @@ impl Settings {
             require_quantum_safe: Some(self.require_quantum_safe),
             load_external_on_click: Some(self.load_external_on_click),
             notification_hide_content: Some(self.notification_hide_content),
+            calls_hide_ip: Some(self.calls_hide_ip),
             ui: self.ui.clone(),
             notifications: self.notifications.to_value(),
             alarm: self.alarm.to_value(),
@@ -235,6 +242,7 @@ mod tests {
             require_quantum_safe: true,
             load_external_on_click: false,
             notification_hide_content: true,
+            calls_hide_ip: true,
             ui: super::super::ui::Ui {
                 font_scale: 140,
                 compact: true,
@@ -328,6 +336,8 @@ mod tests {
         assert!(
             !s.require_quantum_safe && s.load_external_on_click && !s.notification_hide_content
         );
+        // Hiding the address in calls is the person's choice: off until they turn it on.
+        assert!(!s.calls_hide_ip);
         let dir = temp_dir("settings-privacy");
         let path = dir.join("gui.json");
         std::fs::write(
