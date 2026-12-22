@@ -705,13 +705,12 @@ impl Drop for Side {
         // The profile folder of the side (in the system's temporary folder).
         let _ = std::fs::remove_dir_all(&self.h.dir);
         let escaped = self.wire.escaped.load(Ordering::Relaxed);
-        if escaped > 0 && !std::thread::panicking() {
-            panic!(
-                "{}: {escaped} datagrams, connections or lookups toward something else than the \
-                 loopback and {FAKE_IP} were refused",
-                self.user
-            );
-        }
+        assert!(
+            escaped == 0 || std::thread::panicking(),
+            "{}: {escaped} datagrams, connections or lookups toward something else than the \
+             loopback and {FAKE_IP} were refused",
+            self.user
+        );
     }
 }
 
