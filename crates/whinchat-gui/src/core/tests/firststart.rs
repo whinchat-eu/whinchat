@@ -105,10 +105,7 @@ async fn a_start_error_comes_with_a_next_step_and_plain_details() {
         "Check your internet connection and try again. Whinchat connects again by itself when the network is back."
     );
     let detail = v["detail"].as_str().unwrap();
-    assert!(
-        detail.starts_with("error=network; version="),
-        "{detail}"
-    );
+    assert!(detail.starts_with("error=network; version="), "{detail}");
     h.send(Command::ClearError);
     h.until("cleared", |s| s.error_text.is_empty()).await;
     assert_eq!(h.core.snapshot().error_info, "", "nothing without an error");
@@ -146,7 +143,10 @@ fn a_send_failure_names_the_message_and_a_later_error_forgets_it() {
     let v: serde_json::Value = serde_json::from_str(&s.snapshot().error_info).unwrap();
     assert_eq!(v["title"], "Your message was not sent.");
     assert!(
-        v["next"].as_str().unwrap().starts_with("Check your internet"),
+        v["next"]
+            .as_str()
+            .unwrap()
+            .starts_with("Check your internet"),
         "{v}"
     );
     assert!(
@@ -168,7 +168,10 @@ fn a_send_failure_names_the_message_and_a_later_error_forgets_it() {
     let snap = s.snapshot();
     assert_eq!(snap.error_text, "Whinchat could not save its data.");
     let v: serde_json::Value = serde_json::from_str(&snap.error_info).unwrap();
-    assert!(v["next"].as_str().unwrap().contains("Free some space"), "{v}");
+    assert!(
+        v["next"].as_str().unwrap().contains("Free some space"),
+        "{v}"
+    );
     s.clear_error();
     assert_eq!(s.snapshot().error_info, "");
 }
@@ -232,6 +235,9 @@ async fn a_file_that_cannot_be_written_is_told_in_words_with_a_next_step() {
     let s = h.until("told", |s| !s.error_text.is_empty()).await;
     assert_eq!(s.error_text, "Whinchat could not save its data.");
     let v = info(&h);
-    assert!(v["next"].as_str().unwrap().contains("Free some space"), "{v}");
+    assert!(
+        v["next"].as_str().unwrap().contains("Free some space"),
+        "{v}"
+    );
     assert_eq!(s.theme, "dark", "the choice itself is kept for this run");
 }

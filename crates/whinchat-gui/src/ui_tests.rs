@@ -335,7 +335,12 @@ fn the_setup_assistant_the_help_and_a_plain_error_show_in_the_real_window() {
     };
     has(
         &names(&privacy["main"]["names"]),
-        &["wizardBack", "wizardNext", "wizardExternal", "wizardUpdates"],
+        &[
+            "wizardBack",
+            "wizardNext",
+            "wizardExternal",
+            "wizardUpdates",
+        ],
         "the privacy step",
     );
     let Some(help) = report(&["--view", "help"]) else {
@@ -352,7 +357,12 @@ fn the_setup_assistant_the_help_and_a_plain_error_show_in_the_real_window() {
     };
     has(
         &names(&error["main"]["names"]),
-        &["errorBar", "problemMessage", "problemNext", "problemDetailsButton"],
+        &[
+            "errorBar",
+            "problemMessage",
+            "problemNext",
+            "problemDetailsButton",
+        ],
         "the plain error",
     );
 }

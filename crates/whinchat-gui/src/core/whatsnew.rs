@@ -57,6 +57,11 @@ mod tests {
     #[test]
     fn json_is_an_array_of_strings() {
         let v: serde_json::Value = serde_json::from_str(&json()).unwrap();
-        assert!(v.as_array().unwrap().iter().all(serde_json::Value::is_string));
+        assert!(
+            v.as_array()
+                .unwrap()
+                .iter()
+                .all(serde_json::Value::is_string)
+        );
     }
 }

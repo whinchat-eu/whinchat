@@ -340,17 +340,24 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             assert!(Settings::load(&path, None).ui.first_start_done, "{text:?}");
         }
-        // The flag is written and read back; a file that says "not done" is believed.
+        // The flag is written and read back.
         let mut s = Settings::defaults(None);
         s.save(&path).unwrap();
-        assert!(Settings::load(&path, None).ui.first_start_done, "the file exists now");
+        assert!(
+            Settings::load(&path, None).ui.first_start_done,
+            "the file exists now"
+        );
         s.ui.first_start_done = true;
         s.save(&path).unwrap();
         let json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(json["firstStartDone"], true);
         std::fs::write(&path, r#"{"firstStartDone":false}"#).unwrap();
-        assert!(!Settings::from_value(&json!({"firstStartDone": false}), None).ui.first_start_done);
+        assert!(
+            !Settings::from_value(&json!({"firstStartDone": false}), None)
+                .ui
+                .first_start_done
+        );
     }
 
     #[test]

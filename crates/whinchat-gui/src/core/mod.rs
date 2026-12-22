@@ -33,8 +33,8 @@ pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
-mod focus;
 mod errinfo;
+mod focus;
 mod fsutil;
 mod hub;
 mod i18n;
