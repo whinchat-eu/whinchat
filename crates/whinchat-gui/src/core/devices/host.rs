@@ -524,7 +524,7 @@ impl DeviceHost {
             {
                 let frame = Arc::new(frame);
                 st.local_video = Some(frame.clone());
-                if st.tick % VIDEO_EVERY == 0 && st.calls.iter().any(|c| c.video) {
+                if st.tick.is_multiple_of(VIDEO_EVERY) && st.calls.iter().any(|c| c.video) {
                     out.camera = Some((*frame).clone().into_media(Track::Camera, st.tick * 20_000));
                 }
             }
@@ -539,7 +539,7 @@ impl DeviceHost {
                 });
             } else if let Some(frame) = st.screen.read()
                 && frame.is_valid()
-                && st.tick % VIDEO_EVERY == 0
+                && st.tick.is_multiple_of(VIDEO_EVERY)
             {
                 out.screen = Some(frame.into_media(Track::Screen, st.tick * 20_000));
             }
@@ -834,7 +834,7 @@ impl DeviceHost {
     }
 
     /// The processing the capture path runs.
-    #[must_use]
+    #[cfg(test)]
     pub fn processing(&self) -> ProcConfig {
         lock(&self.st).proc.config()
     }

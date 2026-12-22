@@ -148,14 +148,9 @@ impl Framer {
         self.buf.clear();
     }
 
-    #[must_use]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.buf.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
     }
 }
 
@@ -169,8 +164,10 @@ pub fn pcm_to_bytes(pcm: &[i16]) -> Vec<u8> {
 #[must_use]
 pub fn pcm_from_bytes(bytes: &[u8]) -> Vec<i16> {
     bytes
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| i16::from_le_bytes(*c))
         .collect()
 }
 
@@ -193,15 +190,6 @@ pub fn level(pcm: &[i16]) -> (f32, f32) {
 
 // ---- pictures ----
 
-/// The pixel layout of a buffer from a device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelFormat {
-    /// Bytes R, G, B, A.
-    Rgba,
-    /// Bytes B, G, R, A.
-    Bgra,
-}
-
 /// The sides of a picture of `w` x `h` that fits `max_w` x `max_h`, keeps its shape and has even
 /// sides (never above the pipe's limits). `None` when a side would fall below the pipe's minimum.
 #[must_use]
@@ -221,8 +209,8 @@ pub fn fit_within(w: u32, h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> 
     (nw >= MIN_VIDEO_SIDE && nh >= MIN_VIDEO_SIDE).then_some((nw, nh))
 }
 
-/// A picture of 8 bit colour with four bytes per pixel to I420 (BT.601, limited range); an odd
-/// side loses its last row or column. `stride` is the bytes per row of the buffer.
+/// A picture of bytes R, G, B, A per pixel (what the camera layer hands over) to I420 (BT.601,
+/// limited range); an odd side loses its last row or column. `stride` is the bytes per row.
 ///
 /// # Errors
 /// [`ConvertError`] for a buffer that is too short or sides outside what the pipe takes.
@@ -230,7 +218,6 @@ pub fn rgba_to_i420(
     width: u32,
     height: u32,
     stride: usize,
-    format: PixelFormat,
     data: &[u8],
 ) -> Result<VideoFrame, ConvertError> {
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
@@ -244,16 +231,12 @@ pub fn rgba_to_i420(
     if stride < width as usize * 4 || needed.is_none_or(|n| data.len() < n) {
         return Err(ConvertError::BadBuffer);
     }
-    let (ri, bi) = match format {
-        PixelFormat::Rgba => (0, 2),
-        PixelFormat::Bgra => (2, 0),
-    };
     let px = |x: usize, y: usize| {
         let o = y * stride + x * 4;
         (
-            i32::from(data[o + ri]),
+            i32::from(data[o]),
             i32::from(data[o + 1]),
-            i32::from(data[o + bi]),
+            i32::from(data[o + 2]),
         )
     };
     let mut out = vec![0_u8; w * h * 3 / 2];
@@ -347,12 +330,11 @@ pub fn device_picture(
     width: u32,
     height: u32,
     stride: usize,
-    format: PixelFormat,
     data: &[u8],
     max_w: u32,
     max_h: u32,
 ) -> Result<VideoFrame, ConvertError> {
-    let frame = rgba_to_i420(width, height, stride, format, data)?;
+    let frame = rgba_to_i420(width, height, stride, data)?;
     let (w, h) = fit_within(
         u32::from(frame.width),
         u32::from(frame.height),
@@ -517,7 +499,7 @@ mod tests {
     #[test]
     fn level_is_rms_and_peak() {
         assert_eq!(level(&[]), (0.0, 0.0));
-        let (r, p) = level(&vec![16384; 100]);
+        let (r, p) = level(&[16384; 100]);
         assert!((r - 0.5).abs() < 1e-6 && (p - 0.5).abs() < 1e-6);
         let (r, p) = level(&[i16::MIN, 0, 0, 0]);
         assert!((p - 1.0).abs() < 1e-6 && (r - 0.5).abs() < 1e-6);
@@ -536,47 +518,37 @@ mod tests {
             ([128, 128, 128, 255], 126, 128, 128),
             ([255, 0, 0, 255], 82, 90, 240),
         ] {
-            let f = rgba_to_i420(32, 16, 128, PixelFormat::Rgba, &solid(32, 16, px)).unwrap();
+            let f = rgba_to_i420(32, 16, 128, &solid(32, 16, px)).unwrap();
             assert!(f.is_valid());
             let (yy, uu, vv) = (f.i420[0], f.i420[32 * 16], f.i420[32 * 16 + 32 * 16 / 4]);
             assert!((i32::from(yy) - y).abs() <= 1, "{px:?} y {yy}");
             assert!((i32::from(uu) - u).abs() <= 1, "{px:?} u {uu}");
             assert!((i32::from(vv) - v).abs() <= 1, "{px:?} v {vv}");
         }
-        // BGRA swaps red and blue.
-        let red_bgra = rgba_to_i420(
-            32,
-            16,
-            128,
-            PixelFormat::Bgra,
-            &solid(32, 16, [0, 0, 255, 255]),
-        )
-        .unwrap();
-        assert!((i32::from(red_bgra.i420[0]) - 82).abs() <= 1);
     }
 
     #[test]
     fn odd_sides_lose_a_row_and_bad_buffers_are_refused() {
-        let f = rgba_to_i420(33, 17, 132, PixelFormat::Rgba, &solid(33, 17, [9, 9, 9, 9])).unwrap();
+        let f = rgba_to_i420(33, 17, 132, &solid(33, 17, [9, 9, 9, 9])).unwrap();
         assert_eq!((f.width, f.height), (32, 16));
         assert!(f.is_valid());
         // A stride larger than the row is honoured.
-        let f = rgba_to_i420(32, 16, 160, PixelFormat::Rgba, &solid(40, 16, [9, 9, 9, 9])).unwrap();
+        let f = rgba_to_i420(32, 16, 160, &solid(40, 16, [9, 9, 9, 9])).unwrap();
         assert_eq!(f.width, 32);
         assert_eq!(
-            rgba_to_i420(32, 16, 128, PixelFormat::Rgba, &[0; 10]),
+            rgba_to_i420(32, 16, 128, &[0; 10]),
             Err(ConvertError::BadBuffer)
         );
         assert_eq!(
-            rgba_to_i420(0, 16, 128, PixelFormat::Rgba, &[0; 10]),
+            rgba_to_i420(0, 16, 128, &[0; 10]),
             Err(ConvertError::BadBuffer)
         );
         assert_eq!(
-            rgba_to_i420(8, 8, 32, PixelFormat::Rgba, &[0; 256]),
+            rgba_to_i420(8, 8, 32, &[0; 256]),
             Err(ConvertError::TooSmall)
         );
         assert_eq!(
-            rgba_to_i420(32, 16, 100, PixelFormat::Rgba, &[0; 4096]),
+            rgba_to_i420(32, 16, 100, &[0; 4096]),
             Err(ConvertError::BadBuffer)
         );
     }
@@ -597,14 +569,7 @@ mod tests {
 
     #[test]
     fn shrinking_keeps_colour_and_validity() {
-        let big = rgba_to_i420(
-            1920,
-            1080,
-            7680,
-            PixelFormat::Rgba,
-            &solid(1920, 1080, [255, 0, 0, 255]),
-        )
-        .unwrap();
+        let big = rgba_to_i420(1920, 1080, 7680, &solid(1920, 1080, [255, 0, 0, 255])).unwrap();
         let small = shrink_i420(big.clone(), 320, 180).unwrap();
         assert!(small.is_valid());
         assert_eq!((small.width, small.height), (320, 180));
@@ -620,7 +585,7 @@ mod tests {
                 px.extend_from_slice(&[v, v, v, 255]);
             }
         }
-        let g = rgba_to_i420(64, 64, 256, PixelFormat::Rgba, &px).unwrap();
+        let g = rgba_to_i420(64, 64, 256, &px).unwrap();
         let s = shrink_i420(g.clone(), 16, 16).unwrap();
         let mean = |f: &VideoFrame, n: usize| {
             f.i420[..n].iter().map(|&b| f64::from(b)).sum::<f64>() / n as f64
@@ -634,7 +599,6 @@ mod tests {
             2560,
             1440,
             2560 * 4,
-            PixelFormat::Rgba,
             &solid(2560, 1440, [1, 2, 3, 4]),
             1280,
             720,
@@ -669,11 +633,9 @@ mod tests {
                 for &l in &lens {
                     for &st in &strides {
                         let data = vec![7_u8; l];
-                        for fmt in [PixelFormat::Rgba, PixelFormat::Bgra] {
-                            if let Ok(f) = device_picture(w, h, st, fmt, &data, 1280, 720) {
-                                assert!(f.is_valid(), "{w}x{h} stride {st} len {l}");
-                                ok += 1;
-                            }
+                        if let Ok(f) = device_picture(w, h, st, &data, 1280, 720) {
+                            assert!(f.is_valid(), "{w}x{h} stride {st} len {l}");
+                            ok += 1;
                         }
                     }
                 }
@@ -684,14 +646,7 @@ mod tests {
 
     #[test]
     fn the_preview_bmp_is_a_well_formed_file() {
-        let f = rgba_to_i420(
-            32,
-            16,
-            128,
-            PixelFormat::Rgba,
-            &solid(32, 16, [255, 0, 0, 255]),
-        )
-        .unwrap();
+        let f = rgba_to_i420(32, 16, 128, &solid(32, 16, [255, 0, 0, 255])).unwrap();
         let b = bmp(&f);
         assert_eq!(&b[..2], b"BM");
         assert_eq!(

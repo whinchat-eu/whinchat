@@ -22,6 +22,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Signal {
     /// A sine of 440 Hz at about -10 dBFS.
     Tone,
+    #[cfg_attr(not(test), allow(dead_code, reason = "tests choose silence"))]
     Silence,
 }
 
@@ -30,6 +31,7 @@ pub enum Signal {
 pub struct Probe {
     open: [AtomicUsize; 4],
     opened_total: [AtomicUsize; 4],
+    #[cfg_attr(not(test), allow(dead_code, reason = "read by tests"))]
     last_id: Mutex<[String; 4]>,
     fail_open: Mutex<[Option<DeviceError>; 4]>,
     broken: Mutex<[Option<DeviceError>; 4]>,
@@ -39,45 +41,53 @@ pub struct Probe {
 
 impl Probe {
     /// How many devices of this slot are open now.
+    #[cfg(test)]
     #[must_use]
     pub fn open_now(&self, slot: Slot) -> usize {
         self.open[slot.index()].load(Ordering::SeqCst)
     }
 
     /// How many times a device of this slot was opened in all.
+    #[cfg(test)]
     #[must_use]
     pub fn opened_total(&self, slot: Slot) -> usize {
         self.opened_total[slot.index()].load(Ordering::SeqCst)
     }
 
     /// Whether any device at all is open.
+    #[cfg(test)]
     #[must_use]
     pub fn any_open(&self) -> bool {
         Slot::ALL.iter().any(|s| self.open_now(*s) > 0)
     }
 
     /// The id the last open of this slot asked for (`""`: the default).
+    #[cfg(test)]
     #[must_use]
     pub fn last_id(&self, slot: Slot) -> String {
         lock(&self.last_id)[slot.index()].clone()
     }
 
     /// The next open of this slot fails with `error` (once).
+    #[cfg(test)]
     pub fn fail_next_open(&self, slot: Slot, error: DeviceError) {
         lock(&self.fail_open)[slot.index()] = Some(error);
     }
 
     /// The open device of this slot reports `error` from now on (or `None`: it works again).
+    #[cfg(test)]
     pub fn break_device(&self, slot: Slot, error: Option<DeviceError>) {
         lock(&self.broken)[slot.index()] = error;
     }
 
     /// What the speaker was given.
+    #[cfg(test)]
     #[must_use]
     pub fn played(&self) -> Vec<i16> {
         lock(&self.played).clone()
     }
 
+    #[cfg(test)]
     pub fn set_signal(&self, signal: Signal) {
         *lock(&self.signal) = Some(signal);
     }
@@ -415,12 +425,14 @@ impl SyntheticDevices {
     }
 
     /// What the devices did.
+    #[cfg(test)]
     #[must_use]
     pub fn probe(&self) -> Arc<Probe> {
         self.probe.clone()
     }
 
     /// Plugs a device in (it becomes the default if `is_default`).
+    #[cfg(test)]
     pub fn plug(&self, kind: DeviceKind, device: DeviceInfo) {
         let mut list = lock(self.lists.of(kind));
         if device.is_default {
@@ -431,6 +443,7 @@ impl SyntheticDevices {
     }
 
     /// Plugs a device out; the first that is left becomes the default if the default went.
+    #[cfg(test)]
     pub fn unplug(&self, kind: DeviceKind, id: &str) {
         let mut list = lock(self.lists.of(kind));
         list.retain(|d| d.id != id);

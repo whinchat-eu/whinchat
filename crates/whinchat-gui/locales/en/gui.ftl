@@ -2221,4 +2221,3 @@ shortcut-panic = Panic lock (the key can be changed in the settings under Securi
 calldev-error-none = No microphone, speaker or camera was found. Plug one in or choose another device in the settings.
 calldev-error-failed = The device did not start or stopped. Another program may be using it.
 calldev-error-locked = The program is locked. No microphone or camera is opened while it is locked.
-calldev-error-notallowed = This device is not allowed here.

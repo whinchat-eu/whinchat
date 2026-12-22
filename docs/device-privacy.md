@@ -93,7 +93,7 @@ see plugged devices), `setMicrophone(id)`, `setSpeaker(id)`, `setCamera(id)`,
 `choosePttKey(text) -> bool`, `pttKeyName(code) -> text`, `pttPressed(held)`,
 `enableCameraOffWhenHidden(on)`, `setWindowHidden(hidden)`, `testStart(mic, camera)`, `testStop()`,
 `previewUrl(rev)`, `videoUrl("local"|"remote", maxWidth, rev)` (a `data:` URL of a picture, `""`
-for none). Error texts: `calldev-error-none|failed|locked|notallowed`.
+for none). Error texts: `calldev-error-none|failed|locked`.
 
 `--demo` and every test use synthetic devices (a tone of 440 Hz, a moving test pattern); a real run
 uses Qt Multimedia. Which one is decided in `main.rs`, never by a setting.

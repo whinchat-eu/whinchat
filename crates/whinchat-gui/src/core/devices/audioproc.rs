@@ -2,7 +2,7 @@
 //! It runs in the interface process on the capture path (the media process gets processed
 //! frames only), on frames of 20 ms (two blocks of 10 ms) of mono 48 kHz.
 //!
-//! * **Noise suppression**: RNNoise through the pure Rust port `nnnoiseless` (BSD-3-Clause).
+//! * **Noise suppression**: `RNNoise` through the pure Rust port `nnnoiseless` (BSD-3-Clause).
 //! * **Echo cancellation**: a partitioned frequency-domain adaptive filter (overlap-save, 16
 //!   blocks of 10 ms: it learns an echo path of up to 160 ms including the device's delay) with a
 //!   double-talk guard and a safety net that falls back to the unprocessed signal when the filter
@@ -94,7 +94,9 @@ impl EchoCanceller {
 
     fn reset_filter(&mut self) {
         for w in &mut self.filter {
-            w.iter_mut().for_each(|c| *c = Complex::new(0.0, 0.0));
+            for c in w.iter_mut() {
+                *c = Complex::new(0.0, 0.0);
+            }
         }
         self.bad = 0;
     }
@@ -113,7 +115,9 @@ impl EchoCanceller {
         spec[BINS - 1].im = 0.0;
         let _ = self.inv.process(spec, &mut out);
         let scale = 1.0 / FFT_LEN as f32;
-        out.iter_mut().for_each(|v| *v *= scale);
+        for v in &mut out {
+            *v *= scale;
+        }
         out
     }
 
@@ -236,7 +240,7 @@ const AGC_FLOOR: f32 = 0.003; // below -50 dBFS it is noise or silence
 
 impl AutoGain {
     /// The gain now (1.0 is no change).
-    #[must_use]
+    #[cfg(test)]
     pub fn gain(&self) -> f32 {
         self.gain
     }
@@ -318,6 +322,7 @@ impl AudioProcessor {
         self.cfg = cfg;
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn config(&self) -> ProcConfig {
         self.cfg
@@ -331,7 +336,7 @@ impl AudioProcessor {
     }
 
     /// The probability of speech in the last frame (0 when noise suppression is off).
-    #[must_use]
+    #[cfg(test)]
     pub fn speech(&self) -> f32 {
         self.speech
     }
@@ -343,14 +348,14 @@ impl AudioProcessor {
         }
         let mut x: Vec<f32> = pcm.iter().map(|&s| f32::from(s) / 32768.0).collect();
         if let Some(aec) = &mut self.aec {
-            for b in x.chunks_exact_mut(BLOCK) {
+            for b in x.as_chunks_mut::<BLOCK>().0 {
                 aec.process_block(b);
             }
         }
         let mut vad = None;
         if let Some(ns) = &mut self.ns {
             let mut sum = 0.0;
-            for b in x.chunks_exact_mut(BLOCK) {
+            for b in x.as_chunks_mut::<BLOCK>().0 {
                 // RNNoise works on the scale of 16 bit samples.
                 let input: Vec<f32> = b.iter().map(|v| v * 32768.0).collect();
                 let mut out = vec![0.0_f32; BLOCK];
@@ -433,7 +438,12 @@ mod tests {
     /// Runs the canceller over `far` and `near` in blocks, returns the output.
     fn run(aec: &mut EchoCanceller, far: &[f32], near: &[f32]) -> Vec<f32> {
         let mut out = near.to_vec();
-        for (f, n) in far.chunks_exact(BLOCK).zip(out.chunks_exact_mut(BLOCK)) {
+        for (f, n) in far
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
+            .zip(out.as_chunks_mut::<BLOCK>().0)
+        {
             aec.push_far(&to_i16(f));
             aec.process_block(n);
         }
@@ -496,7 +506,7 @@ mod tests {
         let near: Vec<f32> = (0..BLOCK * 20).map(|_| rng.next() * 0.2).collect();
         let mut out = near.clone();
         let mut aec = EchoCanceller::new();
-        for b in out.chunks_exact_mut(BLOCK) {
+        for b in out.as_chunks_mut::<BLOCK>().0 {
             aec.process_block(b);
         }
         assert_eq!(out, near);

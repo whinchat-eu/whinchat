@@ -57,6 +57,7 @@ pub enum Slot {
 }
 
 impl Slot {
+    #[cfg(test)]
     pub const ALL: [Slot; 4] = [Slot::Microphone, Slot::Speaker, Slot::Camera, Slot::Screen];
 
     pub(crate) fn index(self) -> usize {
@@ -91,8 +92,6 @@ pub enum DeviceError {
     Failed,
     /// The lock or the panic lock is on: nothing opens.
     Locked,
-    /// The organisation's policy or the person's setting does not allow this device.
-    NotAllowed,
 }
 
 impl DeviceError {
@@ -103,7 +102,6 @@ impl DeviceError {
             Self::NoDevice => "calldev-error-none",
             Self::Failed => "calldev-error-failed",
             Self::Locked => "calldev-error-locked",
-            Self::NotAllowed => "calldev-error-notallowed",
         }
     }
 }

@@ -33,7 +33,7 @@ use crate::core::calls::{
     self, ApplyError, CallBook, CallCommand, CallsConfig, CallsView, LogEntry, LogOutcome,
     MAX_BUFFERED_SIGNALS, MediaMode, Refusal,
 };
-use crate::core::devices::{ActiveCall, DeviceHost, Failure, Slot};
+use crate::core::devices::{ActiveCall, DeviceError, DeviceHost, Failure, Slot};
 use crate::core::state::now_ms;
 
 /// How long the actor waits for one answer of a backend.
@@ -324,15 +324,14 @@ impl Actor {
                 })
                 .map(|r| (r.account.clone(), r.info.id.clone()))
                 .collect();
+            // "Locked" is the lock's doing, not the device's: the call ends as blocked for privacy.
+            let input = if failures.iter().any(|f| f.error == DeviceError::Locked) {
+                CallInput::Blocked(Block::Privacy)
+            } else {
+                CallInput::Failed(CallError::Device)
+            };
             for (key, call) in all {
-                self.step(
-                    inner,
-                    &key,
-                    &call,
-                    CallInput::Failed(CallError::Device),
-                    true,
-                )
-                .await;
+                self.step(inner, &key, &call, input, true).await;
             }
             return;
         }

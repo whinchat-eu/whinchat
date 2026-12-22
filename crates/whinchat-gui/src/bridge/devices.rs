@@ -183,7 +183,7 @@ use super::media::qobject as media_q;
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use cxx_qt_lib::QString;
 
-use crate::core::devices::convert::{PixelFormat, Resampler, bmp, device_picture, shrink_i420};
+use crate::core::devices::convert::{Resampler, bmp, device_picture, shrink_i420};
 use crate::core::devices::host::{DeviceHost, Failure};
 use crate::core::devices::prefs::{ptt_key_code, ptt_key_name};
 use crate::core::devices::{
@@ -832,8 +832,7 @@ impl qobject::CallDevices {
                 let (w, h, stride) = (cam.width(), cam.height(), cam.stride());
                 if let (Ok(w), Ok(h), Ok(stride)) =
                     (u32::try_from(w), u32::try_from(h), usize::try_from(stride))
-                    && let Ok(f) =
-                        device_picture(w, h, stride, PixelFormat::Rgba, cam.rgba(), 1280, 720)
+                    && let Ok(f) = device_picture(w, h, stride, cam.rgba(), 1280, 720)
                 {
                     *lock(&sh.camera) = Some(f);
                 }
@@ -1030,10 +1029,10 @@ fn ticker(sh: &Arc<Shared>, host: &Arc<DeviceHost>, qt: &CxxQtThread<qobject::Ca
         if qt_busy {
             let _ = qt.queue(qobject::CallDevices::pump_devices);
         }
-        if n % 2 == 0 && testing {
+        if n.is_multiple_of(2) && testing {
             sh.note_failures(&host.pump_idle());
         }
-        if (n % 5 == 0 && (open || testing)) || (n % 50 == 0 && watching) {
+        if (n.is_multiple_of(5) && (open || testing)) || (n.is_multiple_of(50) && watching) {
             let _ = qt.queue(qobject::CallDevices::poll);
         }
     }

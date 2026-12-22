@@ -2221,4 +2221,3 @@ shortcut-panic = Panik-Sperre (die Taste lässt sich in den Einstellungen unter 
 calldev-error-none = Es wurde kein Mikrofon, Lautsprecher oder keine Kamera gefunden. Schließe eines an oder wähle in den Einstellungen ein anderes Gerät.
 calldev-error-failed = Das Gerät startet nicht oder wurde angehalten. Vielleicht benutzt ein anderes Programm es gerade.
 calldev-error-locked = Das Programm ist gesperrt. Solange es gesperrt ist, wird kein Mikrofon und keine Kamera geöffnet.
-calldev-error-notallowed = Dieses Gerät ist hier nicht erlaubt.
