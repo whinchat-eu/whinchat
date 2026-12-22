@@ -524,5 +524,28 @@ mod tests {
         assert_eq!(c("168.63.129.16"), Class::Never);
         assert_eq!(c("100.100.100.200"), Class::Never);
         assert_eq!(c("fd00:ec2::254"), Class::Never);
+        // IPv4 addresses inside IPv6 spellings: whatever is inside, the pump never sends there
+        // (IPv4-compatible, 6to4, Teredo, NAT64 well-known and local-use, IPv4-translated,
+        // site-local), nor to the reserved IPv4 block.
+        for s in [
+            "::127.0.0.1",
+            "::a9fe:a9fe",
+            "2002:7f00:1::1",
+            "2002:a9fe:a9fe::1",
+            "2002:c0a8:101::1",
+            "2001:0:7f00:1::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::192.168.1.1",
+            "64:ff9b:1::7f00:1",
+            "::ffff:0:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:0.0.0.0",
+            "fec0::1",
+            "240.0.0.1",
+            "255.255.255.255",
+        ] {
+            assert_eq!(c(s), Class::Never, "{s}");
+        }
     }
 }
