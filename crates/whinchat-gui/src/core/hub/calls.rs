@@ -1670,9 +1670,13 @@ impl Inner {
             ),
         ];
         let mut book = lock(&self.calls.book);
-        for ((conversation, peer), (direction, kind, how, duration_ms, ago)) in
+        for ((conversation, peer), (direction, mut kind, how, duration_ms, ago)) in
             targets.into_iter().zip(lines)
         {
+            // An audio-only demo (`WHINCHAT_DEMO_AUDIO_ONLY=1`) has no video lines either.
+            if crate::core::demo::audio_only_demo() {
+                kind = CallKind::Audio;
+            }
             let outcome = match how {
                 Some(EndReasonOrMissed::Ended(r)) => LogOutcome::Ended(r),
                 Some(EndReasonOrMissed::Missed) => LogOutcome::Missed,

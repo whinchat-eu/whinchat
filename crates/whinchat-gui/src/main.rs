@@ -457,7 +457,11 @@ fn main() {
             _ if options.view.as_deref() == Some("callRinging") => {
                 core::demo::script_incoming_call(
                     std::time::Duration::from_secs(1),
-                    whinchat_protocol::CallKind::Video,
+                    if core::demo::audio_only_demo() {
+                        whinchat_protocol::CallKind::Audio
+                    } else {
+                        whinchat_protocol::CallKind::Video
+                    },
                 );
             }
             _ => {}

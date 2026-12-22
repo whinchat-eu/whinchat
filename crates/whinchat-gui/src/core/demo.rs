@@ -21,7 +21,7 @@ mod convo;
 mod files;
 pub mod scale;
 
-pub use self::calls::script_incoming_call;
+pub use self::calls::{audio_only_demo, script_incoming_call};
 use self::convo::{seed_poll, seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
@@ -551,8 +551,8 @@ impl Shared {
             calendar_write: self.calendar_and_calls,
             calls: self.calendar_and_calls,
             call_audio: true,
-            call_video: true,
-            call_screen_share: true,
+            call_video: !audio_only_demo(),
+            call_screen_share: !audio_only_demo(),
             call_group: true,
             call_security: self.call_security(),
             reactions: true,

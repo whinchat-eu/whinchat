@@ -23,6 +23,12 @@ use super::{Shared, lock};
 /// How many calls the demo keeps track of at once (the hub allows fewer).
 const MAX_LIVE: usize = 16;
 
+/// `WHINCHAT_DEMO_AUDIO_ONLY=1`: the demo offers no video and no screen sharing, like the real
+/// backends today (pictures of calls for the website). Tests leave it unset.
+pub fn audio_only_demo() -> bool {
+    std::env::var_os("WHINCHAT_DEMO_AUDIO_ONLY").is_some_and(|v| v == "1")
+}
+
 /// What the demo run was asked to play: ring the first account once, after this long.
 static INCOMING: OnceLock<(Duration, CallKind)> = OnceLock::new();
 
