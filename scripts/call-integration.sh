@@ -213,6 +213,9 @@ if [ -n "${CALL_HPB:-}" ]; then
     WHINCHAT_TALK_ENV=$HPB_STATE_DIR/talk/talk.env
     export WHINCHAT_TALK_ENV
   fi
+else
+  # The group calls need the HPB instance (their names say "hpb").
+  set -- --skip _hpb "$@"
 fi
 
 cd "$REPO_DIR"
