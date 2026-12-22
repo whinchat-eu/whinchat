@@ -26,7 +26,7 @@ async fn a_disk_that_refuses_the_account_store_is_said_and_the_change_is_kept() 
     h.send(Command::SetSyncOut("corp:p1".into(), true));
     let s = h.until("the banner", |s| !s.error_text.is_empty()).await;
     assert!(
-        s.error_text.contains("could not be saved"),
+        s.error_text.contains("could not be saved to the disk"),
         "{}",
         s.error_text
     );
@@ -52,7 +52,7 @@ async fn a_disk_that_refuses_the_settings_file_is_said_too() {
     h.send(Command::SetUi("compact".into(), "true".into()));
     let s = h.until("the banner", |s| !s.error_text.is_empty()).await;
     assert!(
-        s.error_text.contains("could not be saved"),
+        s.error_text.contains("could not be saved to the disk"),
         "{}",
         s.error_text
     );

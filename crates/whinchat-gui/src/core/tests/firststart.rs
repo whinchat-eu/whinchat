@@ -166,7 +166,10 @@ fn a_send_failure_names_the_message_and_a_later_error_forgets_it() {
     // A storage error from the program itself has its own text.
     s.set_error_key("error-storage");
     let snap = s.snapshot();
-    assert_eq!(snap.error_text, "Your changes could not be saved to the disk. They stay until you close Whinchat.");
+    assert_eq!(
+        snap.error_text,
+        "Your changes could not be saved to the disk. They stay until you close Whinchat."
+    );
     let v: serde_json::Value = serde_json::from_str(&snap.error_info).unwrap();
     assert!(
         v["next"].as_str().unwrap().contains("Free some space"),
@@ -233,7 +236,10 @@ async fn a_file_that_cannot_be_written_is_told_in_words_with_a_next_step() {
     let h = start_in(dir, &factory, |_, _| {});
     h.send(Command::SetTheme("dark".into()));
     let s = h.until("told", |s| !s.error_text.is_empty()).await;
-    assert_eq!(s.error_text, "Your changes could not be saved to the disk. They stay until you close Whinchat.");
+    assert_eq!(
+        s.error_text,
+        "Your changes could not be saved to the disk. They stay until you close Whinchat."
+    );
     let v = info(&h);
     assert!(
         v["next"].as_str().unwrap().contains("Free some space"),

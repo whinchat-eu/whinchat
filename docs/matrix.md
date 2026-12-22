@@ -139,6 +139,7 @@ What the backend does:
   addresses are taken. A homeserver without TURN gives an empty list (no call goes to a server
   the homeserver did not name: there is no built-in fallback server). The credentials change
   hands only in memory and are not shown in logs.
+- **Switch.** The privacy switch `calls` turns every call function off for the account: no capability, no new call, an invitation is not shown.
 - **Data sheet.** The feature `calls` lists the homeserver only; the TURN servers the homeserver
   hands out are reached by the media path of a call, which the network pump of the interface
   checks against `require_proxy` and `deny_hosts`.

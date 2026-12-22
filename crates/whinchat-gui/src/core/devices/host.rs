@@ -770,6 +770,15 @@ impl DeviceHost {
         lock(&self.st).prefs.clone()
     }
 
+    /// Back to the defaults, without writing a file (the wipe removed it).
+    pub fn forget_prefs(&self) {
+        let mut st = lock(&self.st);
+        st.prefs = DevicePrefs::default();
+        let cfg = proc_config(&st.prefs);
+        st.proc.set_config(cfg);
+        st.ptt_held = false;
+    }
+
     /// Changes the choices that are no device ids (the id fields of `prefs` are ignored: use
     /// [`DeviceHost::choose`]).
     pub fn set_prefs(&self, f: impl FnOnce(&mut DevicePrefs)) -> Vec<Failure> {

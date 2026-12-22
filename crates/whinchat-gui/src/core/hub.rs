@@ -2245,6 +2245,7 @@ impl Inner {
                     io.reset_link_previews();
                     io.reset_crash_reports();
                     io.windows_wipe();
+                    io.calls_wipe();
                     io.update(|s| {
                         s.reset(&shown);
                         if wiped.is_err() {
@@ -2960,6 +2961,7 @@ impl Core {
 
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
+        self.inner.calls_hang_up_for_exit();
         self.inner.drafts.flush();
         self.inner.contacts.flush();
         self.inner.quick.store.flush();

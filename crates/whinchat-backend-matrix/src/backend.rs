@@ -123,6 +123,13 @@ fn no_browser<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
     })
 }
 
+impl MatrixBackend {
+    /// Whether the person's privacy switch "Calls" is on.
+    fn calls_enabled(&self) -> bool {
+        self.inner.privacy().feature_enabled(feature::CALLS)
+    }
+}
+
 impl Backend for MatrixBackend {
     fn id(&self) -> &'static str {
         ID
@@ -158,9 +165,14 @@ impl Backend for MatrixBackend {
             // the signalling). No group calls (MatrixRTC needs a LiveKit client), no screen
             // sharing. No `call_reoffer`: `m.call.negotiate` is not built, a second offer on a
             // running call is refused (`call::Calls::local_signal`).
-            call_audio: true,
-            call_video: crate::call::VIDEO,
-            call_security: CallSecurity::TransportOnly,
+            // The person's switch "Calls" turns every call function off for the account.
+            call_audio: self.calls_enabled(),
+            call_video: self.calls_enabled() && crate::call::VIDEO,
+            call_security: if self.calls_enabled() {
+                CallSecurity::TransportOnly
+            } else {
+                CallSecurity::None
+            },
             ..Capabilities::default()
         }
     }
@@ -811,6 +823,9 @@ impl Backend for MatrixBackend {
         kind: CallKind,
     ) -> BoxFuture<'a, Result<CallInfo>> {
         Box::pin(async move {
+            if !self.calls_enabled() {
+                return Err(Error::new(ErrorKind::Unsupported, "Calls are switched off"));
+            }
             let (c, session) = self.inner.ready_rooms(account).await?;
             self.inner
                 .start_call(&c, &session.user, conversation, kind)
@@ -1048,6 +1063,34 @@ mod tests {
         assert!(c.mark_unread && c.mute_chats);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
         assert_eq!(b.id(), "matrix");
+    }
+
+    #[tokio::test]
+    async fn the_calls_switch_turns_the_call_functions_off() {
+        let f = factory(None);
+        let b = MatrixBackend::build(
+            "p",
+            f.env("p"),
+            Some("https://matrix.example.invalid"),
+            SecurityPolicy::default(),
+        )
+        .unwrap();
+        assert!(b.capabilities().call_audio);
+        lock(&b.inner.state)
+            .privacy
+            .disabled_features
+            .insert(feature::CALLS.to_string());
+        let c = b.capabilities();
+        assert!(!c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+        assert_eq!(c.call_security, CallSecurity::None);
+        let started = b
+            .start_call(
+                &AccountId("@a:example.invalid".into()),
+                &ConversationId("!r:example.invalid".into()),
+                CallKind::Audio,
+            )
+            .await;
+        assert_eq!(started.unwrap_err().kind(), ErrorKind::Unsupported);
     }
 
     #[test]

@@ -95,7 +95,7 @@ that applies nothing is connected); the media transport itself
 * **Mock only.** Everything above is tested against the mock server and a fake signaling WebSocket
   (`calls_tests.rs`, `hpb_tests.rs`) and, for the interface, against the hub tests with the
   synthetic media engine. No call has run against a real Talk server, a real signaling server or a
-  real TURN server, and no real WebRTC media engine is built in.
+  real TURN server; the WebRTC engine of the media program is real (str0m), but it has only run over an in-memory network.
 * **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
   the Nextcloud app store, which needs internet; the official image does not bundle it. An
   integration test for calls could therefore not run in the offline environment this was built

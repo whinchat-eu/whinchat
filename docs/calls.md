@@ -106,7 +106,8 @@ it becomes a missed call; the rail badge counts it silently.
 
 * Microphone and camera are opened **only after you accept** (or after you start a call). They
   are released at once when you hang up, when the call ends for any reason, when the program is
-  locked and on the panic lock.
+  locked and on the panic lock. Quitting the program hangs up running calls, so the other side
+  is told; a call that still rings is left alone.
 * **The panic lock and the lock screen end every running call** and release the devices before
   the window is covered. A locked program shows no call content: no name, no conversation.
 * There is **no recording**, and none is planned. There is no setting for it.

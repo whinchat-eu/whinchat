@@ -233,6 +233,7 @@ async fn the_choices_of_the_calls_page_are_checked_and_saved() {
     let p = r.h.core.calls_view().rules.prefs;
     assert_eq!(p.ring_volume, 35);
     // It is on disk for the next start.
+    until_ok("on disk", || r.h.dir.join("gui.json").exists()).await;
     let raw = std::fs::read_to_string(r.h.dir.join("gui.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(json["calls"]["ringVolume"], 35, "{raw}");

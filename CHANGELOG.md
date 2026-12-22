@@ -62,7 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat: started, ended, missed), Telegram (`updateNewCall`, `updateCall` and `messageCall` of
   incoming calls; TDLib's call API is never used) and Matrix (a MatrixRTC room call). The call
   buttons of those backends stay hidden. The core keeps the newest hint per conversation.
-- Calls, foundation (no backend offers calls yet, so a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
 - **Keys and trust.** A key manager (Settings > OpenPGP > "Manage keys and trust…", `--view keys` in the
   demo): your own keys and your contacts' keys with their origin (file, pasted, received, Web Key
   Directory, key server), dates, algorithm, state and fingerprint; make a new key, renew and revoke
@@ -75,8 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verification sits in the same view as a separate section with its own state. New fuzz target
   `key_import`. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
 
-- Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
-  a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
+- Calls, foundation: the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
   types, the call state machine and the capabilities `call_audio`, `call_video`,
   `call_screen_share`, `call_group` and `call_security` in `whinchat-protocol` with optional
@@ -404,6 +402,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
+  rings a call; "Delete all local data" ends running calls and wipes the call log and
+  `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
+  privacy switch (capabilities, start, incoming invite); quitting the program hangs up running
+  calls so the peer is told.
 - Calls, privacy review: under "Hide my IP address" the media process can no longer open a socket
   to a STUN server of the call, and an SDP or candidate that names a direct address is not
   forwarded (the call ends as blocked); the signaling WebSocket of Talk calls obeys
