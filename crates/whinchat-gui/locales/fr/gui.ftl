@@ -746,6 +746,7 @@ settings-io-key-accent = Couleur d'accent
 settings-io-key-require-quantum-safe = Connexions résistantes au quantique uniquement
 settings-io-key-load-external-on-click = Contenu externe au clic
 settings-io-key-notification-hide-content = Notifications sans texte
+settings-io-key-calls-hide-ip = Masquer mon adresse IP dans les appels
 settings-io-key-font-scale = Taille du texte
 settings-io-key-compact = Vue compacte
 settings-io-key-show-abbr = Abréviations des comptes
