@@ -28,6 +28,9 @@ Item {
     readonly property bool waitsElsewhere: busyElsewhere && Media.recordPaused
     readonly property string errorText: (!Media.recording || paused) && Media.recordError !== "" && tried ? App.tr(Media.recordError, App.revision) : ""
     property bool tried: false
+    // A narrow window (a phone-sized 360 px): the buttons show their icons only (names and tips
+    // stay), and the note gives way to them; the time says "paused" to a screen reader.
+    readonly property bool narrow: width < Theme.px(560)
     readonly property alias dialog: consent
     readonly property int maxSeconds: Media.maxRecordSeconds()
 
@@ -163,14 +166,19 @@ Item {
             elide: Text.ElideRight
             wrapMode: Text.NoWrap
             Layout.fillWidth: true
+            opacity: root.narrow && root.mine ? 0 : 1
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+            Accessible.ignored: opacity === 0
         }
         AppButton {
             objectName: "recordResume"
             visible: root.paused
             glyph: "microphone"
-            text: App.tr("record-resume", App.revision)
+            text: root.narrow ? "" : Accessible.name
+            Accessible.name: App.tr("record-resume", App.revision)
+            ToolTip.text: Accessible.name
+            ToolTip.visible: root.narrow && (hovered || visualFocus)
             enabled: root.usable
             onClicked: root.resume()
         }
@@ -183,7 +191,11 @@ Item {
         AppButton {
             objectName: "recordCancel"
             visible: root.mine
-            text: App.tr("record-cancel", App.revision)
+            glyph: root.narrow ? "x" : ""
+            text: root.narrow ? "" : Accessible.name
+            Accessible.name: App.tr("record-cancel", App.revision)
+            ToolTip.text: Accessible.name
+            ToolTip.visible: root.narrow && (hovered || visualFocus)
             onClicked: root.cancel()
         }
         AppButton {
@@ -191,7 +203,10 @@ Item {
             visible: root.mine
             kind: "primary"
             glyph: "paper-plane-right"
-            text: App.tr("record-send", App.revision)
+            text: root.narrow ? "" : Accessible.name
+            Accessible.name: App.tr("record-send", App.revision)
+            ToolTip.text: Accessible.name
+            ToolTip.visible: root.narrow && (hovered || visualFocus)
             enabled: root.usable && Media.recordMs >= 500
             onClicked: root.send()
         }

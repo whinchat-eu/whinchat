@@ -4,8 +4,8 @@
 //!
 //! The files are our own text, written in a small subset of Markdown: `#` the title, `##` a
 //! section, paragraphs, `- ` list items (continued by indented lines), `|` table rows,
-//! `**bold**` and `` `code` ``. The output is Qt rich text with every character of the text
-//! escaped; the only tags are `b`, `tt`, `p`, `table`, `tr`, `td` and the `span` of a hit.
+//! `**bold**`, `*italic*` and `` `code` ``. The output is Qt rich text with every character of
+//! the text escaped; the only tags are `b`, `i`, `tt`, `table`, `tr`, `td` and the `span` of a hit.
 //!
 //! A search marks every hit of the query (case is ignored) in a span with the colours the caller
 //! passes; each block says how many hits it holds, so the window can jump from hit to hit.
@@ -178,19 +178,23 @@ fn write_marked(text: &str, query: Option<&[char]>, mark: &str, out: &mut String
     hits.len()
 }
 
-/// The inline markup of a line (`**bold**`, `` `code` ``) as rich text, hits marked.
+/// The inline markup of a line (`**bold**`, `*italic*`, `` `code` ``) as rich text, hits marked.
 fn inline(text: &str, query: Option<&[char]>, mark: &str, out: &mut String) -> usize {
     let mut hits = 0;
     let mut rest = text;
     while !rest.is_empty() {
-        let bold = rest.find("**");
-        let code = rest.find('`');
-        let (at, open, close, tag) = match (bold, code) {
-            (Some(b), Some(c)) if c < b => (c, "`", "`", "tt"),
-            (Some(b), _) => (b, "**", "**", "b"),
-            (None, Some(c)) => (c, "`", "`", "tt"),
-            (None, None) => break,
+        // The first marker wins; `**` before `*`.
+        let Some(at) = rest.find(['*', '`']) else {
+            break;
         };
+        let (open, tag) = if rest[at..].starts_with("**") {
+            ("**", "b")
+        } else if rest[at..].starts_with('*') {
+            ("*", "i")
+        } else {
+            ("`", "tt")
+        };
+        let close = open;
         let after = &rest[at + open.len()..];
         let Some(end) = after.find(close) else { break };
         hits += write_marked(&rest[..at], query, mark, out);
@@ -212,7 +216,25 @@ struct BlockOut {
 
 /// The text of a block without markup.
 fn plain(b: &Block) -> String {
-    let strip = |t: &str| t.replace("**", "").replace('`', "");
+    // The rich text of the line without its tags and escapes (a lone `*` stays).
+    let strip = |t: &str| {
+        let mut html = String::new();
+        inline(t, None, "", &mut html);
+        let mut out = String::new();
+        let mut in_tag = false;
+        for c in html.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+    };
     match b {
         Block::Para(t) | Block::Item(t) => strip(t),
         Block::Table(rows) => rows
@@ -373,11 +395,16 @@ mod tests {
 
     #[test]
     fn hits_are_marked_without_case_and_counted() {
-        let (html, n) = hits("Press **F1** for the Help; help is offline.", "help");
+        let (html, n) = hits("Press **F1** for the Help; help is *offline*.", "help");
         assert_eq!(n, 2);
         assert_eq!(
             html,
-            "Press <b>F1</b> for the <span>Help</span>; <span>help</span> is offline."
+            "Press <b>F1</b> for the <span>Help</span>; <span>help</span> is <i>offline</i>."
+        );
+        assert_eq!(hits("`a*b` and *c*", "zz").0, "<tt>a*b</tt> and <i>c</i>");
+        assert_eq!(
+            plain(&Block::Item("**A** `x/*.toml` <b> & *i*".into())),
+            "A x/*.toml <b> & i"
         );
         // Umlauts and a letter that grows when folded keep their places.
         let (html, n) = hits("İx Über über", "über");

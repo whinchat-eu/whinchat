@@ -167,6 +167,7 @@ SettingsPage {
     }
     // Calls: candidates of the other side in a private network (default off).
     SwitchRow {
+        objectName: "callsPrivatePeers"
         Layout.fillWidth: true
         visible: root.model.capCalls === true
         label: App.tr("account-calls-private-peers", App.revision)

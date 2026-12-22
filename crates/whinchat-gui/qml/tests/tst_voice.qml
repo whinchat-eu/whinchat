@@ -328,6 +328,34 @@ Item {
             mouseClick(find(bar(), "recordSend"))
             compare(calls("record-send corp:alpha c1").length, 1)
         }
+        // At 360 px in German the paused bar put "Fortsetzen", "Abbrechen" and "Senden" past the
+        // right edge and over the note: the buttons show their icons there, names and tips stay.
+        function test_the_paused_bar_fits_a_small_window_in_german() {
+            App.setLanguage("de")
+            composer.width = 360
+            startRecording()
+            const w = bar().Window.window
+            w.visible = false
+            w.visible = true
+            tryVerify(() => Media.recordPaused, 3000)
+            wait(50)
+            verify(bar().narrow)
+            for (const n of ["recordResume", "recordCancel", "recordSend", "recordTime"]) {
+                const it = find(bar(), n)
+                verify(it.visible, n)
+                const p = it.mapToItem(bar(), 0, 0)
+                verify(p.x >= 0 && p.x + it.width <= bar().width + 1, n + " inside: " + p.x + "+" + it.width)
+                verify(it.Accessible.name.length > 0, n)
+            }
+            compare(find(bar(), "recordResume").Accessible.name, "Fortsetzen")
+            verify(find(bar(), "recordTime").Accessible.name.indexOf("pausiert") >= 0, find(bar(), "recordTime").Accessible.name)
+            // The keys: Tab reaches the buttons, Enter resumes.
+            find(bar(), "recordResume").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            verify(!Media.recordPaused)
+            composer.width = Qt.binding(() => composer.parent.width)
+            App.setLanguage("en")
+        }
         function test_the_second_recording_in_a_run_does_not_ask_again() {
             startRecording()
             mouseClick(find(bar(), "recordCancel"))

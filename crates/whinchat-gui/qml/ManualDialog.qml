@@ -72,12 +72,14 @@ Popup {
         }
         current = flat[next].s
         hitBlock = flat[next].b
-        Qt.callLater(scrollToHit)
+        // After the blocks of the section are made and laid out.
+        scrollLater.restart()
     }
     function scrollToHit() {
         const it = blocks.itemAt(hitBlock)
         if (!it)
             return
+        column.forceLayout()
         const y = it.mapToItem(column, 0, 0).y
         flick.contentY = Math.max(0, Math.min(y - Theme.s3, flick.contentHeight - flick.height))
     }
@@ -86,6 +88,11 @@ Popup {
     }
 
     onQueryChanged: reload()
+    Timer {
+        id: scrollLater
+        interval: 30
+        onTriggered: root.scrollToHit()
+    }
     onOpened: {
         reload()
         field.forceActiveFocus()

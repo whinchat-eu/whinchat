@@ -43,6 +43,11 @@ Item {
         case "help": window.openHelp(); break
         // The manual, and the manual with a search for a word that every language has.
         case "manual": window.openManual(); break
+        // The settings of the first account, scrolled to "Calls: allow peers in the local network".
+        case "accountPrivatePeers":
+            window.openSettings("accounts", accountId)
+            later2.run(() => scrollTo("callsPrivatePeers"), 600)
+            break
         // The passphrase of an import whose key needs 512 MiB of memory: the cost warning.
         case "importCost":
             window.openSettings("backup")
