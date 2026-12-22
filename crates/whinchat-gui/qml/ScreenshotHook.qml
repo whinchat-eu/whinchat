@@ -45,7 +45,7 @@ Item {
         // taken when the call is running (the longer wait is in `save`).
         case "callActive":
             if (App.currentKey !== "")
-                Calls.start(App.currentAccountId, App.currentConvId, "video")
+                Calls.start(App.currentAccountId, App.currentConvId, window.pane0.videoCallsOn ? "video" : "audio")
             break
         // The same, and the screen is shared once the call is running (the demo's synthetic
         // screen: no real screen, no portal).
@@ -96,6 +96,46 @@ Item {
             later2.run(() => window.keysViewItem.showVerify(""), 300)
             break
         case "bookmarks": window.openBookmarks(); break
+        // Pictures of the website (docs/gui-contract.md): the menu of a message, a reply, the emoji
+        // picker, the mention list, the agenda, the end of the call settings.
+        case "messageList": later2.run(() => window.pane0.jumpToMessage("m1-6"), 500); break
+        case "messageMenu":
+            later2.run(() => {
+                window.pane0.jumpToMessage("m1-2")
+                later2.run(() => window.pane0.openMenu(bubbleOf("m1-2"), 60, 20), 500)
+            }, 400)
+            break
+        case "reply":
+            later2.run(() => {
+                window.pane0.jumpToMessage("m1-2")
+                later2.run(() => window.pane0.replyTo(bubbleOf("m1-2")), 500)
+            }, 400)
+            break
+        case "emoji":
+            later2.run(() => {
+                reporter.eachObject(window, o => {
+                    if (o.tip === App.tr("composer-emoji", App.revision) && o.visible)
+                        o.clicked()
+                })
+            }, 500)
+            break
+        case "mention":
+            window.pane0.composerItem.setText(hook.shot.mention)
+            window.pane0.composerItem.input.cursorPosition = hook.shot.mention.length
+            break
+        case "calendarAgenda":
+            window.openCalendar()
+            later2.run(() => {
+                reporter.eachObject(window, o => {
+                    if (typeof o.setMode === "function" && o.spanDays !== undefined)
+                        o.setMode("agenda")
+                })
+            }, 500)
+            break
+        case "settingsCallsEnd":
+            window.openSettings("calls")
+            later2.run(() => scrollTo(""), 500)
+            break
         case "replyLater": window.openReplyLater(); break
         case "mentions": window.openMentions(); break
         case "searchFilters": searchFilters(); break
@@ -112,20 +152,35 @@ Item {
         }
     }
 
+    // The delegate of the message `id` in the open conversation (it must be on screen).
+    function bubbleOf(id) {
+        let found = null
+        for (const k of Array.from(window.pane0.messageList.contentItem.children))
+            if (k.msgId === id)
+                found = k
+        return found
+    }
+    // A picture of a draft must not show the note of an isolated run (no key store for drafts).
+    Timer {
+        interval: 50
+        repeat: true
+        running: hook.spec !== null
+        onTriggered: if (Messaging.draftsStatus !== "stored") Messaging.draftsStatus = "stored"
+    }
     // The demo pictures of the website: what each view needs besides opening a dialog. The
     // conversations are the ones of the demo accounts (core/demo.rs: c1 has the pins, files, a
     // voice message and an "@ me", c2 a poll, c4 a thread).
     // Which conversation a view needs when none was chosen.
     readonly property var viewChats: ({ formatBar: "c1", pollCreate: "c2", pinned: "c1", thread: "c4", chatThread: "c4", pollCard: "c2", threadCard: "c4", mentions: "c1",
-        voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1" })
+        voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1", messageList: "c1", messageMenu: "c1", reply: "c1", emoji: "c1", mention: "c1" })
     // The texts of the pictures, per language (the demo data itself is English and German).
     readonly property var shotTexts: ({
         en: { draft: "**Release** moves to <u>Friday</u>, ~~Thursday~~ is out.\n- tag the build\n- {color:green}announce{/color} it",
-              question: "Where do we go for lunch?", answers: ["Soup", "Pizza"], search: "notes" },
+              question: "Where do we go for lunch?", answers: ["Soup", "Pizza"], search: "notes", mention: "Hello @Br" },
         de: { draft: "**Release** wird auf <u>Freitag</u> verschoben, ~~Donnerstag~~ entfällt.\n- Build taggen\n- {color:green}ankündigen{/color}",
-              question: "Wohin gehen wir zum Mittagessen?", answers: ["Suppe", "Pizza"], search: "notes" },
+              question: "Wohin gehen wir zum Mittagessen?", answers: ["Suppe", "Pizza"], search: "notes", mention: "Hallo @Br" },
         fr: { draft: "**Release** passe à <u>vendredi</u>, ~~jeudi~~ est annulé.\n- étiqueter le build\n- {color:green}annoncer{/color}",
-              question: "Où va-t-on déjeuner ?", answers: ["Soupe", "Pizza"], search: "notes" }
+              question: "Où va-t-on déjeuner ?", answers: ["Soupe", "Pizza"], search: "notes", mention: "Salut @Br" }
     })
     readonly property var shot: shotTexts[App.language] || shotTexts.en
     function formatBar() {
@@ -288,7 +343,7 @@ Item {
         id: save
         // A picture of a large file or of a call window needs a moment to load.
         interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callSharing" || hook.spec.view === "callRinging") ? 3500
-            : hook.spec && hook.spec.view === "viewer" ? 3000 : 1200
+            : hook.spec && hook.spec.view === "viewer" ? 6000 : 1200
         onTriggered: {
             if (hook.spec.report) {
                 reporter.run(!hook.spec.view)

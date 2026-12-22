@@ -121,6 +121,14 @@ pub const VIEWS: &[&str] = &[
     "callList",
     "keys",
     "keysVerify",
+    // Pictures of the website.
+    "messageList",
+    "messageMenu",
+    "reply",
+    "emoji",
+    "mention",
+    "calendarAgenda",
+    "settingsCallsEnd",
 ];
 
 /// The longest `--draft` text (a demo picture needs a few lines).
