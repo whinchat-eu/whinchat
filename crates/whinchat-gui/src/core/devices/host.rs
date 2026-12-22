@@ -1112,6 +1112,24 @@ mod tests {
         p.fail_next_open(Slot::Camera, DeviceError::NoDevice);
         assert_eq!(h.scan_start().map(|_| ()), Err(DeviceError::NoDevice));
         assert!(!h.scanning());
+        // A video call whose windows are hidden (camera off while hidden): the camera opens for
+        // the scan in the main window, but none of its pictures goes to the call.
+        h.sync_calls(&[call("a", true)]);
+        h.set_call_window_hidden(true);
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        h.scan_start().unwrap();
+        assert!(h.scanning());
+        for _ in 0..4 {
+            let out = h.pump();
+            assert!(
+                out.camera.is_none(),
+                "a picture of the scan went to the call"
+            );
+            assert!(out.targets.iter().all(|t| !t.camera));
+        }
+        assert!(h.local_video().is_some(), "the scan sees the code");
+        h.scan_stop();
+        assert_eq!(p.open_now(Slot::Camera), 0);
     }
 
     fn call(id: &str, video: bool) -> ActiveCall {

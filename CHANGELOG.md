@@ -652,6 +652,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The camera of a call follows the call window: it stops while no call window is on screen
   (minimised or hidden) and comes back when one is shown; the main window in the tray no longer
   decides it (review F8).
+- Calls: a camera opened for the test of the settings page or for scanning a QR code sends no
+  picture into a video call whose windows are hidden; before, the call got every picture of it.
 - A voice recording pauses (microphone off, recording kept) when its window is minimised or
   hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
   microphone again. A started recording is no longer dropped without a click (review F9).
