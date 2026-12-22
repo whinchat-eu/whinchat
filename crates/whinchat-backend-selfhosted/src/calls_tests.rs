@@ -482,6 +482,78 @@ async fn an_outgoing_call_runs_from_the_join_to_the_hangup() {
         .unwrap_err();
 }
 
+/// Glare with the Talk web UI: it offers on a connection of its own when it joins the call, ends
+/// that one when our offer comes and answers ours under our sid. The caller keeps its sid: the
+/// other side's offer and what belongs to it are dropped, its answer to ours comes through.
+#[tokio::test]
+async fn the_callers_connection_survives_an_offer_of_the_other_side() {
+    let items = |v: Vec<Value>| pull(&Value::Array(v));
+    let both = || roster(&[(ME, "alice", 3), (BOB, "bob", 3)]);
+    let mock = server(
+        vec![
+            idle(),
+            items(vec![both()]).delayed(Duration::from_millis(60)),
+        ],
+        no_rooms(),
+    );
+    let mut fx = start(mock).await;
+    fx.b.conversations(&fx.me, 5).await.unwrap();
+    fx.b.start_call(&fx.me, &conv(), CallKind::Audio)
+        .await
+        .unwrap();
+    fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Offer("v=0 mine".into()))
+        .await
+        .unwrap();
+    fx.call_event(|c| matches!(c, CallEvent::Remote { .. }))
+        .await;
+    until("the offer went out", || fx.posts_to_signaling().len() == 1).await;
+    let sid = fx.posts_to_signaling()[0]["sid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(sid, "sid-bob");
+    fx.mock.routes_clear();
+    fill(
+        &fx.mock,
+        vec![
+            items(vec![
+                // The other side's own connection ("sid-bob"), then its answer to ours.
+                offer_msg(BOB, ME),
+                cand_msg(BOB, ME, "candidate:9 1 UDP 1 192.0.2.9 9 typ host"),
+                resid(answer_msg(BOB, ME), &sid),
+                resid(cand_msg(BOB, ME, CAND), &sid),
+                both(),
+            ]),
+            items(vec![both()]).delayed(Duration::from_millis(150)),
+        ],
+        no_rooms(),
+        ocs("[]"),
+        ocs("null"),
+    );
+    let sig = |s: CallSignal| CallEvent::Signal {
+        call: call(),
+        peer: String::new(),
+        signal: s,
+    };
+    assert_eq!(
+        fx.call_events(2).await,
+        [
+            sig(CallSignal::Answer("v=0 answer".into())),
+            sig(CallSignal::Candidate(CAND.into()))
+        ]
+    );
+    // What we send next stays on our connection.
+    fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Candidate(CAND.into()))
+        .await
+        .unwrap();
+    until("the candidate went out", || {
+        fx.posts_to_signaling().len() == 2
+    })
+    .await;
+    assert_eq!(fx.posts_to_signaling()[1]["sid"], sid.as_str());
+    fx.b.hangup(&fx.me, &call()).await.unwrap();
+}
+
 #[tokio::test]
 async fn video_is_refused_where_the_server_has_no_video() {
     let mock = Mock::http();

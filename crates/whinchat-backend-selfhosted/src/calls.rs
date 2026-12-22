@@ -851,7 +851,10 @@ impl Driver {
         if self.remote.is_none() {
             self.remote = Some(m.from.clone());
         }
-        if matches!(m.kind, MsgKind::Offer(_)) {
+        // The caller offers, so its sid stays: an offer under another one is a connection the
+        // other side opened at the same time (the Talk web UI offers when it joins a call), and
+        // that side answers ours under our sid.
+        if matches!(m.kind, MsgKind::Offer(_)) && !self.outgoing {
             self.sid = (!m.sid.is_empty()).then(|| m.sid.clone());
         } else {
             if self
