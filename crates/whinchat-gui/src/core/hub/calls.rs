@@ -947,6 +947,8 @@ impl Actor {
                 let tell = false;
                 self.step(inner, key, &call, CallInput::Remote(event), tell)
                     .await;
+                // The callee of a one-to-one call is announced before its joining answers it.
+                self.open_known_peers(inner, key, &call).await;
             }
             CallEvent::Signal { call, peer, signal } => {
                 self.signal(inner, key, &call, &peer, signal).await;
@@ -989,15 +991,7 @@ impl Actor {
                 if state_of(inner, key, &call).is_some_and(CallState::has_media) {
                     self.make_offer(&ck).await;
                 }
-                // Participants announced before the call had media get their session now.
-                let known: Vec<String> = lock(&inner.calls.book)
-                    .get(key, &call)
-                    .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
-                if state_of(inner, key, &call).is_some_and(CallState::has_media) {
-                    for id in known {
-                        self.open_peer(inner, key, &call, &id).await;
-                    }
-                }
+                self.open_known_peers(inner, key, &call).await;
             }
             CallEvent::Security { call, security } => {
                 if let Some(r) = lock(&inner.calls.book).get_mut(key, &call) {
@@ -1569,6 +1563,20 @@ impl Actor {
             return false;
         }
         true
+    }
+
+    /// Participants announced before the call had media get their session now (`open_peer`
+    /// skips the ones that have one).
+    async fn open_known_peers(&mut self, inner: &Arc<Inner>, key: &str, call: &CallId) {
+        if !state_of(inner, key, call).is_some_and(CallState::has_media) {
+            return;
+        }
+        let known: Vec<String> = lock(&inner.calls.book)
+            .get(key, call)
+            .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
+        for id in known {
+            self.open_peer(inner, key, call, &id).await;
+        }
     }
 
     /// Opens the session that receives one participant of a call through a media server (the
