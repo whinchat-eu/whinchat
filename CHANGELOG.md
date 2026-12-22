@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packet loss, reordering, delay and blackholes (made in the pump's socket layer, no root), and
   after the media process of one side was killed. `scripts/matrix-instance.sh` can hand out a TURN
   server (`MATRIX_TURN_URIS`, `MATRIX_TURN_SECRET`). `docs/calls.md`, "End-to-end tests".
+  "Hide my IP address" is tested with TURN over UDP, TCP and TLS (coturn with a certificate of an
+  authority made for the run); `CALL_CAPTURE=1` runs everything in a network namespace of its own
+  and proves with a packet capture per test that no packet of a hidden call went anywhere but the
+  TURN server.
 
 - Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
   conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
@@ -412,6 +416,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
+  allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
+  TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 
 - Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.

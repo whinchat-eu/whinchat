@@ -181,8 +181,10 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
   is proven); what arrives at the other side's speaker is measured: the share of the energy that
   is the tone, the level, and how much of the expected audio came.
 * Cases: a direct call with the tone both ways and a hangup (both sides log `Ended(Hangup)`, no
-  device and no socket left); "hide my IP address" (every datagram goes to the TURN server, none to
-  the peer, `route` is `Relayed`); 5 % and 20 % loss, reordering, a delay, a blackhole of 3 s;
+  device and no socket left); "hide my IP address" with the TURN server reached over UDP, over TCP
+  and over TLS (`turns:`, a certificate of an authority made for the run, added to both sides as a
+  person adds their own; verified as every other connection), one test each: every datagram or
+  connection goes to the TURN server, none to the peer, `route` is `Relayed`; 5 % and 20 % loss, reordering, a delay, a blackhole of 3 s;
   blackholes of 10 s and 20 s; a media process killed with SIGKILL (the call ends as
   `Failed(Media)` on that side, the other side as `Hangup`, the next call starts a new process).
   The bad network is a wrapper of the pump's datagram sockets (`Dialer`), so no root and no `tc`.
@@ -190,6 +192,17 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
   (`scripts/talk-instance.sh`; it downloads the Talk app from the Nextcloud app store) and runs a
   Talk one-to-one call through internal signalling (polling). Group calls with a signalling
   server need extra containers and are not covered.
+
+`CALL_CAPTURE=1 sh scripts/call-integration.sh` (podman only) proves the "hide my IP address"
+cases with a real packet capture. The script builds first, then runs itself again in a network
+namespace of its own (`podman unshare unshare -n`: owned by podman's user namespace, only a
+loopback, so every packet in it belongs to the run, and no root is needed). coturn and Synapse
+join it with `--network host`; tcpdump (image `docker.io/nicolaka/netshoot`, `CAPTURE_IMAGE`)
+captures the headers of every packet on it, one capture per test. After each test a summary
+counts the packets by port: signalling to Synapse, a client and a TURN listener (UDP, TCP, TLS),
+coturn's relay ports among themselves, and anything else. A "hide my IP address" test whose
+capture has one packet of the last kind fails the run. Not with `CALL_TALK` (the namespace has
+no network for the app store).
 
 The script is not part of the blocking CI: the core needs the Qt build (about 3 minutes of
 compile for the test binary on a warm cache) plus two images.

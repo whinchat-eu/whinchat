@@ -244,13 +244,19 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
 
 /// The candidate line of a relayed address. The base address (`raddr`) is never given: it would
 /// tell the peer which address this device has, which "hide my IP address" must not.
+///
+/// The priority prefers a relay reached over UDP, then TCP, then TLS (RFC 8445 5.1.2.1: the local
+/// preference): a stream adds latency and stalls on a lost segment, so it is the fallback.
 #[must_use]
-pub fn relay_candidate(relayed: SocketAddr, foundation: u32) -> String {
-    let (unspecified, priority) = if relayed.is_ipv4() {
-        ("0.0.0.0", 16_777_215u32)
-    } else {
-        ("::", 16_777_215u32)
+pub fn relay_candidate(relayed: SocketAddr, foundation: u32, wire: Wire) -> String {
+    let unspecified = if relayed.is_ipv4() { "0.0.0.0" } else { "::" };
+    let rank = match wire {
+        Wire::Udp => 0,
+        Wire::Tcp => 1,
+        Wire::Tls => 2,
     };
+    // Type preference 0 (relayed), local preference 65535 - rank, component 1.
+    let priority = ((65_535u32 - rank) << 8) + 255;
     format!(
         "candidate:{foundation} 1 udp {priority} {} {} typ relay raddr {unspecified} rport 0",
         relayed.ip(),

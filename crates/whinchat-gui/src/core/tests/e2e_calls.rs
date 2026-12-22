@@ -41,8 +41,12 @@ struct Instance {
     url: String,
     ca: Vec<u8>,
     users: HashMap<String, (String, String)>,
-    /// The port of the coturn that Synapse hands out (what is not it is "the peer").
+    /// The port of the coturn that Synapse hands out (what is not it is "the peer"): UDP and
+    /// TCP; and its TLS port (`turns:`), with the file of the authority that signed its
+    /// certificate.
     turn_port: u16,
+    turn_tls_port: u16,
+    turn_ca: PathBuf,
 }
 
 /// Whether a missing instance fails the test (the script sets this) or skips it.
@@ -83,15 +87,14 @@ fn instance_from_env() -> Option<Instance> {
             Some((u.to_string(), ((*user).to_string(), (*pw).to_string())))
         })
         .collect::<Option<_>>()?;
-    let turn_port = std::env::var("WHINCHAT_CALL_TURN_PORT")
-        .ok()?
-        .parse()
-        .ok()?;
+    let port = |name| std::env::var(name).ok()?.parse().ok();
     Some(Instance {
         url: (*vars.get("WHINCHAT_MATRIX_URL")?).to_string(),
         ca: std::fs::read(vars.get("WHINCHAT_MATRIX_CA")?).ok()?,
         users,
-        turn_port,
+        turn_port: port("WHINCHAT_CALL_TURN_PORT")?,
+        turn_tls_port: port("WHINCHAT_CALL_TURN_TLS_PORT")?,
+        turn_ca: std::env::var_os("WHINCHAT_CALL_TURN_CA")?.into(),
     })
 }
 
@@ -214,6 +217,10 @@ struct Wire {
     black: AtomicBool,
     rng: AtomicU64,
     turn_port: u16,
+    turn_tls_port: u16,
+    /// The one way to the TURN server this side may use; the others are refused at once (the
+    /// server names all three, so each test picks one).
+    only: Way,
     /// Datagrams sent to the TURN server, to anything else (the peer), and dropped on purpose.
     to_turn: AtomicU64,
     to_peer: AtomicU64,
@@ -221,22 +228,40 @@ struct Wire {
     /// Datagram sockets that are open now.
     open: AtomicUsize,
     opened: AtomicUsize,
+    /// Connections made to the TURN server's TCP or TLS port, and connections refused (another
+    /// way than `only`, or anything that is not the TURN server).
+    tcp_to_turn: AtomicU64,
+    tcp_refused: AtomicU64,
+    tcp_other: AtomicU64,
+}
+
+/// How a side reaches the TURN server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Udp,
+    Tcp,
+    Tls,
 }
 
 impl Wire {
-    fn new(turn_port: u16, seed: u64) -> Arc<Self> {
+    fn new(turn: (u16, u16), only: Way, seed: u64) -> Arc<Self> {
         Arc::new(Self {
             loss: AtomicU32::new(0),
             reorder: AtomicU32::new(0),
             delay_ms: AtomicU32::new(0),
             black: AtomicBool::new(false),
             rng: AtomicU64::new(seed | 1),
-            turn_port,
+            turn_port: turn.0,
+            turn_tls_port: turn.1,
+            only,
             to_turn: AtomicU64::new(0),
             to_peer: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             open: AtomicUsize::new(0),
             opened: AtomicUsize::new(0),
+            tcp_to_turn: AtomicU64::new(0),
+            tcp_refused: AtomicU64::new(0),
+            tcp_other: AtomicU64::new(0),
         })
     }
 
@@ -356,6 +381,10 @@ impl Dialer for BadDialer {
 
     fn udp_socket(&self, _toward: IpAddr) -> BoxFut<'_, io::Result<Arc<dyn Datagram>>> {
         Box::pin(async move {
+            // A side that reaches the TURN server over a stream has no datagram socket at all.
+            if self.wire.only != Way::Udp {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let sock = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
             self.wire.open.fetch_add(1, Ordering::SeqCst);
             self.wire.opened.fetch_add(1, Ordering::SeqCst);
@@ -366,8 +395,24 @@ impl Dialer for BadDialer {
         })
     }
 
-    fn tcp(&self, addr: SocketAddr) -> BoxFut<'_, io::Result<Box<dyn Stream>>> {
-        SystemDialer.tcp(addr)
+    fn tcp(&self, named: SocketAddr) -> BoxFut<'_, io::Result<Box<dyn Stream>>> {
+        Box::pin(async move {
+            let w = &self.wire;
+            let way = if named.port() == w.turn_port {
+                Way::Tcp
+            } else if named.port() == w.turn_tls_port {
+                Way::Tls
+            } else {
+                w.tcp_other.fetch_add(1, Ordering::Relaxed);
+                return Err(io::ErrorKind::PermissionDenied.into());
+            };
+            if named.ip() != FAKE_IP || way != w.only {
+                w.tcp_refused.fetch_add(1, Ordering::Relaxed);
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            w.tcp_to_turn.fetch_add(1, Ordering::Relaxed);
+            SystemDialer.tcp(SocketAddr::new(REAL_IP, named.port())).await
+        })
     }
 
     fn tls<'a>(
@@ -442,7 +487,8 @@ fn start_side(
     user: &str,
     exe: &Path,
     seed: u64,
-    turn_port: u16,
+    turn: (u16, u16),
+    only: Way,
     backends: impl FnOnce(&mut CoreConfig, &Path),
 ) -> Side {
     let dir = temp_dir(name);
@@ -452,7 +498,7 @@ fn start_side(
     std::os::unix::fs::symlink(exe, &own_exe).unwrap();
     let devices = Arc::new(SyntheticDevices::new());
     let probe = devices.probe();
-    let wire = Wire::new(turn_port, seed);
+    let wire = Wire::new(turn, only, seed);
     let fake = FakeFactory::new(&[]);
     let h = {
         let (wire, run_exe) = (wire.clone(), own_exe.clone());
@@ -483,9 +529,10 @@ fn start_side(
 }
 
 /// A core with the real Matrix backend.
-fn matrix_side(name: &str, i: &Instance, user: &str, exe: &Path, seed: u64) -> Side {
+fn matrix_side(name: &str, i: &Instance, user: &str, exe: &Path, seed: u64, only: Way) -> Side {
     let ca = i.ca.clone();
-    start_side(name, user, exe, seed, i.turn_port, move |config, dir| {
+    let turn = (i.turn_port, i.turn_tls_port);
+    start_side(name, user, exe, seed, turn, only, move |config, dir| {
         let matrix = Arc::new(TestFactory::new(dir.join("matrix"), Some(&ca)).unwrap());
         config.factories = vec![matrix.clone()];
         config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
@@ -514,6 +561,11 @@ async fn sign_in(side: &mut Side, i: &Instance) {
 }
 
 async fn rig(name: &str, i: &Instance, hide_ip: bool) -> Option<Rig> {
+    rig_over(name, i, hide_ip, Way::Udp).await
+}
+
+/// Two sides that reach the TURN server only over `only`.
+async fn rig_over(name: &str, i: &Instance, hide_ip: bool, only: Way) -> Option<Rig> {
     let Some(exe) = media_exe() else {
         assert!(
             !required(),
@@ -526,8 +578,18 @@ async fn rig(name: &str, i: &Instance, hide_ip: bool) -> Option<Rig> {
     };
     let room = i.room_of_two().await;
     let seed = u64::from(std::process::id()) << 20;
-    let mut a = matrix_side(&format!("{name}-a"), i, "alice", &exe, seed + 1);
-    let mut b = matrix_side(&format!("{name}-b"), i, "bob", &exe, seed + 2);
+    let mut a = matrix_side(&format!("{name}-a"), i, "alice", &exe, seed + 1, only);
+    let mut b = matrix_side(&format!("{name}-b"), i, "bob", &exe, seed + 2, only);
+    // The authority of coturn's certificate, as a person adds their own (network settings): the
+    // `turns:` connection is verified as every other, against it and the system's.
+    whinchat_tls::netconf::set_extra_roots(Vec::new());
+    for s in [&a, &b] {
+        s.h.send(Command::AddCaFile(i.turn_ca.display().to_string()));
+    }
+    within(10, "the own authority", || {
+        !whinchat_tls::netconf::extra_roots().is_empty()
+    })
+    .await;
     sign_in(&mut a, i).await;
     sign_in(&mut b, i).await;
     for s in [&a, &b] {
@@ -874,8 +936,59 @@ async fn with_hide_my_address_all_media_goes_through_the_relay() {
             "{}",
             side.user
         );
+        // The streams to the TURN server were refused here (this test is the UDP one).
+        assert_eq!(side.wire.tcp_to_turn.load(Ordering::Relaxed), 0);
+        assert_eq!(side.wire.tcp_other.load(Ordering::Relaxed), 0);
     }
     r.hang_up().await;
+}
+
+/// "Hide my IP address" on both sides, the TURN server reached over a stream only (`way`, TCP or
+/// TLS; no datagram socket is opened at all): the tone both ways, both routes relayed, and no
+/// connection to anything but the TURN server's port. `scripts/call-integration.sh` with
+/// `CALL_CAPTURE=1` proves the same with a packet capture.
+async fn hidden_over_a_stream(name: &str, way: Way) {
+    let i = instance!();
+    logs();
+    let Some(r) = rig_over(name, &i, true, way).await else {
+        return;
+    };
+    r.connect().await;
+    assert_tones(&tone_both_ways(&r).await);
+    for side in [&r.a, &r.b] {
+        let row = side.calls(&r.room).remove(0);
+        let w = &side.wire;
+        eprintln!(
+            "{}: route {:?}, datagram sockets {}, streams to the TURN server {}, refused {}, \
+             to anything else {}",
+            side.user,
+            row.route,
+            w.opened.load(Ordering::SeqCst),
+            w.tcp_to_turn.load(Ordering::Relaxed),
+            w.tcp_refused.load(Ordering::Relaxed),
+            w.tcp_other.load(Ordering::Relaxed),
+        );
+        assert!(row.hide_ip, "{}", side.user);
+        assert_eq!(row.route, CallRoute::Relayed, "{}", side.user);
+        assert!(!row.direct_path);
+        assert_eq!(w.opened.load(Ordering::SeqCst), 0, "{}", side.user);
+        assert_eq!(w.to_peer.load(Ordering::Relaxed), 0, "{}", side.user);
+        assert_eq!(w.tcp_other.load(Ordering::Relaxed), 0, "{}", side.user);
+        assert!(w.tcp_to_turn.load(Ordering::Relaxed) >= 1, "{}", side.user);
+    }
+    r.hang_up().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn with_hide_my_address_over_turn_tcp_all_media_goes_through_the_relay() {
+    hidden_over_a_stream("e2e-hidden-tcp", Way::Tcp).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn with_hide_my_address_over_turn_tls_all_media_goes_through_the_relay() {
+    hidden_over_a_stream("e2e-hidden-tls", Way::Tls).await;
 }
 
 /// Measures the tone at `b` for a window and prints it with the number of datagrams dropped.
@@ -1104,7 +1217,7 @@ async fn talk_rig(name: &str, ti: &super::talk::Instance) -> Option<Rig> {
     let ca = ti.ca.clone();
     let make = |n: &str, user: &str, seed: u64| {
         let ca = ca.clone();
-        start_side(n, user, &exe, seed, 0, move |config, dir| {
+        start_side(n, user, &exe, seed, (0, 0), Way::Udp, move |config, dir| {
             let talk = Arc::new(
                 whinchat_backend_selfhosted::test_support::TestFactory::new(
                     dir.join("talk"),
