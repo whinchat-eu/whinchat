@@ -801,14 +801,10 @@ fn local_signals_that_do_not_fit_are_errors() {
         c.local_signal(&id, &CallSignal::Offer(OFFER.into()), NOW)
             .is_err()
     );
-    // A video call is not offered.
-    assert_eq!(
-        Calls::default()
-            .start(ROOM, PEER, "Bob", CallKind::Video, NOW)
-            .unwrap_err()
-            .kind(),
-        ErrorKind::Unsupported
-    );
+    // A video call is made like a voice call; the offer says it is one.
+    let mut v = Calls::default();
+    let info = v.start(ROOM, PEER, "Bob", CallKind::Video, NOW).unwrap();
+    assert_eq!(info.kind, CallKind::Video);
 }
 
 #[test]

@@ -57,9 +57,11 @@ const MAX_EARLY: usize = 64;
 const MAX_RTC_ROOMS: usize = 256;
 const MAX_RTC_USERS: usize = 64;
 
-/// Whether the media engine behind this backend can carry video. The engine that exists
-/// (`whinchat-media`) has no video codec for a real peer yet, so no video call is offered.
-pub const VIDEO: bool = false;
+/// Whether the media engine behind this backend can carry video: VP8 in `whinchat-media`
+/// (`docs/video-codec.md`). Only from the start of a call: `m.call.negotiate` carries ICE restarts
+/// here, not a new video section, so an audio call cannot become a video call. The camera goes off and on by stopping the track, and a
+/// shared screen replaces the camera's picture on the same track (no new offer either).
+pub const VIDEO: bool = true;
 
 /// Event types of this module (others are not calls).
 #[must_use]

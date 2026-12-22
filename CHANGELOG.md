@@ -30,7 +30,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SearchConversations` and the response `ConversationPage` appended (version 8 stays).
   `docs/conversations.md`.
 
+- Calls: interop tests against real web clients on this machine, `scripts/interop-integration.sh`: Element Web (its one-to-one calls) and the Talk web UI, each in a headless Chromium in a container with synthetic media only, call a core of the end-to-end tests; sound and VP8 pictures are measured both ways (`docs/calls.md`, "Interop with web clients"). The call test scripts give Talk the local coturn as STUN and TURN server instead of its public default.
 - Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
+- Video calls (`docs/video-codec.md`, `docs/calls-architecture.md` section 7): VP8 in the sandboxed
+  media process, encoded with `vp8-encoder` and decoded with `fabric_vp8` (both pure Rust; the
+  decoder has no `unsafe`), no new system package. Every frame from the network is checked for
+  size, rate and picture size before it is decoded; a frame that cannot be used asks the peer for
+  a keyframe (PLI or FIR, both ways). The bandwidth estimate (TWCC) sets the video rate after the
+  audio's share, the picture gets smaller on a slow line and video stops before the voice does.
+  Talk and Matrix offer video calls and screen sharing (`call_video`, `call_screen_share`); video
+  is chosen when the call starts (no renegotiation), the camera goes off and on in the call (the
+  peer keeps a black picture), and a shared screen replaces the camera on the video track. A voice
+  call shows no camera or share button. The Flatpak has no camera access (no `--device=all`, the
+  camera portal is not built). Fuzz target `media_video`. The media pipe writes sound and pictures
+  as one block of bytes (the same bytes on the pipe as before, so no protocol change; a 320 × 180
+  picture costs 0.6 ms instead of 10 ms in a debug build), and debug builds optimise the denoiser
+  and its FFTs, which held up every datagram of a call in the integration test.
+
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 - Calls: a changed network (another Wi-Fi, a cable, a VPN up or down) and a wake-up from standby restart ICE at once instead of after the 8 s outage timer; bursts of changes are one restart. The watcher reads the kernel's address and route tables under `/proc` while a call runs (no privilege, no bus). Matrix calls can now restart too: the new offer and its answer travel as `m.call.negotiate`.
 
@@ -441,6 +457,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
   allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
   TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
+- Talk calls placed by Whinchat to the Talk web client connect: our ICE candidates named the media section "0", but our offers name their sections at random, and the browser refused the candidates. They now name the section of our own offer or answer (internal signaling and the signaling server). Found by the interop tests.
+- Calls with Element Web: Element now plays what Whinchat sends. The answer of the media program named its streams with the ids of the caller's own streams, so Element took them for its own and dropped them (no sound from Whinchat). The answer names its own streams now, and our offers put sound and pictures into one stream. Found by the interop tests (`docs/calls.md`, "Interop with web clients").
+
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 - A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
 

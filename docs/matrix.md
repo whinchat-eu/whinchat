@@ -102,8 +102,13 @@ and the unstable spelling and sent with the unstable one. Details and limits in
 A call between two people uses the Matrix VoIP events of version 1 (`m.call.invite`,
 `m.call.answer`, `m.call.candidates`, `m.call.hangup`, `m.call.reject`, `m.call.select_answer`,
 `m.call.negotiate`). The backend carries the signalling only; the media runs in `whinchat-media`
-(`docs/calls-architecture.md`). Capabilities: `call_audio` and `call_reoffer` (`call_video`,
-`call_screen_share` and `call_group` are off), `call_security` is `TransportOnly`.
+(`docs/calls-architecture.md`). Capabilities: `call_audio`, `call_video`, `call_screen_share` and
+`call_reoffer` (`call_group` is off), `call_security` is `TransportOnly`. Video is VP8
+(`docs/video-codec.md`) and only from the start of a call: the offer of a video call has the
+video section; an audio call does not get one later (a `negotiate` carries ICE restarts, not a new
+video section). The camera goes off and on in the call by stopping the track (the peer keeps a
+black picture), and a shared screen replaces the camera's picture on the same track; neither needs
+a new offer.
 
 **ICE restart** (`call_reoffer`): the specification names `m.call.negotiate` for "media pause,
 hold/resume, ICE restarts and voice/video call up/downgrading", sent by either party once the call

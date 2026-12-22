@@ -1,0 +1,8 @@
+# The headless browser of the interop tests (scripts/interop-integration.sh): Debian's Chromium,
+# its ChromeDriver and Selenium, nothing else. Built locally from the Debian image of docker.io.
+FROM docker.io/library/debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    chromium chromium-driver python3 python3-selenium libnss3-tools fonts-dejavu-core ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -u 1000 web
+USER web

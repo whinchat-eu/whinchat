@@ -389,6 +389,7 @@ pub(crate) async fn enter(
         flags: HashMap::new(),
         peers: BTreeSet::new(),
         sids: HashMap::new(),
+        mids: HashMap::new(),
         asked: HashMap::new(),
         queued: Vec::new(),
         accepted: false,
@@ -426,6 +427,9 @@ struct Driver {
     peers: BTreeSet<String>,
     /// The connection id of each session's offer (`""` is ours).
     sids: HashMap<String, String>,
+    /// The first media section of our last SDP on each connection (keys as in `sids`), which
+    /// our candidates name.
+    mids: HashMap<String, String>,
     /// Participants whose offer was asked for and has not come yet.
     asked: HashMap<String, Instant>,
     /// Signals of the published session held back until the other side of a one-to-one call
@@ -528,6 +532,7 @@ impl Driver {
         for p in gone {
             self.peers.remove(&p);
             self.sids.remove(&p);
+            self.mids.remove(&p);
             self.asked.remove(&p);
             self.emit(CallEvent::PeerLeft {
                 call: self.call.clone(),
@@ -587,6 +592,14 @@ impl Driver {
         Ok(())
     }
 
+    /// The mid our candidates on connection `key` name, after our SDP in `signal`, if any.
+    fn mid(&mut self, key: String, signal: &CallSignal) -> String {
+        if let CallSignal::Offer(sdp) | CallSignal::Answer(sdp) = signal {
+            self.mids.insert(key.clone(), callwire::mid_of(sdp));
+        }
+        self.mids.get(&key).cloned().unwrap_or_else(|| "0".into())
+    }
+
     async fn publish(&mut self, ws: &mut Ws, signal: &CallSignal) -> Result<()> {
         let sid = self
             .sids
@@ -594,7 +607,8 @@ impl Driver {
             .or_insert_with(|| callwire::new_sid(Inner::next_nonce()))
             .clone();
         let to = self.own_sig.clone();
-        match callwire::message_data(&to, &sid, signal) {
+        let mid = self.mid(String::new(), signal);
+        match callwire::message_data(&to, &sid, signal, &mid) {
             Some(data) => self.send_data(ws, &to, &data).await,
             None => Ok(()),
         }
@@ -617,7 +631,8 @@ impl Driver {
             .cloned()
             .filter(|_| self.peers.contains(&peer))
         {
-            match callwire::message_data(&peer, &sid, &signal) {
+            let mid = self.mid(peer.clone(), &signal);
+            match callwire::message_data(&peer, &sid, &signal, &mid) {
                 Some(data) => self.send_data(ws, &peer, &data).await,
                 None => Ok(()),
             }

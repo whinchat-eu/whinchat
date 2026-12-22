@@ -640,6 +640,17 @@ impl Drop for Side {
 }
 
 impl Side {
+    /// What this side's speaker plays while `secs` pass (see [`Rig::hear`]).
+    async fn hear(&self, secs: f64) -> Heard {
+        let probe = &self.probe;
+        let before = probe.written();
+        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+        let n = usize::try_from(probe.written() - before).unwrap();
+        let played = probe.played();
+        let take = n.min(played.len());
+        Heard::of(&played[played.len() - take..], secs)
+    }
+
     fn calls(&self, room: &str) -> Vec<CallRow> {
         self.h
             .core
@@ -693,10 +704,15 @@ impl Rig {
 
     /// `a` calls `b`; `b` accepts; both are `Active` (or the test fails).
     async fn connect(&self) {
+        self.connect_as(CallKind::Audio).await;
+    }
+
+    /// The same as a voice or a video call.
+    async fn connect_as(&self, kind: CallKind) {
         self.a.command(CallCommand::Start {
             account: self.a.account.clone(),
             conversation: self.room.clone(),
-            kind: CallKind::Audio,
+            kind,
         });
         within(30, "b rings", || {
             self.b.state(&self.room) == Some(CallState::Ringing)
@@ -704,7 +720,7 @@ impl Rig {
         .await;
         let ring = self.b.calls(&self.room).remove(0);
         assert_eq!(ring.direction, CallDirection::Incoming);
-        assert_eq!(ring.kind, CallKind::Audio);
+        assert_eq!(ring.kind, kind);
         // Nothing that listens or films opens for a call that only rings (the speaker plays the
         // ring tone).
         for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
@@ -713,7 +729,7 @@ impl Rig {
         self.b.command(CallCommand::Accept {
             account: self.b.account.clone(),
             call: ring.call,
-            kind: CallKind::Audio,
+            kind,
         });
         let started = Instant::now();
         let end = started + Duration::from_secs(40);
@@ -740,13 +756,7 @@ impl Rig {
     /// What `listener` hears while `secs` pass: the share of the energy that is the 440 Hz tone
     /// (1.0 is a pure tone, 0 is silence or noise), the level, and the samples that came.
     async fn hear(&self, listener: &Side, secs: f64) -> Heard {
-        let probe = &listener.probe;
-        let before = probe.written();
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        let n = usize::try_from(probe.written() - before).unwrap();
-        let played = probe.played();
-        let take = n.min(played.len());
-        Heard::of(&played[played.len() - take..], secs)
+        listener.hear(secs).await
     }
 
     /// Ends the call from `a` and checks that both sides end with a hangup and hold nothing.
@@ -922,6 +932,54 @@ async fn a_matrix_call_carries_a_tone_both_ways_over_a_direct_route() {
             side.user
         );
     }
+    r.hang_up().await;
+}
+
+/// A video call through the homeserver's signalling and, with "hide my IP address", through
+/// coturn: the synthetic cameras' pictures (VP8 in each side's sandboxed media process) arrive on
+/// the other side, the tone goes both ways next to them, and the camera closes with the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_matrix_video_call_carries_pictures_both_ways_through_the_relay() {
+    let i = instance!();
+    logs();
+    let Some(r) = rig("e2e-video", &i, true).await else {
+        return;
+    };
+    r.connect_as(CallKind::Video).await;
+    let ids = (
+        r.a.calls(&r.room).remove(0).call,
+        r.b.calls(&r.room).remove(0).call,
+    );
+    within(30, "pictures both ways", || {
+        !r.a.h.core.call_frame_url(&r.a.account, &ids.0).is_empty()
+            && !r.b.h.core.call_frame_url(&r.b.account, &ids.1).is_empty()
+    })
+    .await;
+    for side in [&r.a, &r.b] {
+        let row = side.calls(&r.room).remove(0);
+        assert_eq!(row.kind, CallKind::Video, "{}", side.user);
+        assert_eq!(row.route, CallRoute::Relayed, "{}", side.user);
+        assert_eq!(side.probe.open_now(Slot::Camera), 1, "{}", side.user);
+        assert_eq!(
+            side.wire.to_peer.load(Ordering::Relaxed),
+            0,
+            "{}: a datagram straight to the peer",
+            side.user
+        );
+    }
+    assert_tones(&tone_both_ways(&r).await);
+    // The pictures keep coming both ways: a new one replaces the one seen above (the test pattern
+    // moves with every frame).
+    let first = (
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0),
+        r.b.h.core.call_frame_url(&r.b.account, &ids.1),
+    );
+    within(10, "a newer picture on both sides", || {
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0) != first.0
+            && r.b.h.core.call_frame_url(&r.b.account, &ids.1) != first.1
+    })
+    .await;
     r.hang_up().await;
 }
 
@@ -1277,6 +1335,31 @@ async fn a_killed_media_process_ends_the_call_with_a_reason_and_leaks_nothing() 
 
 // ---- Nextcloud Talk ----
 
+/// A core with the real Talk backend (not signed in yet).
+fn talk_side(
+    name: &str,
+    ti: &super::talk::Instance,
+    user: &str,
+    exe: &Path,
+    seed: u64,
+    turn: (u16, u16),
+) -> Side {
+    let ca = ti.ca.clone();
+    start_side(name, user, exe, seed, turn, Way::Udp, move |config, dir| {
+        let talk = Arc::new(
+            whinchat_backend_selfhosted::test_support::TestFactory::new(
+                dir.join("talk"),
+                Some(&ca),
+            )
+            .unwrap(),
+        );
+        config.factories = vec![talk.clone()];
+        config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
+            (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
+        }));
+    })
+}
+
 /// Two cores with the real Talk backend, signed in as alice and bob to the local Nextcloud
 /// (`scripts/talk-instance.sh`, with the Talk app installed from the app store),
 /// and the one-to-one conversation of the two. The signalling is Talk's internal one (polling): the
@@ -1290,25 +1373,8 @@ async fn talk_rig(name: &str, ti: &super::talk::Instance) -> Option<Rig> {
         return None;
     };
     let seed = u64::from(std::process::id()) << 20;
-    let ca = ti.ca.clone();
-    let make = |n: &str, user: &str, seed: u64| {
-        let ca = ca.clone();
-        start_side(n, user, &exe, seed, (0, 0), Way::Udp, move |config, dir| {
-            let talk = Arc::new(
-                whinchat_backend_selfhosted::test_support::TestFactory::new(
-                    dir.join("talk"),
-                    Some(&ca),
-                )
-                .unwrap(),
-            );
-            config.factories = vec![talk.clone()];
-            config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
-                (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
-            }));
-        })
-    };
-    let mut a = make(&format!("{name}-a"), "alice", seed + 1);
-    let mut b = make(&format!("{name}-b"), "bob", seed + 2);
+    let mut a = talk_side(&format!("{name}-a"), ti, "alice", &exe, seed + 1, (0, 0));
+    let mut b = talk_side(&format!("{name}-b"), ti, "bob", &exe, seed + 2, (0, 0));
     a.account = super::talk::sign_in_talk(&a.h, ti, "alice").await;
     // The conversation of the two: the direct one in both lists, with the same token.
     let direct = |s: &Side| {
@@ -1402,3 +1468,6 @@ async fn a_talk_call_carries_a_tone_both_ways_through_internal_signaling() {
     }
     r.hang_up().await;
 }
+
+// After the helpers and the macro above, which it uses.
+mod interop;

@@ -70,6 +70,10 @@ struct Side {
     relay: Option<(SocketId, SocketAddr)>,
     sdps: Vec<(SdpKind, String)>,
     candidates: Vec<String>,
+    /// The pictures that came out of this side: (when, width, height, mean luma).
+    pictures: Vec<(Instant, u16, u16, u8)>,
+    /// What this side sends as video: track, width, height (a camera, a screen, both).
+    feeds: Vec<(Track, u16, u16)>,
 }
 
 struct Harness {
@@ -93,6 +97,14 @@ struct Harness {
     lost_to_nowhere: usize,
     /// A man in the middle of the signalling: rewrites every SDP on its way (`kind`, text).
     tamper: Option<fn(SdpKind, &str) -> String>,
+    next_video: Instant,
+    video_count: u32,
+    /// A bottleneck in each direction: bits a second, with a queue of at most 200 ms (a packet
+    /// that would wait longer is dropped).
+    capacity_bps: Option<u64>,
+    link_free: [Instant; 2],
+    /// Chance that a packet is lost, per packet, applied only to video (long) packets.
+    video_loss: f64,
 }
 
 fn side(ip: [u8; 4]) -> Side {
@@ -111,6 +123,8 @@ fn side(ip: [u8; 4]) -> Side {
         relay: None,
         sdps: Vec::new(),
         candidates: Vec::new(),
+        pictures: Vec::new(),
+        feeds: Vec::new(),
     }
 }
 
@@ -155,6 +169,11 @@ impl Harness {
             next_frame: now,
             lost_to_nowhere: 0,
             tamper: None,
+            next_video: now,
+            video_count: 0,
+            capacity_bps: None,
+            link_free: [now; 2],
+            video_loss: 0.0,
         }
     }
 
@@ -254,8 +273,8 @@ impl Harness {
                 }
                 Event::State { state, .. } => self.sides[who].states.push(state),
                 Event::Security { security, .. } => self.sides[who].security = Some(security),
-                Event::Frame { frame, .. } => {
-                    if let FrameData::Audio { pcm } = frame.data {
+                Event::Frame { frame, .. } => match frame.data {
+                    FrameData::Audio { pcm } => {
                         self.sides[who].got.extend(
                             pcm.as_chunks::<2>()
                                 .0
@@ -263,7 +282,20 @@ impl Harness {
                                 .map(|b| i16::from_le_bytes(*b)),
                         );
                     }
-                }
+                    FrameData::Video {
+                        width,
+                        height,
+                        i420,
+                    } => {
+                        assert_eq!(frame.track, Track::Camera);
+                        let luma = usize::from(width) * usize::from(height);
+                        let mean =
+                            i420[..luma].iter().map(|&v| u64::from(v)).sum::<u64>() / luma as u64;
+                        self.sides[who]
+                            .pictures
+                            .push((self.now, width, height, mean as u8));
+                    }
+                },
                 Event::Stats { stats, .. } => self.sides[who].stats = Some(stats),
                 Event::Error { error, .. } => self.sides[who].errors.push(error),
                 Event::Ready { .. } => {}
@@ -278,12 +310,25 @@ impl Harness {
         if self.rng.chance(self.loss) {
             return;
         }
+        // RTP of video is the long packets; audio stays under 300 bytes.
+        if data.len() > 400 && self.rng.chance(self.video_loss) {
+            return;
+        }
         let Some(&(dest, socket)) = self.addrs.get(&to) else {
             self.lost_to_nowhere += 1;
             return;
         };
         let _ = who;
         let mut at = self.now + Duration::from_millis(20);
+        if let Some(cap) = self.capacity_bps {
+            let start = self.link_free[dest].max(self.now);
+            if start > self.now + Duration::from_millis(200) {
+                return;
+            }
+            let wire = Duration::from_secs_f64((data.len() as f64 + 28.0) * 8.0 / cap as f64);
+            self.link_free[dest] = start + wire;
+            at = self.link_free[dest] + Duration::from_millis(20);
+        }
         if self.rng.chance(self.reorder) {
             at += Duration::from_millis(40);
         }
@@ -361,7 +406,40 @@ impl Harness {
                 }
                 self.next_frame += Duration::from_millis(20);
             }
+            while self.next_video <= self.now {
+                let n = self.video_count;
+                for who in 0..2 {
+                    for (track, w, h) in self.sides[who].feeds.clone() {
+                        let pts_us = (self.next_video - self.t0).as_micros() as u64;
+                        self.cmd(
+                            who,
+                            Command::Frame {
+                                session: S,
+                                frame: MediaFrame {
+                                    track,
+                                    pts_us,
+                                    data: FrameData::Video {
+                                        width: w,
+                                        height: h,
+                                        i420: picture(w, h, n, who),
+                                    },
+                                },
+                            },
+                        );
+                    }
+                }
+                self.video_count += 1;
+                self.next_video += Duration::from_millis(40);
+            }
         }
+    }
+
+    fn video(&self, who: usize) -> whinchat_media::webrtc::VideoSetting {
+        self.sides[who]
+            .server
+            .engine()
+            .video_setting(S)
+            .expect("a session")
     }
 
     /// Opens both sides and lets side 0 make the offer.
@@ -407,6 +485,27 @@ impl Harness {
         self.cmd(who, Command::GetStats { session: S });
         self.sides[who].stats.expect("stats")
     }
+}
+
+/// A moving test picture with fine detail, so the encoder has to spend bits on it. The two sides
+/// differ in brightness (side 0 dark, side 1 bright), so the direction is proven.
+fn picture(w: u16, h: u16, n: u32, who: usize) -> Vec<u8> {
+    let (w, h) = (usize::from(w), usize::from(h));
+    let base = if who == 0 { 90 } else { 170 };
+    let mut v = vec![128u8; w * h * 3 / 2];
+    for y in 0..h {
+        for x in 0..w {
+            let k = (x as u32 + n * 3) ^ (y as u32 * 7 + n);
+            v[y * w + x] = base + ((k.wrapping_mul(2_654_435_761) >> 27) as u8);
+        }
+    }
+    v
+}
+
+fn video_config() -> SessionConfig {
+    let mut cfg = config(false, false);
+    cfg.kind = CallKind::Video;
+    cfg
 }
 
 /// The share of the signal's power that sits at `freq` (Goertzel): 1.0 is a pure tone.
@@ -873,10 +972,10 @@ fn mute_stops_the_stream_and_unmute_resumes_it() {
 }
 
 #[test]
-fn video_is_refused_and_the_call_stays_audio_only() {
+fn an_audio_session_refuses_video_and_a_video_session_needs_the_policy() {
     let mut h = Harness::new(31);
-    let mut cfg = config(false, false);
-    cfg.kind = CallKind::Video;
+    let mut cfg = video_config();
+    cfg.policy.allow_video = false;
     h.cmd(
         0,
         Command::Open {
@@ -884,8 +983,8 @@ fn video_is_refused_and_the_call_stays_audio_only() {
             config: cfg,
         },
     );
-    assert_eq!(h.sides[0].errors, [MediaError::Unsupported]);
-    // An audio session refuses the video controls and a camera frame.
+    assert_eq!(h.sides[0].errors, [MediaError::PolicyViolation]);
+    // An audio session refuses the video controls and a camera frame (no renegotiation).
     let mut h = Harness::new(32);
     h.call(&config(false, false));
     h.run_until_connected(Duration::from_secs(10));
@@ -915,6 +1014,306 @@ fn video_is_refused_and_the_call_stays_audio_only() {
         h.sides[0].errors,
         [MediaError::Unsupported, MediaError::Unsupported]
     );
+}
+
+fn video_call(seed: u64, w: u16, h: u16) -> Harness {
+    let mut hn = Harness::new(seed);
+    for side in &mut hn.sides {
+        side.feeds = vec![(Track::Camera, w, h)];
+    }
+    hn.call(&video_config());
+    hn.feed = true;
+    hn.run_until_connected(Duration::from_secs(10));
+    hn
+}
+
+fn pictures_since(h: &Harness, who: usize, since: Instant) -> Vec<(u16, u16, u8)> {
+    h.sides[who]
+        .pictures
+        .iter()
+        .filter(|p| p.0 >= since)
+        .map(|p| (p.1, p.2, p.3))
+        .collect()
+}
+
+#[test]
+fn two_engines_carry_video_both_ways_next_to_the_tone() {
+    let mut h = video_call(41, 320, 240);
+    let from = h.now;
+    h.run(Duration::from_secs(5));
+    for who in 0..2 {
+        assert!(h.sides[who].errors.is_empty(), "{:?}", h.sides[who].errors);
+        assert_tone(&h, who, 4.0, 0.9);
+        let got = pictures_since(&h, who, from);
+        assert!(got.len() >= 75, "side {who}: {} pictures in 5 s", got.len());
+        assert!(got.iter().all(|p| (p.0, p.1) == (320, 240)));
+        // Side 0 sends the darker picture, side 1 the brighter: each side sees the other's.
+        let mean = got.iter().map(|p| u32::from(p.2)).sum::<u32>() / got.len() as u32;
+        if who == 0 {
+            assert!(mean > 160, "side 0 sees {mean}");
+        } else {
+            assert!((90..140).contains(&mean), "side 1 sees {mean}");
+        }
+        let st = h.stats(who);
+        assert!(
+            st.video_frames_sent >= 75 && st.video_frames_received >= 75,
+            "{st:?}"
+        );
+    }
+    for (_, sdp) in h.sides.iter().flat_map(|s| s.sdps.iter()) {
+        assert!(whinchat_media::sdp::validate_sdp(sdp).is_ok());
+        assert!(
+            sdp.contains("m=video") && sdp.contains("VP8/90000"),
+            "{sdp}"
+        );
+        assert!(
+            sdp.contains("nack pli") && sdp.contains("transport-cc"),
+            "{sdp}"
+        );
+    }
+}
+
+#[test]
+fn lost_pictures_bring_a_keyframe_and_the_picture_comes_back() {
+    let mut h = video_call(43, 320, 240);
+    h.run(Duration::from_secs(3));
+    let before = h.video(0).keyframes;
+    // Every video packet lost for 600 ms; audio gets through.
+    h.video_loss = 1.0;
+    h.run(Duration::from_millis(600));
+    h.video_loss = 0.0;
+    h.run(Duration::from_secs(3));
+    let after = h.video(0);
+    assert!(
+        after.keyframes > before,
+        "no keyframe after the loss: {before} -> {after:?}"
+    );
+    assert!(!h.video(1).waiting_for_keyframe);
+    let late = pictures_since(&h, 1, h.now - Duration::from_secs(1));
+    assert!(
+        late.len() >= 15,
+        "only {} pictures in the last second",
+        late.len()
+    );
+    assert_tone(&h, 1, 5.0, 0.85);
+}
+
+#[test]
+fn the_video_rate_follows_a_narrow_link_and_the_audio_goes_on() {
+    let mut h = video_call(47, 640, 360);
+    h.capacity_bps = Some(400_000);
+    h.run(Duration::from_secs(20));
+    for who in 0..2 {
+        let v = h.video(who);
+        let (rate, _, _) = v.encoder.expect("the encoder runs");
+        // The estimate probes a little above the link now and then: within a fifth of it.
+        assert!(
+            v.budget_bps < 480_000 && rate < 480_000,
+            "side {who}: {v:?}"
+        );
+        let tail = &h.sides[who].got[h.sides[who].got.len() - 5 * 48_000..];
+        let ratio = tone_ratio(tail, 440.0);
+        assert!(
+            ratio > 0.8,
+            "side {who}: the tone under video load is {ratio}"
+        );
+        let late = pictures_since(&h, who, h.now - Duration::from_secs(3));
+        assert!(!late.is_empty(), "side {who}: video stopped altogether");
+    }
+}
+
+/// A link too narrow for any video: the estimate falls below what the video needs and the
+/// sender pauses it, the voice keeps what there is. Once the link is wide again the estimate grows
+/// back without the video's help (str0m probes) and the video returns by itself.
+#[test]
+fn the_video_comes_back_after_a_link_too_narrow_for_it() {
+    let mut h = video_call(59, 320, 240);
+    h.capacity_bps = Some(90_000);
+    h.run(Duration::from_secs(12));
+    for who in 0..2 {
+        let v = h.video(who);
+        assert!(
+            v.budget_bps < whinchat_media::video::MIN_VIDEO_BPS,
+            "side {who}: the estimate fell: {v:?}"
+        );
+    }
+    let tail = &h.sides[1].got[h.sides[1].got.len() - 4 * 48_000..];
+    let ratio = tone_ratio(tail, 440.0);
+    assert!(ratio > 0.8, "the tone on the narrow link is {ratio}");
+    h.capacity_bps = None;
+    let wide = h.now;
+    h.run(Duration::from_secs(15));
+    for who in 0..2 {
+        let v = h.video(who);
+        // Measured: 1.6 and 2.1 Mbit/s after 20 s, 0.3 Mbit/s or more after 4 s.
+        assert!(
+            v.budget_bps > 300_000,
+            "side {who}: the estimate grew again: {v:?}"
+        );
+        assert!(
+            !pictures_since(&h, who, wide).is_empty(),
+            "side {who}: no picture came back"
+        );
+        let late = pictures_since(&h, who, h.now - Duration::from_secs(2));
+        assert!(
+            late.len() > 20,
+            "side {who}: only {} pictures in the last 2 s",
+            late.len()
+        );
+    }
+}
+
+#[test]
+fn the_video_rate_grows_on_a_wide_link() {
+    let mut h = video_call(53, 640, 360);
+    let start = h.video(0).budget_bps;
+    h.run(Duration::from_secs(15));
+    let v = h.video(0);
+    // Measured: about 1.7 Mbit/s after 15 s, the encoder at its camera ceiling of 1.5 Mbit/s.
+    assert!(v.budget_bps > 1_000_000, "{start} -> {v:?}");
+}
+
+/// A peer that sends hostile VP8 frames through a working SRTP session: str0m's packetizer and
+/// depacketizer carry them, our checks and the decoder meet them. Nothing breaks, the voice goes
+/// on, the bad frames are counted and answered with keyframe requests, and good pictures that
+/// follow are shown.
+#[test]
+fn hostile_video_from_the_peer_is_refused_and_the_call_goes_on() {
+    let mut h = video_call(67, 320, 240);
+    h.run(Duration::from_secs(1));
+    let mut rng = Rng(99);
+    let mut huge_key = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
+    huge_key.extend(rng.bytes(3000));
+    let mut square = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x07, 0x80, 0x07];
+    square.extend(rng.bytes(3000));
+    let mut garbage_key = vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00];
+    garbage_key.extend(rng.bytes(20_000));
+    let hostile: Vec<Vec<u8>> = vec![
+        huge_key,
+        square,
+        garbage_key,
+        rng.bytes(5),
+        rng.bytes(1),
+        vec![0xff; 600 * 1024],
+        rng.bytes(1400),
+    ];
+    // Side 1's camera stops (what its send queue holds arrives first); it sends only what the
+    // test makes.
+    h.sides[1].feeds.clear();
+    h.run(Duration::from_millis(800));
+    let shown = h.sides[0].pictures.len();
+    let dropped_before = h.stats(0).frames_dropped;
+    for (i, f) in hostile.into_iter().enumerate() {
+        let now = h.now;
+        let sent = h.sides[1].server.engine_mut().send_raw_video(S, f, now);
+        assert!(sent || i == 5, "frame {i} was not written");
+        let events = h.sides[1].server.tick(now);
+        h.pump.extend(events.into_iter().map(|e| (1, e)));
+        h.settle();
+        h.run(Duration::from_millis(40));
+    }
+    h.run(Duration::from_secs(1));
+    assert!(h.sides[0].errors.is_empty(), "{:?}", h.sides[0].errors);
+    assert_eq!(h.sides[0].states.last(), Some(&MediaState::Connected));
+    // Random tokens behind a keyframe header of an allowed size are a picture of noise (a VP8
+    // decoder takes any bits there); nothing of another size, and not more than the frames sent.
+    let noise = &h.sides[0].pictures[shown..];
+    assert!(
+        noise.len() <= 2,
+        "{} pictures from 7 hostile frames",
+        noise.len()
+    );
+    assert!(noise.iter().all(|p| (p.1, p.2) == (320, 240)), "{noise:?}");
+    assert!(h.stats(0).frames_dropped > dropped_before);
+    // The real camera again: side 0 asked for a keyframe, gets one, and shows pictures.
+    let keys = h.video(1).keyframes;
+    h.sides[1].feeds = vec![(Track::Camera, 320, 240)];
+    h.run(Duration::from_secs(2));
+    assert!(h.video(1).keyframes > keys);
+    assert!(pictures_since(&h, 0, h.now - Duration::from_secs(1)).len() >= 15);
+    assert_tone(&h, 0, 2.0, 0.85);
+}
+
+#[test]
+fn the_camera_off_leaves_a_black_picture_and_on_brings_it_back() {
+    let mut h = video_call(59, 320, 240);
+    h.run(Duration::from_secs(2));
+    h.cmd(
+        0,
+        Command::SetVideoEnabled {
+            session: S,
+            enabled: false,
+        },
+    );
+    let off = h.now;
+    h.run(Duration::from_secs(2));
+    let after = pictures_since(&h, 1, off);
+    let last = after.last().expect("the black picture");
+    assert!(last.2 < 30, "the last picture is not black: {last:?}");
+    assert!(
+        pictures_since(&h, 1, off + Duration::from_millis(300)).is_empty(),
+        "pictures still come with the camera off"
+    );
+    h.cmd(
+        0,
+        Command::SetVideoEnabled {
+            session: S,
+            enabled: true,
+        },
+    );
+    let on = h.now;
+    h.run(Duration::from_secs(1));
+    let back = pictures_since(&h, 1, on);
+    assert!(
+        back.len() >= 15 && back.iter().all(|p| p.2 > 80),
+        "{back:?}"
+    );
+}
+
+#[test]
+fn the_shared_screen_takes_the_track_and_stops_at_once() {
+    let mut h = Harness::new(61);
+    h.sides[0].feeds = vec![(Track::Camera, 320, 240)];
+    let mut cfg = video_config();
+    cfg.policy.allow_screen = true;
+    h.call(&cfg);
+    h.feed = true;
+    h.run_until_connected(Duration::from_secs(10));
+    h.run(Duration::from_secs(1));
+    // The screen is shared next to the camera: the screen goes out, the camera waits.
+    h.sides[0].feeds = vec![(Track::Camera, 320, 240), (Track::Screen, 480, 270)];
+    let share = h.now;
+    h.run(Duration::from_secs(2));
+    let shared = pictures_since(&h, 1, share + Duration::from_millis(200));
+    assert!(shared.len() >= 30, "{} pictures", shared.len());
+    assert!(
+        shared.iter().all(|p| (p.0, p.1) == (480, 270)),
+        "{shared:?}"
+    );
+    // Stop: no screen picture is taken after it; what the send queue (the pacer, at the rate
+    // the estimate allows) still held arrives, and then nothing.
+    h.sides[0].feeds = vec![(Track::Camera, 320, 240)];
+    let stop = h.now;
+    h.run(Duration::from_secs(2));
+    let late_screen = h.sides[1]
+        .pictures
+        .iter()
+        .filter(|p| (p.1, p.2) == (480, 270))
+        .map(|p| p.0)
+        .max()
+        .unwrap();
+    assert!(
+        late_screen <= stop + Duration::from_millis(600),
+        "screen pictures {:?} after the stop",
+        late_screen - stop
+    );
+    let camera = pictures_since(&h, 1, stop + Duration::from_millis(1200));
+    assert!(camera.len() >= 10 && camera.iter().all(|p| (p.0, p.1) == (320, 240)));
+    // Without the policy's leave a screen picture is refused.
+    let mut h = video_call(62, 320, 240);
+    h.sides[0].feeds = vec![(Track::Screen, 320, 240)];
+    h.run(Duration::from_millis(100));
+    assert!(h.sides[0].errors.contains(&MediaError::PolicyViolation));
 }
 
 #[test]
@@ -1267,4 +1666,60 @@ fn an_offered_data_channel_is_rejected_and_the_audio_goes_on() {
             .all(|l| l.starts_with("m=application 0 ")),
         "{answer}"
     );
+}
+
+/// The `msid` stream and track ids an SDP names (`a=msid`, `a=ssrc:… msid:`, `msid-semantic`).
+fn msid_ids(sdp: &str) -> std::collections::BTreeSet<String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for l in sdp.lines() {
+        let rest = if let Some(r) = l.strip_prefix("a=msid-semantic:") {
+            r.trim_start().strip_prefix("WMS").unwrap_or("")
+        } else if let Some(r) = l.strip_prefix("a=msid:") {
+            r
+        } else if let Some((_, r)) = l
+            .strip_prefix("a=ssrc:")
+            .and_then(|r| r.split_once(" msid:"))
+        {
+            r
+        } else {
+            continue;
+        };
+        ids.extend(rest.split_whitespace().map(str::to_string));
+    }
+    ids
+}
+
+/// A browser takes a stream of the answer that has the id of one of its own streams for its own
+/// and does not play it (Element Web ignores it: "we already have a feed for it"). The answer of
+/// a video call names its streams and tracks with ids of its own, the same in every line.
+#[test]
+fn an_answer_names_its_own_streams_not_those_of_the_offer() {
+    let mut h = Harness::new(54);
+    h.call(&video_config());
+    let offer = h.sides[0].sdps[0].1.clone();
+    let answer = h.sides[1].sdps[0].1.clone();
+    let (theirs, ours) = (msid_ids(&offer), msid_ids(&answer));
+    assert!(!theirs.is_empty() && !ours.is_empty(), "{offer}\n{answer}");
+    assert!(theirs.is_disjoint(&ours), "{offer}\n{answer}");
+    // Sound and pictures are one stream in the offer, and so in the answer; each track's id is the
+    // same in `a=msid` and `a=ssrc`.
+    for sdp in [&offer, &answer] {
+        let streams: std::collections::BTreeSet<&str> = sdp
+            .lines()
+            .filter_map(|l| l.strip_prefix("a=msid:"))
+            .filter_map(|r| r.split_whitespace().next())
+            .collect();
+        assert_eq!(streams.len(), 1, "{sdp}");
+    }
+    for l in answer.lines().filter_map(|l| l.strip_prefix("a=ssrc:")) {
+        if let Some((_, m)) = l.split_once(" msid:") {
+            assert!(
+                answer.contains(&format!("a=msid:{m}\r\n")),
+                "{m} in {answer}"
+            );
+        }
+    }
+    assert!(whinchat_media::sdp::validate_sdp(&answer).is_ok());
+    // The call still connects.
+    h.run_until_connected(Duration::from_secs(10));
 }

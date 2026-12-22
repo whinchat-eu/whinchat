@@ -185,3 +185,74 @@ fn the_seeds_are_current() {
         }
     }
 }
+
+/// The seeds of `media_video`: a real stream of our encoder (a keyframe and inter frames, with a
+/// gap) in the target's framing, and one input for str0m's depacketizer. Each stream seed must
+/// make at least one picture, so the decoder is reached from the start.
+#[cfg(feature = "webrtc")]
+#[test]
+fn the_video_seeds_are_current() {
+    use std::time::{Duration, Instant};
+    use whinchat_media::video::{Received, VideoReceiver, VideoSender};
+
+    let d = dir("media_video");
+    if std::env::var_os("WHINCHAT_WRITE_SEEDS").is_some() {
+        std::fs::create_dir_all(&d).unwrap();
+        let mut sender = VideoSender::new();
+        sender.set_estimate(1_000_000);
+        let (w, h) = (64u32, 48u32);
+        let mut frames = Vec::new();
+        for t in 0..4u32 {
+            let mut i420 = vec![128u8; (w * h * 3 / 2) as usize];
+            for (n, v) in i420[..(w * h) as usize].iter_mut().enumerate() {
+                *v = ((n as u32 / 4 + t * 9) % 220) as u8;
+            }
+            if let Some(f) = sender
+                .encode(Track::Camera, w, h, &i420, u64::from(t) * 40_000)
+                .unwrap()
+            {
+                frames.push(f.data);
+            }
+        }
+        let framed = |list: &[(u8, &Vec<u8>)]| {
+            let mut out = vec![1u8];
+            for (flags, f) in list {
+                out.push(*flags);
+                out.extend_from_slice(&(f.len() as u16).to_le_bytes());
+                out.extend_from_slice(f);
+            }
+            out
+        };
+        let all: Vec<(u8, &Vec<u8>)> = frames.iter().map(|f| (81u8, f)).collect();
+        std::fs::write(d.join("stream.bin"), framed(&all)).unwrap();
+        let gap = vec![(81u8, &frames[0]), (80u8, &frames[2]), (81u8, &frames[0])];
+        std::fs::write(d.join("gap.bin"), framed(&gap)).unwrap();
+        std::fs::write(d.join("keyframe.bin"), framed(&all[..1])).unwrap();
+        let mut depack = vec![0u8];
+        depack.extend((0..200u32).map(|i| (i * 37 % 256) as u8));
+        std::fs::write(d.join("depack.bin"), depack).unwrap();
+    }
+    let mut seeds = 0;
+    for p in std::fs::read_dir(&d).unwrap() {
+        let bytes = std::fs::read(p.unwrap().path()).unwrap();
+        seeds += 1;
+        if bytes[0] % 4 == 0 {
+            continue;
+        }
+        let now = Instant::now();
+        let mut r = VideoReceiver::new(now);
+        let mut rest = &bytes[1..];
+        let mut pictures = 0;
+        while let [flags, a, b, tail @ ..] = rest {
+            let len = usize::from(u16::from_le_bytes([*a, *b]));
+            let (frame, next) = tail.split_at(len);
+            rest = next;
+            let at = now + Duration::from_millis(u64::from(*flags >> 1));
+            if matches!(r.push(frame, flags & 1 == 1, at), Received::Picture(_)) {
+                pictures += 1;
+            }
+        }
+        assert!(pictures > 0, "a stream seed that shows nothing");
+    }
+    assert!(seeds >= 4, "{seeds} seeds");
+}

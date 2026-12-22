@@ -251,6 +251,12 @@ future library that needs executable memory after the start (a codec with a JIT 
 generated assembly) must be documented here and given its own process or profile; the media
 profile is not loosened for it.
 
+The VP8 codec of video calls (`docs/video-codec.md`) runs in this process and needed nothing new:
+pure Rust computation on the heap, no thread, no file, no executable mapping (so a rule that
+forbids `PROT_EXEC` after start holds for it). The test
+`two_real_processes_carry_video_under_the_sandbox` sends pictures both ways between two real
+processes under this filter.
+
 ## The decoder process
 
 `whinchat-decoder` decodes what the network sends and the interface should not

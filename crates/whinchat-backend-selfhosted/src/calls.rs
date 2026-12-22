@@ -43,12 +43,15 @@ use crate::client::{Inner, Req, Session, lock};
 use crate::ops::token;
 use crate::talk::{Room, ocs_data};
 
-/// Whether the media engine in this build can send video. The media crate has no such switch
-/// yet (its only engine is the synthetic one); until a real engine says so, no video call is
-/// offered, whatever the server can do.
-pub const ENGINE_VIDEO: bool = false;
-/// Whether the media engine can share a screen (see [`ENGINE_VIDEO`]).
-pub const ENGINE_SCREEN_SHARE: bool = false;
+/// Whether the media engine in this build can send video: VP8 in `whinchat-media`
+/// (`docs/video-codec.md`). Video is negotiated at the start of a call (a video call); the camera
+/// is switched off and on in the call by stopping the track, not by a new offer.
+pub const ENGINE_VIDEO: bool = true;
+/// Whether the media engine can share a screen: the shared screen replaces the camera's picture
+/// on the call's one video track, so it needs a video call but no new offer. Talk's web client
+/// shows it where the camera was (it has a separate "screen" connection of its own, which is
+/// not built here).
+pub const ENGINE_SCREEN_SHARE: bool = true;
 
 const CALL: &str = "/ocs/v2.php/apps/spreed/api/v4/call";
 const ROOM: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
@@ -498,6 +501,7 @@ impl Inner {
                 generation,
                 remote: None,
                 sid: None,
+                mid: "0".into(),
                 queued: Vec::new(),
                 roster,
                 accepted: false,
@@ -717,6 +721,8 @@ struct Driver {
     /// The other side's session, once it is in the call.
     remote: Option<String>,
     sid: Option<String>,
+    /// The first media section of our last SDP, which our candidates name.
+    mid: String,
     /// Signals held back until `remote` is known.
     queued: Vec<CallSignal>,
     roster: Vec<Participant>,
@@ -906,7 +912,10 @@ impl Driver {
             .sid
             .get_or_insert_with(|| callwire::new_sid(Inner::next_nonce()))
             .clone();
-        let Some(data) = callwire::message_data(&to, &sid, signal) else {
+        if let CallSignal::Offer(sdp) | CallSignal::Answer(sdp) = signal {
+            self.mid = callwire::mid_of(sdp);
+        }
+        let Some(data) = callwire::message_data(&to, &sid, signal, &self.mid) else {
             return false;
         };
         let body = callwire::internal_body(&self.own, &data);

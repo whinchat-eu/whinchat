@@ -1,0 +1,11 @@
+# Element Web's own nginx, on the loopback only (the image's template also listens on [::]).
+server {
+    listen 127.0.0.1:${ELEMENT_WEB_PORT};
+    server_name localhost;
+    root /usr/share/nginx/html;
+    index index.html;
+    location /config {
+        root /tmp/element-web-config;
+        add_header Cache-Control "no-cache";
+    }
+}

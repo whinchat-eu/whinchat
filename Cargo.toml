@@ -57,3 +57,22 @@ maybe_infinite_iter = "allow" # false positive on a bounded iterator
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+# The VP8 codec is slow without optimisation (a 320x240 picture takes 50 ms to encode and decode),
+# which would make every video test and a debug run of a video call crawl.
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+[profile.dev.package.fabric_vp8]
+opt-level = 3
+# The same for the sound cleaning of the capture path (denoiser and FFTs): unoptimised, one tick
+# of 20 ms took about 10 ms of the call actor in the integration test, which every datagram of a
+# call then waited for (the bandwidth estimate read that as a congested link).
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+[profile.dev.package.easyfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3

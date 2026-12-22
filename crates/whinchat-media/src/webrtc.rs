@@ -9,18 +9,22 @@
 //! address is dropped here as well, and a peer's packets that str0m refuses are counted and
 //! forgotten.
 //!
-//! Audio only. Video needs an encoder and a decoder that are safe to run on hostile input and
-//! none is built in, so a video session or a camera or screen track is refused with
-//! [`MediaError::Unsupported`] (`docs/calls-architecture.md`, section 7).
+//! Audio is Opus (`crate::audio`). A video session (`CallKind::Video`) adds one VP8 video section
+//! (`crate::video`, `docs/video-codec.md`): the camera, or the screen while it is shared, go out on
+//! it; the peer's pictures come back decoded. The bandwidth estimate (TWCC) sets the video rate
+//! after audio's share, so video drops first; keyframe requests go both ways (PLI, FIR). Video
+//! cannot be added to an audio session (no renegotiation here): such a session refuses it with
+//! [`MediaError::Unsupported`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{DatagramRecv, Protocol, Receive};
 use str0m::{Candidate as RtcCandidate, CandidateKind, Event as RtcEvent, IceConnectionState};
 use str0m::{Input as RtcInput, Output, Rtc};
@@ -34,6 +38,7 @@ use crate::proto::{
 };
 use crate::proto::{NetFailure, NetTransport};
 use crate::sdp::{Candidate, CandidateType, address_is_allowed};
+use crate::video::{Received, VideoReceiver, VideoSender};
 
 /// The most remote candidates one session takes (one SDP carries at most 64 of them).
 const MAX_REMOTE_CANDIDATES: usize = 128;
@@ -48,6 +53,8 @@ const STUN_RETRANSMITS: usize = 5;
 const SILENCE: Duration = Duration::from_secs(8);
 /// How often str0m reports its statistics.
 const STATS_EVERY: Duration = Duration::from_secs(1);
+/// The least time between two keyframe requests of ours.
+const PLI_EVERY: Duration = Duration::from_millis(300);
 
 /// What a socket of the interface stands for.
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +74,8 @@ struct Sess {
     pending: Option<SdpPendingOffer>,
     remote_offer: Option<SdpOffer>,
     negotiated: bool,
+    /// Our own `msid` ids for the ones of the offer ([`own_msids`]).
+    msids: BTreeMap<String, String>,
     sockets: BTreeMap<SocketId, Sock>,
     by_source: BTreeMap<SocketAddr, SocketId>,
     /// The candidates of the sockets, to take back when a socket goes.
@@ -87,6 +96,18 @@ struct Sess {
     silent: bool,
     sender: Sender,
     receiver: Receiver,
+    /// The session carries video (a video call the policy allows).
+    video: bool,
+    video_mid: Option<Mid>,
+    /// The camera may be sent (`SetVideoEnabled`); the screen does not ask it.
+    video_on: bool,
+    /// When the last screen picture came: while it is recent the screen has the track.
+    last_screen: Option<Instant>,
+    last_pli: Option<Instant>,
+    /// The capture time of the last picture sent.
+    video_pts: u64,
+    vsender: VideoSender,
+    vreceiver: VideoReceiver,
     stats: MediaStats,
     rtt: Option<Duration>,
     selected: Option<SocketAddr>,
@@ -109,6 +130,16 @@ impl Sess {
     fn media_up(&self) -> bool {
         self.ice_up && self.dtls_up
     }
+}
+
+/// What [`WebRtcEngine::video_setting`] reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoSetting {
+    pub budget_bps: u32,
+    /// Rate, width, height.
+    pub encoder: Option<(u32, u32, u32)>,
+    pub keyframes: u64,
+    pub waiting_for_keyframe: bool,
 }
 
 /// The engine.
@@ -136,6 +167,52 @@ fn anonymous(sdp: &str) -> String {
                 None => l.to_string(),
             },
         )
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+/// A new `msid` id: 32 hex digits.
+fn random_id() -> String {
+    let mut b = [0u8; 16];
+    // Without the system's randomness the zeros still differ from a browser's ids.
+    let _ = getrandom::fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The answer of the engine names its own streams and tracks with the offer's ids (str0m takes
+/// the remote `msid` of a line for the local media of that line). A browser then takes what we send
+/// for one of its own streams and does not play it (Element Web: "ignoring stream because we
+/// already have a feed for it"). Every id is replaced by one of our own, the same in every answer of
+/// the session (`ids`); the "no stream" id `-` stays.
+fn own_msids(sdp: &str, ids: &mut BTreeMap<String, String>) -> String {
+    let mut own = |id: &str| -> String {
+        if id == "-" {
+            return id.to_string();
+        }
+        ids.entry(id.to_string()).or_insert_with(random_id).clone()
+    };
+    let mut map = |prefix: &str, rest: &str| -> String {
+        let named: Vec<String> = rest.split_whitespace().map(&mut own).collect();
+        format!("{prefix}{}", named.join(" "))
+    };
+    sdp.split("\r\n")
+        .map(|l| {
+            if let Some(r) = l.strip_prefix("a=msid-semantic:") {
+                match r.trim_start().strip_prefix("WMS") {
+                    Some(ids) => map("a=msid-semantic: WMS ", ids),
+                    None => l.to_string(),
+                }
+            } else if let Some(r) = l.strip_prefix("a=msid:") {
+                map("a=msid:", r)
+            } else if let Some((ssrc, r)) = l
+                .strip_prefix("a=ssrc:")
+                .and_then(|r| r.split_once(" msid:"))
+            {
+                map(&format!("a=ssrc:{ssrc} msid:"), r)
+            } else {
+                l.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\r\n")
 }
@@ -172,6 +249,31 @@ impl WebRtcEngine {
     #[must_use]
     pub fn audio_setting(&self, session: SessionId) -> Option<(i32, i32)> {
         self.sessions.get(&session).map(|s| s.sender.setting())
+    }
+
+    /// Test hook: what video may use (after audio), the encoder's rate and size once it runs, and
+    /// how many keyframes were sent.
+    #[must_use]
+    pub fn video_setting(&self, session: SessionId) -> Option<VideoSetting> {
+        self.sessions.get(&session).map(|s| VideoSetting {
+            budget_bps: s.vsender.budget(),
+            encoder: s.vsender.setting(),
+            keyframes: s.vsender.keyframes,
+            waiting_for_keyframe: s.vreceiver.needs_keyframe(),
+        })
+    }
+
+    /// Test hook: sends `data` as one VP8 frame as it is, without the encoder, the way a hostile
+    /// peer could (the tests of the receiving side). Not reachable over the pipe.
+    pub fn send_raw_video(&mut self, session: SessionId, data: Vec<u8>, now: Instant) -> bool {
+        let out = &mut self.out;
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return false;
+        };
+        s.video_pts = s.video_pts.saturating_add(33_333);
+        let sent = Self::write_video(s, now, s.video_pts, data);
+        Self::pump(out, session, s, now);
+        sent
     }
 
     fn sess(&mut self, session: SessionId) -> Result<&mut Sess, MediaError> {
@@ -266,7 +368,7 @@ impl WebRtcEngine {
         session: SessionId,
         s: &mut Sess,
         event: RtcEvent,
-        _now: Instant,
+        now: Instant,
     ) {
         match event {
             RtcEvent::Connected => {
@@ -301,6 +403,43 @@ impl WebRtcEngine {
                 if m.kind == MediaKind::Audio && s.mid.is_none() {
                     s.mid = Some(m.mid);
                 }
+                if m.kind == MediaKind::Video && s.video && s.video_mid.is_none() {
+                    s.video_mid = Some(m.mid);
+                }
+            }
+            RtcEvent::MediaData(d) if Some(d.mid) == s.video_mid => {
+                s.stats.bytes_received += d.data.len() as u64;
+                match s.vreceiver.push(&d.data, d.contiguous, now) {
+                    Received::Picture(p) => {
+                        s.stats.video_frames_received += 1;
+                        out.push_back(Event::Frame {
+                            session,
+                            frame: MediaFrame {
+                                track: Track::Camera,
+                                pts_us: d.time.as_micros(),
+                                data: FrameData::Video {
+                                    width: p.width,
+                                    height: p.height,
+                                    i420: p.i420,
+                                },
+                            },
+                        });
+                    }
+                    Received::Nothing => {}
+                    Received::NeedKeyframe => Self::ask_keyframe(s, now),
+                }
+            }
+            RtcEvent::MediaData(d) if Some(d.mid) != s.mid => {
+                // A section we did not ask for (a video section of an audio call).
+                s.stats.frames_dropped += 1;
+            }
+            RtcEvent::KeyframeRequest(r) if Some(r.mid) == s.video_mid => {
+                s.vsender.request_keyframe();
+            }
+            RtcEvent::EgressBitrateEstimate(
+                BweKind::Twcc { estimate, .. } | BweKind::Remb { estimate, .. },
+            ) => {
+                s.vsender.set_estimate(estimate.as_u64());
             }
             RtcEvent::MediaData(d) => {
                 s.stats.bytes_received += d.data.len() as u64;
@@ -363,10 +502,28 @@ impl WebRtcEngine {
                 if s.pending.is_some() || s.mid.is_some() || s.remote_offer.is_some() {
                     return Err(MediaError::BadState);
                 }
+                // Sound and pictures are one stream (a browser plays them as one feed).
+                let stream = random_id();
                 let mut api = s.rtc.sdp_api();
-                let mid = api.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+                let mid = api.add_media(
+                    MediaKind::Audio,
+                    Direction::SendRecv,
+                    Some(stream.clone()),
+                    None,
+                    None,
+                );
+                let video = s.video.then(|| {
+                    api.add_media(
+                        MediaKind::Video,
+                        Direction::SendRecv,
+                        Some(stream),
+                        None,
+                        None,
+                    )
+                });
                 let (offer, pending) = api.apply().ok_or(MediaError::Engine)?;
                 s.mid = Some(mid);
+                s.video_mid = video;
                 s.pending = Some(pending);
                 let sdp = anonymous(&offer.to_sdp_string());
                 debug_assert!(crate::sdp::validate_sdp(&sdp).is_ok());
@@ -380,7 +537,7 @@ impl WebRtcEngine {
                 let offer = s.remote_offer.take().ok_or(MediaError::BadState)?;
                 let answer = s.rtc.sdp_api().accept_offer(offer).map_err(rtc_error)?;
                 s.negotiated = true;
-                let sdp = anonymous(&answer.to_sdp_string());
+                let sdp = own_msids(&anonymous(&answer.to_sdp_string()), &mut s.msids);
                 debug_assert!(crate::sdp::validate_sdp(&sdp).is_ok());
                 out.push_back(Event::Sdp {
                     session,
@@ -596,12 +753,27 @@ impl WebRtcEngine {
             .sessions
             .get_mut(&session)
             .ok_or(MediaError::UnknownSession)?;
-        let FrameData::Audio { pcm } = frame.data else {
-            return Err(MediaError::Unsupported);
+        let pcm = match frame.data {
+            FrameData::Audio { pcm } if frame.track == Track::Audio => pcm,
+            FrameData::Video {
+                width,
+                height,
+                i420,
+            } => {
+                return Self::video_frame(
+                    out,
+                    session,
+                    s,
+                    frame.track,
+                    width,
+                    height,
+                    &i420,
+                    frame.pts_us,
+                    now,
+                );
+            }
+            FrameData::Audio { .. } => return Err(MediaError::BadFrame),
         };
-        if frame.track != Track::Audio {
-            return Err(MediaError::Unsupported);
-        }
         let Some(mid) = s.mid.filter(|_| s.media_up() && !s.dead) else {
             s.stats.frames_dropped += 1;
             return Ok(());
@@ -636,6 +808,96 @@ impl WebRtcEngine {
     }
 }
 
+impl WebRtcEngine {
+    /// Asks the peer for a keyframe, at most every [`PLI_EVERY`].
+    fn ask_keyframe(s: &mut Sess, now: Instant) {
+        if s.last_pli
+            .is_some_and(|t| now.saturating_duration_since(t) < PLI_EVERY)
+        {
+            return;
+        }
+        let Some(mut writer) = s.video_mid.and_then(|m| s.rtc.writer(m)) else {
+            return;
+        };
+        let kind = if writer.is_request_keyframe_possible(KeyframeRequestKind::Pli) {
+            KeyframeRequestKind::Pli
+        } else {
+            KeyframeRequestKind::Fir
+        };
+        if writer.request_keyframe(None, kind).is_ok() {
+            s.last_pli = Some(now);
+        }
+    }
+
+    /// Writes one encoded picture to the video section.
+    fn write_video(s: &mut Sess, now: Instant, pts_us: u64, data: Vec<u8>) -> bool {
+        let Some(mid) = s.video_mid else {
+            return false;
+        };
+        let Some(writer) = s.rtc.writer(mid) else {
+            return false;
+        };
+        let Some(pt) = writer
+            .payload_params()
+            .find(|p| p.spec().codec == Codec::Vp8)
+            .map(str0m::format::PayloadParams::pt)
+        else {
+            return false;
+        };
+        let time = MediaTime::new(pts_us.wrapping_mul(9) / 100, Frequency::NINETY_KHZ);
+        writer.write(pt, now, time, data).is_ok()
+    }
+
+    /// A picture of the camera or the screen to send.
+    #[allow(clippy::too_many_arguments)]
+    fn video_frame(
+        out: &mut VecDeque<Event>,
+        session: SessionId,
+        s: &mut Sess,
+        track: Track,
+        width: u16,
+        height: u16,
+        i420: &[u8],
+        pts_us: u64,
+        now: Instant,
+    ) -> Result<(), MediaError> {
+        if !s.video {
+            return Err(MediaError::Unsupported);
+        }
+        if track == Track::Screen && !s.config.policy.allow_screen {
+            return Err(MediaError::PolicyViolation);
+        }
+        let screen_holds = s
+            .last_screen
+            .is_some_and(|t| now.saturating_duration_since(t) < crate::video::SCREEN_HOLD);
+        let wanted = match track {
+            Track::Screen => true,
+            Track::Camera => s.video_on && !screen_holds,
+            Track::Audio => false,
+        };
+        if !wanted || !s.media_up() || s.dead || s.video_mid.is_none() {
+            s.stats.frames_dropped += 1;
+            return Ok(());
+        }
+        if track == Track::Screen {
+            s.last_screen = Some(now);
+        }
+        let Some(encoded) =
+            s.vsender
+                .encode(track, u32::from(width), u32::from(height), i420, pts_us)?
+        else {
+            s.stats.frames_dropped += 1;
+            return Ok(());
+        };
+        s.video_pts = pts_us;
+        if Self::write_video(s, now, pts_us, encoded.data) {
+            s.stats.video_frames_sent += 1;
+            Self::pump(out, session, s, now);
+        }
+        Ok(())
+    }
+}
+
 impl MediaEngine for WebRtcEngine {
     fn open(
         &mut self,
@@ -643,17 +905,29 @@ impl MediaEngine for WebRtcEngine {
         config: &SessionConfig,
         now: Instant,
     ) -> Result<(), MediaError> {
-        if config.kind == CallKind::Video {
-            return Err(MediaError::Unsupported);
+        let video = config.kind == CallKind::Video;
+        if video && !config.policy.allow_video {
+            return Err(MediaError::PolicyViolation);
         }
         let mut builder = Rtc::builder()
             .set_crypto_provider(Arc::new(crate::crypto::provider()))
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp8(video)
             .set_stats_interval(Some(STATS_EVERY));
+        if video {
+            builder = builder.enable_bwe(Some(Bitrate::bps(
+                u64::from(crate::video::START_VIDEO_BPS) + crate::video::AUDIO_RESERVE_BPS,
+            )));
+        }
         // A lost route is noticed after about ten seconds instead of the default half minute.
         builder.set_max_stun_retransmits(STUN_RETRANSMITS);
-        let rtc = builder.build(now);
+        let mut rtc = builder.build(now);
+        if video {
+            // Probe up to what a shared screen may use; the encoder follows the estimate.
+            let most = u64::from(crate::video::MAX_SCREEN_BPS) + crate::video::AUDIO_RESERVE_BPS;
+            rtc.bwe().set_bitrate(Bitrate::bps(0), Bitrate::bps(most));
+        }
         let sender = Sender::new()?;
         let receiver = Receiver::new()?;
         let mut s = Sess {
@@ -664,6 +938,7 @@ impl MediaEngine for WebRtcEngine {
             pending: None,
             remote_offer: None,
             negotiated: false,
+            msids: BTreeMap::new(),
             sockets: BTreeMap::new(),
             by_source: BTreeMap::new(),
             candidates: Vec::new(),
@@ -683,6 +958,14 @@ impl MediaEngine for WebRtcEngine {
             silent: false,
             sender,
             receiver,
+            video,
+            video_mid: None,
+            video_on: video,
+            last_screen: None,
+            last_pli: None,
+            video_pts: 0,
+            vsender: VideoSender::new(),
+            vreceiver: VideoReceiver::new(now),
             stats: MediaStats::default(),
             rtt: None,
             selected: None,
@@ -759,19 +1042,44 @@ impl MediaEngine for WebRtcEngine {
                 Ok(())
             }
             Input::SetVideoEnabled(on) => {
-                self.sess(session)?;
-                if on {
-                    Err(MediaError::Unsupported)
-                } else {
-                    Ok(())
+                let out = &mut self.out;
+                let s = self
+                    .sessions
+                    .get_mut(&session)
+                    .ok_or(MediaError::UnknownSession)?;
+                if !s.video {
+                    // An audio session has no video section to turn on.
+                    return if on {
+                        Err(MediaError::Unsupported)
+                    } else {
+                        Ok(())
+                    };
                 }
+                if on == s.video_on {
+                    return Ok(());
+                }
+                s.video_on = on;
+                if on {
+                    s.vsender.request_keyframe();
+                } else if s.media_up()
+                    && !s.dead
+                    && let Some(black) = s.vsender.black()
+                {
+                    // The peer keeps a black picture, not the last one of the camera.
+                    s.video_pts = s.video_pts.saturating_add(33_333);
+                    if Self::write_video(s, now, s.video_pts, black.data) {
+                        Self::pump(out, session, s, now);
+                    }
+                }
+                Ok(())
             }
             Input::Frame(f) => self.frame(session, f, now),
             Input::Net(n) => self.net(session, n, now),
             Input::GetStats => {
                 let s = self.sess(session)?;
                 let mut stats = s.stats;
-                stats.frames_dropped += s.receiver.dropped + s.receiver.bad;
+                stats.frames_dropped +=
+                    s.receiver.dropped + s.receiver.bad + s.vreceiver.dropped + s.vreceiver.bad;
                 stats.rtt_ms = s
                     .rtt
                     .map(|d| u32::try_from(d.as_millis()).unwrap_or(u32::MAX));

@@ -234,6 +234,14 @@ crate would bring is deliberately not used (see `docs/calls-architecture.md`).
   `wit-bindgen` (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; WebAssembly targets only,
   not built on Linux): helpers of the above
 - `rusty-opus` (BSD-3-Clause): the Opus codec of call audio, see above
+- `vp8-encoder` and `vp8-decoder` 0.1.3 ((MIT OR Apache-2.0) AND BSD-3-Clause; the MIT alternative
+  is the one used): the VP8 encoder of call video and the tables and loop filter it shares with
+  its decoder (only our own pictures go through them). They port parts of the reference decoder
+  of RFC 6386, section 20 (Copyright (c) 2010, 2011, Google Inc.), whose BSD-3-Clause licence the
+  crates carry in their `NOTICE` file
+- `fabric_vp8` 0.1.3 (MIT OR Apache-2.0; the MIT alternative is the one used): the VP8 decoder of
+  call video, a port of the same RFC 6386 reference decoder under its BSD-style licence and patent
+  grant (`LICENSE-VP8`, `PATENTS-VP8` in the crate). See `docs/video-codec.md`
 
 Taken over into the source tree: the glue between str0m and RustCrypto (SRTP AES-CM and AES-GCM
 ciphers, SHA-1 and SHA-256 hashes and the DTLS crypto interface) in
