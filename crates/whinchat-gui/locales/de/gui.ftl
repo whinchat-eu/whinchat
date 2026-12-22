@@ -201,6 +201,7 @@ sign-in-server-placeholder-matrix = matrix.example.org
 sign-in-server-placeholder-teamserver = mattermost.example.org
 sign-in-user-label = Benutzername
 sign-in-user-placeholder = @name:example.org oder name
+sign-in-user-placeholder-teamserver = Name oder E-Mail-Adresse
 sign-in-password-label = Passwort
 sign-in-password-hint = Das Passwort wird nur einmal zur Anmeldung an deinen Homeserver gesendet und nicht gespeichert. Whinchat behält nur ein Zugriffstoken im Schlüsselbund des Systems.
 sign-in-password-hint-teamserver = Das Passwort wird zur Anmeldung einmal an deinen Mattermost-Server gesendet und nicht gespeichert. Whinchat behält nur ein Sitzungstoken im Schlüsselbund des Systems. Bei Zwei-Faktor-Anmeldung gibst du das Passwort, ein Leerzeichen und den aktuellen Code ein. Für ein persönliches Zugriffstoken gibst du [token] als Benutzernamen und das Token als Passwort ein.
@@ -2239,7 +2240,7 @@ call-net-no-relay = Der Anruf wurde nicht gestartet: „Meine IP-Adresse verberg
 call-net-direct-forbidden = Der Anruf wurde blockiert: „Meine IP-Adresse verbergen“ ist an, deshalb ist keine direkte Verbindung erlaubt.
 
 ## Geräte für Anrufe (docs/device-privacy.md)
-calldev-error-none = Es wurde kein Mikrofon, Lautsprecher oder keine Kamera gefunden. Schließe eines an oder wähle in den Einstellungen ein anderes Gerät.
+calldev-error-none = Es wurde kein Mikrofon, kein Lautsprecher und keine Kamera gefunden. Schließe eines an oder wähle in den Einstellungen ein anderes Gerät.
 calldev-error-failed = Das Gerät startet nicht oder wurde angehalten. Vielleicht benutzt ein anderes Programm es gerade.
 calldev-error-locked = Das Programm ist gesperrt. Solange es gesperrt ist, wird kein Mikrofon und keine Kamera geöffnet.
 calldev-error-policy = Die Richtlinie deiner Organisation erlaubt hier keine Anrufe. Es wird kein Mikrofon und keine Kamera geöffnet.

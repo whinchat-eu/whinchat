@@ -61,7 +61,7 @@ ColumnLayout {
     }
     InputField {
         id: user
-        placeholderText: App.tr("sign-in-user-placeholder", App.revision)
+        placeholderText: App.tr(root.backend === "teamserver" ? "sign-in-user-placeholder-teamserver" : "sign-in-user-placeholder", App.revision)
         Accessible.name: App.tr("sign-in-user-label", App.revision)
         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
         Layout.fillWidth: true

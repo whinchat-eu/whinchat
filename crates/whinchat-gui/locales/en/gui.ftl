@@ -201,6 +201,7 @@ sign-in-server-placeholder-matrix = matrix.example.org
 sign-in-server-placeholder-teamserver = mattermost.example.org
 sign-in-user-label = User name
 sign-in-user-placeholder = @name:example.org or name
+sign-in-user-placeholder-teamserver = name or e-mail address
 sign-in-password-label = Password
 sign-in-password-hint = The password is sent to your homeserver once to sign in and is not stored. Whinchat keeps only an access token in the system keyring.
 sign-in-password-hint-teamserver = The password is sent to your Mattermost server once to sign in and is not stored. Whinchat keeps only a session token in the system keyring. With two-step verification, type the password, a space and the current code. To sign in with a personal access token, type [token] as the user name and the token as the password.
