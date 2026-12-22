@@ -47,6 +47,8 @@ ApplicationWindow {
     minimumHeight: Theme.px(130)
     visible: !Privacy.locked && row !== null
     flags: Qt.Window | (mini ? Qt.WindowStaysOnTopHint : 0)
+    // A window of its own: it must show also while the main window is hidden in the tray.
+    transientParent: null
     title: Privacy.locked || peerName === "" ? App.tr("call-window-title-neutral", App.revision)
         : App.trArgs("call-window-title", JSON.stringify({ name: peerName }), App.revision)
     color: Theme.canvas

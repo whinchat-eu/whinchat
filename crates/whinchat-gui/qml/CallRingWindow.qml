@@ -48,6 +48,8 @@ ApplicationWindow {
     minimumHeight: wanted
     maximumHeight: wanted
     flags: Qt.Dialog | Qt.WindowStaysOnTopHint
+    // A window of its own: it must show also while the main window is hidden in the tray.
+    transientParent: null
     visible: current !== null && !Privacy.locked
     title: App.tr("call-ring-window", App.revision)
     color: Theme.canvas
