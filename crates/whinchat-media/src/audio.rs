@@ -145,6 +145,13 @@ impl Sender {
                 .iter()
                 .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0),
         );
+        // If nothing drains the buffer (no send path yet), the oldest audio goes: the buffer
+        // must not grow with the capture time.
+        if self.pcm.len() > MAX_BACKLOG {
+            let drop = (self.pcm.len() - MAX_BACKLOG).next_multiple_of(FRAME);
+            self.pcm.drain(..drop.min(self.pcm.len()));
+            self.next_ts += drop as u64;
+        }
     }
 
     /// The next packet and the RTP time of its first sample, while a full frame is waiting.
@@ -307,6 +314,17 @@ mod tests {
             .iter()
             .map(|b| i16::from_le_bytes(*b))
             .collect()
+    }
+
+    #[test]
+    fn capture_nobody_drains_does_not_grow_the_buffer() {
+        let mut tx = Sender::new().unwrap();
+        for f in 0..2000usize {
+            tx.push(&tone(f * FRAME, FRAME), f as u64 * 20_000);
+        }
+        assert!(tx.pcm.len() <= MAX_BACKLOG, "{}", tx.pcm.len());
+        // The time of the first kept sample still matches what was dropped.
+        assert_eq!(tx.next_ts + tx.pcm.len() as u64, 2000 * FRAME as u64);
     }
 
     #[test]
