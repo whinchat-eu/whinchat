@@ -1,0 +1,108 @@
+# Known limitations of 0.1.0-alpha.1
+
+This is an alpha. This page says plainly what is missing, what has only been tested against
+stand-ins, and what can go wrong. It complements `CHANGELOG.md` (what was built) and the
+feature documents in `docs/` (how it works). If something here is no longer true, fix this page
+in the same change.
+
+## How the program was tested
+
+- **No test talks to a real service.** Every automated test runs against mock servers, fakes
+  and simulated networks on the machine, or against local containers on 127.0.0.1: Synapse
+  (Matrix), coturn (TURN), Nextcloud with Talk, Mattermost. Telegram runs only against a fake
+  `libtdjson` with hand-written transcripts, never against the real TDLib or a Telegram server.
+  No call has run over the internet, through a real relay server or to a browser client.
+- **No real device.** Microphone, speaker, camera and screen are reached through traits; the
+  tests and `--demo` use synthetic devices (a generated tone, a test pattern, a fake portal).
+  No test opened a real microphone, camera or screen. How the ring tone sounds on real speakers
+  and how the echo canceller works in a real room are not checked.
+- **Interface.** The QML tests use mocks; a few tests run the real `Main.qml` with the demo
+  backend offscreen. The program has seen little use on real desktops: notifications, the tray
+  icon and the launcher badge are barely tested there, and the tray inside the Flatpak is not
+  verified.
+- **Load.** The performance numbers in `docs/performance.md` come from synthetic profiles,
+  offscreen, without a graphics card. They say nothing about rendering speed on your hardware.
+- **Fuzzing** covers the parsers that read untrusted input (`docs/fuzzing.md`), with short runs
+  on one machine; it is not a continuous campaign.
+- Some end-to-end call tests (`scripts/call-integration.sh`) failed now and then on a heavily
+  loaded machine (sound share below the threshold after a recovery); the cause is not proven.
+
+## Services
+
+- **Matrix**, **Mattermost** and **Telegram** are experimental. Matrix single sign-on was tested
+  only against Synapse, not a real identity provider; the newer OIDC-native sign-in is missing.
+  Mattermost has no single sign-on (use an access token). Telegram needs a TDLib you install
+  yourself (1.8.21 or newer) and your own API ID and hash.
+- **Nextcloud Talk** rooms are not end-to-end encrypted.
+- Matrix: entering a recovery passphrase derives a key with the PBKDF2 round count that the
+  homeserver hands out, without an upper bound; a hostile homeserver can make that step very slow
+  (only when you restore a key backup).
+- **Large accounts.** The list is paged, but Teams, Talk, Matrix and Mattermost have no page API
+  for it: the backend reads the whole list once and hands out pages from it (kept for 120
+  seconds). Matrix reads at most 5,000 rooms. The title search asks the service only on Telegram;
+  elsewhere it searches the list the backend has read. A failed search on the server looks like
+  one without hits. Setting or clearing the list filter at 5,000 rows takes 90 to 140 ms.
+
+## Calls
+
+- **Not end-to-end encrypted.** Calls are encrypted to the server or the other end of the
+  connection (DTLS-SRTP); the service can listen in. The call window says so. Calls in an
+  end-to-end encrypted Matrix room are not end-to-end encrypted either.
+- **Which calls.** Talk: one to one, and group calls through a signaling server with a media
+  server (tested against a mock signaling server only). Matrix: one to one in chats of exactly two
+  people; MatrixRTC room calls are not supported. Teams and Telegram calls are not carried; the
+  call list only shows a hint.
+- **Video** is one to one only (Talk and Matrix, VP8) and chosen when the call starts: a voice call
+  cannot become a video call, and video cannot be added later in the call. When you switch the
+  camera off the other side sees a black picture, not a notice. Video in group calls is not
+  tested. A full HD screen at 30 frames per second is at the limit of the decoder. The Flatpak has
+  no camera access (no camera portal path, no `--device=all`).
+- **Screen sharing** needs a Wayland session with the desktop portal; X11 is refused. The screen
+  replaces the camera in the one video stream; there is no second stream as browser clients send.
+  With a Qt older than 6.5 screen sharing is not available.
+- **Interoperability** with other clients (Element, Talk in the browser) follows the
+  specifications but was never tried.
+- **Network changes.** Only the side that placed the call restarts ICE; the other side recovers
+  through the caller's 8-second outage timer. Talk group calls through a signaling server do not
+  restart. A change that keeps the same addresses and routes (the same Wi-Fi with the same
+  address) is not noticed. A peer-reflexive address can be spoofed by someone who knows the port;
+  the send budget per call bounds what that costs.
+- **Relays.** TURN over UDP, TCP and TLS is tested with a local coturn; through a proxy, TURN over
+  TCP and TLS is tested only against a simulated proxy.
+- **Ringing.** No call-waiting tone: a second call during a call only shows in its window. The
+  ringback of a call you place does not follow Do not disturb.
+- **Lock and panic** stop the devices and the media program at once, but a request that the
+  calls' actor has already sent to the server (start, accept) is not aborted; the server may hear
+  of the hang-up up to 20 seconds later.
+
+## Voice messages
+
+- A paused recording (at most 5 minutes) stays in the memory of the interface while the window
+  is locked, so that it is not lost. Everything else is cleared on lock.
+
+## Encryption of messages
+
+- **MLS (Whinchat-to-Whinchat encryption)** is experimental, off by default and **not externally
+  audited**. It covers one-to-one chats over Nextcloud Talk and Mattermost, between two Whinchat
+  users, and tested only against mock servers. Only the text is encrypted: files, voice messages
+  and polls are refused in such a conversation. **Metadata stays visible** to the provider: who
+  writes to whom, when, how often, roughly how long, and that MLS is used. The suite is not
+  post-quantum. No group chats, no second device. Messages are processed only while the
+  conversation is shown, so a key renewal outside the loaded history can put the session out of
+  step (it is then rebuilt; nothing falls back to plain text). Comparing the safety number is up
+  to you; there is no camera scan of the QR code. See `docs/mls.md`.
+- **OpenPGP** messages are experimental and not reviewed by others. New keys are stored with
+  Argon2id and AES-256/OCB, which GnuPG 2.4 cannot import; the key backup therefore holds a copy
+  locked the older way (iterated S2K), behind the passphrase of the backup file. See
+  `docs/keys-and-trust.md`.
+
+## Platform and packaging
+
+- The sandbox needs a Linux kernel with Landlock; some protections need Landlock ABI 9.
+- The program needs Qt 6.5 or newer for its window; with an older Qt it ends with a message.
+- The French translation is machine-made and not reviewed.
+- There are no published packages yet. The Flatpak and the Arch package are built and checked
+  locally (`scripts/package-check.sh`); the Arch checksum and the AppStream screenshots are filled
+  in on release day (`docs/releasing.md`).
+- Whinchat is a spare-time project and not an audited product. Weigh that before you rely on it
+  with accounts that matter.

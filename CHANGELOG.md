@@ -366,6 +366,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plain error messages: one shared notice (`ProblemNotice`) with a message in plain words, the next step to take and a folded "Details" (code, step and version only, never a secret or a message). Used for sign-in, a failed send, the offline banner, the stopped-backend notice and, new, a settings or account file that cannot be written (`error-storage`). The places not moved yet are listed in `docs/gui-contract.md`.
 - In-app help (F1, the question mark in the left bar, Settings > General): start tips, the shortcut list, what the padlock levels of messages and of calls mean, and "What's new" built into the program (`crates/whinchat-gui/data/whatsnew.md`, English). Works offline. F1 is reserved: it cannot be chosen as a panic key or push-to-talk key.
 - `docs/manual.md`: the user manual.
+- `docs/known-limitations.md`: what 0.1.0-alpha.1 lacks and what was only tested against mocks,
+  fakes and local test servers.
 
 #### Organisations, network and plugins
 
@@ -423,6 +425,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Tests, tools and build
 
+- `scripts/check-release-ready.sh` reports entries still under `[Unreleased]` (an error with
+  `--release`) and headings repeated in the section of the version; tested in
+  `tools/test-release-scripts.sh`.
 - Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
   conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
   of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with

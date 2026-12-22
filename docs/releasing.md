@@ -48,7 +48,9 @@ before `0.1.0`.
    then `cargo update --workspace` and check that only the workspace crates changed in
    `Cargo.lock`.
 2. `CHANGELOG.md`: rename `## [Unreleased]` content into `## [X] - YYYY-MM-DD`, open a new
-   empty `## [Unreleased]`. Also refresh `crates/whinchat-gui/data/whatsnew.md` (the "What's new"
+   empty `## [Unreleased]` (`check-release-ready.sh` warns while `[Unreleased]` still has entries,
+   and fails with `--release`). Check `docs/known-limitations.md` against the release. Also refresh
+   `crates/whinchat-gui/data/whatsnew.md` (the "What's new"
    of the in-app help; short English lines, at most 20), by hand.
 3. AppStream: add `<release version="X" date="YYYY-MM-DD" type="development">` (alpha and
    beta) or `type="stable"` to the `<releases>` of the metainfo, newest first. **Date

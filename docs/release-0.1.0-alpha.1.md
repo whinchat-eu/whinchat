@@ -31,10 +31,14 @@ what remains is everything that needs the owner: keys, repository, real screensh
 > (every change asks first), a Busy blocker and sync between two accounts, and plugins
 > (WebAssembly in a sandboxed process of their own, off by default).
 >
-> **Known limits.** No calls or video. Talk rooms are not end-to-end encrypted. The
-> sandbox needs a Linux kernel with Landlock. Notifications, the tray and the launcher
-> badge have seen little testing on real desktops. A Teams login sealed by an earlier
-> build must be signed in again once. See CHANGELOG.md for the full list.
+> **Known limits.** Nothing was tested against a real service, a real relay or a real
+> microphone or camera: only mocks, fakes and local test servers. Calls are not end-to-end
+> encrypted, and video is one to one only and chosen when the call starts. MLS is
+> experimental and not externally audited; the provider still sees the metadata. Talk rooms
+> are not end-to-end encrypted. The sandbox needs a Linux kernel with Landlock.
+> Notifications, the tray and the launcher badge have seen little testing on real desktops.
+> A Teams login sealed by an earlier build must be signed in again once. The full list is in
+> docs/known-limitations.md.
 >
 > **Verify your download.**
 >
