@@ -66,10 +66,17 @@ fn consent_on_both_sides_then_text_both_ways_and_the_lock_level() {
     let code = b.code_text(CONV).unwrap();
     assert_eq!(a.check_code(CONV, &code), Some(true));
     let last = code.chars().last().unwrap();
-    let other = format!("{}{}", &code[..code.len() - 1], if last == '0' { '1' } else { '0' });
+    let other = format!(
+        "{}{}",
+        &code[..code.len() - 1],
+        if last == '0' { '1' } else { '0' }
+    );
     assert_eq!(a.check_code(CONV, &other), Some(false));
     // The number typed with spaces counts too.
-    assert_eq!(a.check_code(CONV, &a.safety_number(CONV).unwrap()), Some(true));
+    assert_eq!(
+        a.check_code(CONV, &a.safety_number(CONV).unwrap()),
+        Some(true)
+    );
     assert_eq!(a.check_code(CONV, "nonsense"), None);
     a.set_verified(CONV, true);
     assert_eq!(a.active(CONV), Some(true));

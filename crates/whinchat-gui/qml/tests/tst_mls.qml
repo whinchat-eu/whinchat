@@ -16,10 +16,11 @@ Item {
         Mls.view = { enabled: true, rule: "free", status: "stored", convs: { "talk:a1|c1": c } }
     }
     function find(name) {
-        return findChild(bar, name)
+        return tc.findChild(bar, name)
     }
 
     TestCase {
+        id: tc
         name: "Mls"; when: windowShown
         function init() {
             App.language = "en"

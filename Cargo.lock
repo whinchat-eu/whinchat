@@ -8277,6 +8277,7 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "url",
+ "whinchat-mls",
  "whinchat-protocol",
  "whinchat-tls",
 ]
@@ -8298,6 +8299,7 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "url",
+ "whinchat-mls",
  "whinchat-protocol",
  "whinchat-tls",
 ]
