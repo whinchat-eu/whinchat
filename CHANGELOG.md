@@ -623,6 +623,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").
+- Calls: an ICE check from a private network (a peer-reflexive address) makes that address a
+  peer only under the same rule as private candidates (the account's server is in a private
+  network, or the person allowed it); before, one check got this device sending into its own
+  network.
+- Calls: whether the account's server is in a private network is no longer asked of the local
+  resolver when the network settings route the server through a proxy (the proxy resolves it).
+- Calls: "Hide my IP address" switched on during a call also holds for that call: a new host or
+  reflexive candidate (for example after an ICE restart on another network) is not sent, and the
+  call ends as blocked for privacy.
+- Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
+  `localhost.` with a final dot, and a name that resolves to such an address are refused like the
+  plain address.
+- MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
+  service could send one in the other side's name; an active or broken session now stays closed
+  ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
+  blocked key no longer ends a session or moves the pinned key.
+- MLS (experimental): a key renewal that brings another identity key than the pinned one is
+  refused (the session is out of step); before, the session went on under the new key while the
+  safety number and the "verified" mark still named the old one.
+- MLS (experimental): a ciphertext that the service shows again as a new message, or an own
+  message it shows as one of the other side, is marked as already read; before, the remembered
+  text was shown again as if it had just been sent.
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
@@ -638,6 +660,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The camera of a call follows the call window: it stops while no call window is on screen
   (minimised or hidden) and comes back when one is shown; the main window in the tray no longer
   decides it (review F8).
+- Calls: a camera opened for the test of the settings page or for scanning a QR code sends no
+  picture into a video call whose windows are hidden; before, the call got every picture of it.
 - A voice recording pauses (microphone off, recording kept) when its window is minimised or
   hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
   microphone again. A started recording is no longer dropped without a click (review F9).

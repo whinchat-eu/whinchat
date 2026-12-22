@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -74,6 +74,9 @@ pub(super) struct CallsHub {
     media: Mutex<Option<Arc<MediaClient>>>,
     /// Hang-ups and refusals on their way to a backend (the actor does not wait for them).
     telling: Arc<AtomicUsize>,
+    /// Grows with every end of all calls (lock, panic lock), at once and from any thread: no call
+    /// gets a device until the actor ended them (also after an unlock that came first).
+    ended: AtomicU64,
     tx: mpsc::UnboundedSender<Work>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Work>>>,
 }
@@ -94,6 +97,7 @@ impl CallsHub {
             frames: Mutex::new(HashMap::new()),
             media: Mutex::new(None),
             telling: Arc::new(AtomicUsize::new(0)),
+            ended: AtomicU64::new(0),
             tx,
             rx: Mutex::new(Some(rx)),
         }
@@ -110,7 +114,9 @@ enum Work {
     Command(CallCommand),
     /// A call event of the backend of this account key.
     Backend(String, CallEvent),
-    Media(MediaEvent),
+    /// An event of the media process; a frame holds its slot of [`forward_media`] until the
+    /// actor has handled it.
+    Media(MediaEvent, Option<tokio::sync::OwnedSemaphorePermit>),
     /// The media process (of this start) or its pipe ended.
     MediaGone(u64),
     /// A timer: only valid while the call still has this epoch.
@@ -200,6 +206,8 @@ struct Actor {
     net_burst: Option<(u64, std::time::Instant)>,
     /// The voices of each call, mixed for the one speaker.
     mixers: HashMap<CallKey, mix::Mixer>,
+    /// [`CallsHub::ended`] when the actor last ended all calls.
+    ended_seen: u64,
 }
 
 impl Inner {
@@ -232,6 +240,7 @@ impl Inner {
             net_live: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             net_burst: None,
             mixers: HashMap::new(),
+            ended_seen: 0,
         };
         if let Some(watch) = &self.calls.cfg.net_watch {
             let tx = self.calls.tx.clone();
@@ -290,13 +299,15 @@ impl Inner {
     /// Test hook: an event as the media process would send it.
     #[cfg(test)]
     pub(super) fn calls_inject_media(&self, event: MediaEvent) {
-        self.calls.send(Work::Media(event));
+        self.calls.send(Work::Media(event, None));
     }
 
     /// Ends every call at once: the panic lock and the lock screen call this. The media process
     /// stops here, without waiting for the actor (which may wait for a slow backend); the calls
     /// end and the backends are told through the actor, and it does not wait for their answers.
     pub(super) fn calls_end_all(&self, why: Block) {
+        // No device for these calls again, although the actor may be busy for a while.
+        self.calls.ended.fetch_add(1, Ordering::SeqCst);
         // First in the queue: the end of the stopped process must not end the calls as failed.
         self.calls.send(Work::EndAll(why));
         // (The handle stays: the actor's next start replaces it.)
@@ -440,7 +451,7 @@ impl Actor {
             }
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
-            Work::Media(event) => self.media_event(inner, event).await,
+            Work::Media(event, _slot) => self.media_event(inner, event).await,
             Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
             Work::NetChanged(change) => self.net_changed(change),
             Work::NetSettled { token } => {
@@ -480,6 +491,7 @@ impl Actor {
                 }
             }
             Work::EndAll(why) => {
+                self.ended_seen = inner.calls.ended.load(Ordering::SeqCst);
                 let all: Vec<(String, CallId)> = lock(&inner.calls.book)
                     .calls()
                     .iter()
@@ -564,14 +576,18 @@ impl Actor {
             tracing::info!(target: "whinchat::calls", "the ring has no speaker: {:?}", f.error);
         }
         for _ in 0..3 {
+            // A lock whose end of the calls is still in the queue (the person may have unlocked
+            // meanwhile): no call gets a device back, not even one answered after the lock.
+            let lock_pending = inner.calls.ended.load(Ordering::SeqCst) != self.ended_seen;
             let active: Vec<ActiveCall> = lock(&inner.calls.book)
                 .calls()
                 .iter()
                 .filter(|r| {
-                    matches!(
-                        r.state,
-                        CallState::Connecting | CallState::Active | CallState::Reconnecting
-                    )
+                    !lock_pending
+                        && matches!(
+                            r.state,
+                            CallState::Connecting | CallState::Active | CallState::Reconnecting
+                        )
                 })
                 .map(|r| ActiveCall {
                     id: device_id(&r.account, &r.info.id),
@@ -1326,10 +1342,13 @@ impl Actor {
             self.note_route(session, *state);
         }
         match event {
+            // (The setting as it is now counts too: switched on during a call, a new address of
+            // this device, such as one an ICE restart gathers on another network, stays hidden.)
             MediaEvent::Sdp { .. } | MediaEvent::LocalCandidate { .. }
-                if lock(&inner.calls.book)
+                if (lock(&inner.calls.book)
                     .get(&key, &call)
                     .is_some_and(|r| r.hide_ip)
+                    || inner.calls_hide_ip())
                     && match &event {
                         MediaEvent::Sdp { sdp, .. } => names_a_local_address(sdp),
                         MediaEvent::LocalCandidate { candidate, .. } => {
@@ -1533,21 +1552,13 @@ impl Actor {
             MediaMode::Synthetic => Ok(client::spawn_synthetic().await),
             MediaMode::Process(exe) => client::spawn_process(exe.clone(), &[]).await,
         };
-        let Ok((client, mut events)) = started else {
+        let Ok((client, events)) = started else {
             tracing::warn!(target: "whinchat::calls", "the media process did not start");
             return None;
         };
-        let tx = self.tx.clone();
         self.media_gen += 1;
         let generation = self.media_gen;
-        tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                if tx.send(Work::Media(event)).is_err() {
-                    return;
-                }
-            }
-            let _ = tx.send(Work::MediaGone(generation));
-        });
+        tokio::spawn(forward_media(events, self.tx.clone(), generation));
         let client = Arc::new(client);
         self.media = Some(client.clone());
         if let Some(inner) = self.inner.upgrade() {
@@ -1590,7 +1601,22 @@ impl Actor {
                     .map(|x| (x.meta.calls_private_peers, x.meta.server.clone()))
             })
             .unwrap_or_default();
-        if allowed || super::calls_net::peers::server_is_private(server.as_deref()).await {
+        let egress = self
+            .cfg
+            .net
+            .egress
+            .clone()
+            .unwrap_or_else(whinchat_plugin_net::Egress::current);
+        let dialer = self
+            .cfg
+            .net
+            .dialer
+            .clone()
+            .unwrap_or_else(|| Arc::new(super::calls_net::SystemDialer));
+        if allowed
+            || super::calls_net::peers::server_is_private(server.as_deref(), &egress, &*dialer)
+                .await
+        {
             self.private_peers.insert((key.to_string(), call.clone()));
         }
         let session = SessionId(self.next_session);
@@ -1767,7 +1793,11 @@ impl Actor {
                 from,
                 data,
             } => {
-                self.pump.note_recv(session, from, &data);
+                let private_ok = self
+                    .back
+                    .get(&session)
+                    .is_some_and(|(ck, _)| self.private_peers.contains(ck));
+                self.pump.note_recv(session, from, &data, private_ok);
                 self.send_media(MediaCommand::NetRecv {
                     session,
                     socket,
@@ -2186,10 +2216,104 @@ impl Inner {
     }
 }
 
+/// Frames of the media process that may wait in the actor's queue, pictures and sound apart.
+/// Only the newest picture is shown and older sound is stale; a stalled actor (a backend that
+/// takes seconds) or a process that floods must not fill the memory with them.
+const PICTURES_IN_FLIGHT: usize = 4;
+const SOUNDS_IN_FLIGHT: usize = 256;
+
+/// Hands the events of one start of the media process to the actor. The channel from the pipe
+/// is bounded, the actor's queue is not: frames beyond [`PICTURES_IN_FLIGHT`] and
+/// [`SOUNDS_IN_FLIGHT`] are dropped here. Other events always go on (none may be lost).
+async fn forward_media(
+    mut events: mpsc::Receiver<MediaEvent>,
+    tx: mpsc::UnboundedSender<Work>,
+    generation: u64,
+) {
+    let pictures = Arc::new(tokio::sync::Semaphore::new(PICTURES_IN_FLIGHT));
+    let sounds = Arc::new(tokio::sync::Semaphore::new(SOUNDS_IN_FLIGHT));
+    while let Some(event) = events.recv().await {
+        let slot = match &event {
+            MediaEvent::Frame { frame, .. } => {
+                let slots = match frame.data {
+                    FrameData::Video { .. } => &pictures,
+                    FrameData::Audio { .. } => &sounds,
+                };
+                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                    continue;
+                };
+                Some(slot)
+            }
+            _ => None,
+        };
+        if tx.send(Work::Media(event, slot)).is_err() {
+            return;
+        }
+    }
+    let _ = tx.send(Work::MediaGone(generation));
+}
+
 #[derive(Clone, Copy)]
 enum EndReasonOrMissed {
     Missed,
     Ended(whinchat_protocol::EndReason),
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use whinchat_media::proto::MediaFrame;
+
+    use super::*;
+
+    fn picture() -> MediaEvent {
+        MediaEvent::Frame {
+            session: SessionId(1),
+            frame: MediaFrame {
+                track: Track::Camera,
+                pts_us: 0,
+                data: FrameData::Video {
+                    width: 1920,
+                    height: 1080,
+                    i420: vec![0; 1920 * 1080 * 3 / 2],
+                },
+            },
+        }
+    }
+
+    /// A media process that floods pictures while the actor is busy: the actor's queue holds a
+    /// few, the rest is dropped, and the events that are not frames still go through.
+    #[tokio::test]
+    async fn a_flood_of_frames_does_not_fill_the_actor_queue() {
+        let (events, rx) = mpsc::channel(client::CHANNEL_DEPTH);
+        let (tx, mut work) = mpsc::unbounded_channel();
+        tokio::spawn(forward_media(rx, tx, 7));
+        for _ in 0..1000 {
+            let _ = events.try_send(picture());
+            tokio::task::yield_now().await;
+        }
+        assert!(work.len() <= PICTURES_IN_FLIGHT, "{} queued", work.len());
+        // The actor takes them: the slots come free, the next pictures pass.
+        while work.try_recv().is_ok() {}
+        events.send(picture()).await.unwrap();
+        events
+            .send(MediaEvent::Error {
+                session: None,
+                error: MediaError::Engine,
+            })
+            .await
+            .unwrap();
+        drop(events);
+        let mut got = Vec::new();
+        while let Some(w) = work.recv().await {
+            got.push(match w {
+                Work::Media(MediaEvent::Frame { .. }, Some(_)) => "frame",
+                Work::Media(MediaEvent::Error { .. }, None) => "error",
+                Work::MediaGone(7) => "gone",
+                _ => "other",
+            });
+        }
+        assert_eq!(got, ["frame", "error", "gone"]);
+    }
 }
 
 #[cfg(test)]

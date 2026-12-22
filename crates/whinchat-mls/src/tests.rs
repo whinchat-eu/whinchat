@@ -85,8 +85,42 @@ fn decline_and_end() {
     let end = a.s.end();
     assert_eq!(a.s.phase(), Phase::Idle);
     assert_eq!(b.one(&end), Event::Ended);
-    assert_eq!(b.s.phase(), Phase::Idle);
+    // An end is not signed: it closes the session but never opens plain text on the other side.
+    assert_eq!(b.s.phase(), Phase::Broken(Broken::EndedByPeer));
+    assert!(b.s.phase().protects());
     assert!(b.s.encrypt(&b.id, "x").is_err());
+    b.s.end();
+    assert_eq!(b.s.phase(), Phase::Idle);
+}
+
+#[test]
+fn an_end_anyone_can_forge_does_not_open_plain_text() {
+    let (_a, mut b) = pair();
+    // The service makes the end itself: no key is needed for it.
+    let forged = wire::encode(wire::Kind::End, b"");
+    assert_eq!(b.one(&forged), Event::Ended);
+    assert!(b.s.phase().protects());
+    // A pending invitation is only withdrawn.
+    let (mut c, mut d) = (Client::new(), Client::new());
+    d.one(&c.s.invite(&c.id).unwrap());
+    assert_eq!(d.one(&forged), Event::Ended);
+    assert_eq!(d.s.phase(), Phase::Idle);
+}
+
+#[test]
+fn a_renewal_with_a_new_identity_key_is_refused() {
+    let (mut a, mut b) = pair();
+    // A's turn in epoch 1 (leaf 1); the commit carries another key than the pinned one.
+    let other = Identity::generate().unwrap();
+    let commit = a.s.renewal_with_new_key(&a.id, &other).unwrap();
+    assert_eq!(b.one(&commit), Event::OutOfStep);
+    assert_eq!(b.s.phase(), Phase::Broken(Broken::OutOfStep));
+    assert_eq!(b.s.peer_key(), Some(a.id.public().to_vec()));
+    // An honest renewal keeps the key and goes through.
+    let (mut a, mut b) = pair();
+    let commit = renew(&mut a);
+    assert_eq!(b.one(&commit), Event::Renewed);
+    assert_eq!(b.s.peer_key(), Some(a.id.public().to_vec()));
 }
 
 #[test]

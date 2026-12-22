@@ -224,12 +224,19 @@ impl State {
         self.ring.is_some() && !self.in_call()
     }
 
+    /// A call wants the camera: one has video on and a call window shows it (or the person keeps
+    /// the camera on while hidden).
+    fn call_camera(&self) -> bool {
+        self.calls.iter().any(|c| c.video)
+            && !(self.prefs.camera_off_when_hidden && self.call_hidden)
+    }
+
     fn want_camera(&self) -> bool {
         if !self.calls_ok || !self.video_ok {
             return false;
         }
         let off = self.prefs.camera_off_when_hidden;
-        (self.calls.iter().any(|c| c.video) && !(off && self.call_hidden))
+        self.call_camera()
             || (self.test.is_some_and(|t| t.camera) && !(off && self.hidden))
             || (self.scan && !self.hidden)
     }
@@ -591,7 +598,8 @@ impl DeviceHost {
             {
                 let frame = Arc::new(frame);
                 st.local_video = Some(frame.clone());
-                if st.tick.is_multiple_of(VIDEO_EVERY) && st.calls.iter().any(|c| c.video) {
+                // Open for the settings test alone (the call windows hidden): not the call's.
+                if st.tick.is_multiple_of(VIDEO_EVERY) && st.call_camera() {
                     out.camera = Some((*frame).clone().into_media(Track::Camera, st.tick * 20_000));
                 }
             }
@@ -1104,6 +1112,24 @@ mod tests {
         p.fail_next_open(Slot::Camera, DeviceError::NoDevice);
         assert_eq!(h.scan_start().map(|_| ()), Err(DeviceError::NoDevice));
         assert!(!h.scanning());
+        // A video call whose windows are hidden (camera off while hidden): the camera opens for
+        // the scan in the main window, but none of its pictures goes to the call.
+        h.sync_calls(&[call("a", true)]);
+        h.set_call_window_hidden(true);
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        h.scan_start().unwrap();
+        assert!(h.scanning());
+        for _ in 0..4 {
+            let out = h.pump();
+            assert!(
+                out.camera.is_none(),
+                "a picture of the scan went to the call"
+            );
+            assert!(out.targets.iter().all(|t| !t.camera));
+        }
+        assert!(h.local_video().is_some(), "the scan sees the code");
+        h.scan_stop();
+        assert_eq!(p.open_now(Slot::Camera), 0);
     }
 
     fn call(id: &str, video: bool) -> ActiveCall {
@@ -1451,6 +1477,27 @@ mod tests {
         assert!(h.open_devices().camera, "the test is on the main window");
         h.set_window_hidden(true);
         assert!(!p.any_open());
+    }
+
+    /// The camera that a test of the settings page opens while the call windows are hidden is
+    /// the test's: the video call whose camera is off for its hidden windows gets no picture.
+    #[test]
+    fn a_camera_opened_for_the_settings_test_sends_nothing_to_a_call_whose_windows_are_hidden() {
+        let (h, _, p) = host();
+        h.sync_calls(&[call("a", true)]);
+        h.set_call_window_hidden(true);
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        h.test_start(false, true).unwrap();
+        assert_eq!(p.open_now(Slot::Camera), 1, "the test shows a picture");
+        for _ in 0..4 {
+            let out = h.pump();
+            assert!(out.camera.is_none(), "a picture went to the call");
+            assert!(out.targets.iter().all(|t| !t.camera));
+        }
+        assert!(h.local_video().is_some(), "the preview of the test");
+        // Shown again: the call has its picture.
+        h.set_call_window_hidden(false);
+        assert!((0..4).any(|_| h.pump().camera.is_some()));
     }
 
     #[test]

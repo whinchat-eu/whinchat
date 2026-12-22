@@ -1558,6 +1558,7 @@ async fn single_sign_on_trades_a_login_token() {
 // ---- calls --------------------------------------------------------------------
 
 const SDP_OFFER: &str = "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
+const SDP_VIDEO_OFFER: &str = "v=0\r\no=- 3 3 IN IP4 192.0.2.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\n";
 const SDP_ANSWER: &str = "v=0\r\no=- 2 2 IN IP4 192.0.2.2\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
 const CANDIDATE: &str = "candidate:1 1 udp 2130706431 192.0.2.7 50000 typ host";
 
@@ -1628,14 +1629,6 @@ async fn call_exchange(
     let mut sb = stream(b, bme).await;
     // The server hands out no TURN here; that is an empty list, not an error.
     assert!(a.call_ice_servers(ame).await.unwrap().len() <= 1);
-    // Video is not offered.
-    assert_eq!(
-        a.start_call(ame, conv, CallKind::Video)
-            .await
-            .unwrap_err()
-            .kind(),
-        ErrorKind::Unsupported
-    );
 
     let info = a.start_call(ame, conv, CallKind::Audio).await.unwrap();
     assert_eq!(info.security, CallSecurity::TransportOnly);
@@ -1716,6 +1709,29 @@ async fn call_exchange(
     .await;
     b.decline_call(bme, &again.id).await.unwrap();
     wait_for(&mut sa, remote_is(&again.id, RemoteEvent::Declined)).await;
+
+    // A video call (offered since the video calls): the offer with a video section rings as one.
+    let video = a.start_call(ame, conv, CallKind::Video).await.unwrap();
+    assert_eq!(video.kind, CallKind::Video);
+    a.send_call_signal(
+        ame,
+        &video.id,
+        "",
+        &CallSignal::Offer(SDP_VIDEO_OFFER.into()),
+    )
+    .await
+    .unwrap();
+    let Event::Call(CallEvent::Incoming(ring)) = wait_for(
+        &mut sb,
+        call_event(|c| matches!(c, CallEvent::Incoming(i) if i.id == video.id)),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(ring.kind, CallKind::Video);
+    b.decline_call(bme, &ring.id).await.unwrap();
+    wait_for(&mut sa, remote_is(&video.id, RemoteEvent::Declined)).await;
 }
 
 #[tokio::test]

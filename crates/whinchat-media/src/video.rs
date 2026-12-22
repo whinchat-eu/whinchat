@@ -45,6 +45,11 @@ const BITS_PER_PIXEL: f64 = 0.04;
 /// A keyframe at least this often (frames), so a receiver that lost track recovers without a
 /// request (a peer that never sends PLI).
 const KEYFRAME_EVERY: u32 = 300;
+/// Keyframes asked for (PLI, FIR, our own reasons) come at most this often, in microseconds of
+/// the pictures' time. Rate control never skips a keyframe and gives each several frames' bits,
+/// so a peer that asked for one with every frame would make us send many times the budget
+/// (libwebrtc waits 300 ms as well). A request in between waits, it is not lost.
+const KEYFRAME_GAP_US: u64 = 300_000;
 /// A screen picture holds the track this long after the last one: camera pictures wait.
 pub const SCREEN_HOLD: Duration = Duration::from_millis(1000);
 
@@ -257,6 +262,8 @@ pub struct VideoSender {
     /// What the encoder was last told.
     rate_bps: u32,
     last_pts: Option<u64>,
+    /// When the last keyframe was sent (picture time).
+    last_key_pts: Option<u64>,
     key_wanted: bool,
     /// Frames not sent because the budget is too small (video drops first).
     pub starved: u64,
@@ -296,6 +303,7 @@ impl VideoSender {
             budget_bps: START_VIDEO_BPS,
             rate_bps: 0,
             last_pts: None,
+            last_key_pts: None,
             key_wanted: false,
             starved: 0,
             failed: 0,
@@ -400,11 +408,16 @@ impl VideoSender {
             };
             p
         };
-        let force = std::mem::take(&mut self.key_wanted) || switched;
+        let key_due = self
+            .last_key_pts
+            .is_none_or(|t| pts_us < t || pts_us - t >= KEYFRAME_GAP_US);
+        let force = switched || (self.key_wanted && key_due);
+        self.key_wanted &= !force;
         match encoder.encode(&picture, force) {
             Ok(Some(f)) => {
                 if f.keyframe {
                     self.keyframes += 1;
+                    self.last_key_pts = Some(pts_us);
                 }
                 Ok(Some(Encoded {
                     data: f.data,
@@ -633,6 +646,42 @@ mod tests {
             panic!("black frame did not decode");
         };
         assert!(p.i420[..320 * 240].iter().all(|&y| y < 24));
+    }
+
+    #[test]
+    fn a_flood_of_keyframe_requests_keeps_to_the_budget() {
+        let mut s = VideoSender::new();
+        s.set_estimate(2_000_000);
+        let mut keys = 0;
+        // Three seconds at 30 frames a second, a peer's request before every picture.
+        for t in 0..90u32 {
+            s.request_keyframe();
+            let pts = u64::from(t) * 33_334;
+            if let Some(f) = s
+                .encode(Track::Camera, 640, 360, &pattern(640, 360, t), pts)
+                .unwrap()
+            {
+                keys += usize::from(f.keyframe);
+            }
+        }
+        // One every 300 ms (ten in three seconds), not one a frame.
+        assert!((9..=11).contains(&keys), "{keys} keyframes");
+        // And a request in between is not lost: it comes once the gap is over.
+        let mut s = VideoSender::new();
+        s.set_estimate(2_000_000);
+        let first = encode_some(&mut s, 320, 240, 2);
+        assert!(first[0].keyframe && !first[1].keyframe);
+        s.request_keyframe();
+        let soon = s
+            .encode(Track::Camera, 320, 240, &pattern(320, 240, 2), 120_000)
+            .unwrap()
+            .unwrap();
+        assert!(!soon.keyframe);
+        let later = s
+            .encode(Track::Camera, 320, 240, &pattern(320, 240, 3), 300_000)
+            .unwrap()
+            .unwrap();
+        assert!(later.keyframe);
     }
 
     #[test]

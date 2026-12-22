@@ -15,8 +15,12 @@ externally audited" wherever the feature shows up, and so should you when you re
   reads its database or its backups, an administrator of the server) stores and forwards only
   ciphertext. It cannot read the text and cannot change it without the change being noticed:
   a changed message does not decrypt and is shown as damaged.
-- **Forward secrecy.** Each message has its own key, derived in a ratchet and deleted after use.
-  Whoever steals the state of a device later cannot read messages it had already read.
+- **Forward secrecy of the keys.** Each message has its own key, derived in a ratchet and deleted
+  after use (the secrets of the last 3 epochs are kept for late messages). Whoever steals the state
+  of a device later cannot decrypt old ciphertexts with it. It does **not** hide the history this
+  installation already shows: the plaintexts of the last 2000 messages of each conversation are
+  kept, sealed, in the state file (see "Storage"), and whoever has that file and its keyring key
+  reads them, as with any message history on the computer.
 - **Recovery after a compromise.** The two sides renew their keys in turns (an MLS commit, see
   "Key renewal"). After a renewal an attacker who had copied the old state cannot read new messages.
 - **Who wrote a message.** Every message is signed with the sender's MLS identity key; a message
@@ -37,7 +41,9 @@ externally audited" wherever the feature shows up, and so should you when you re
   messages and polls (they would go out in the clear). Reactions are made by the service.
 - **Dropping, delaying and replaying.** The provider can hold messages back, delete them or show an
   old ciphertext again in another place. A missing key renewal is noticed (the session is out of
-  step and is rebuilt); a replayed ciphertext shows the text of the message it was copied from.
+  step and is rebuilt); a ciphertext shown again as a new message (a replay), or an own message
+  shown as one of the other side (a reflection), is marked "could not be read (already read)"
+  instead of showing its text again.
 - **The end points.** Malware on either computer, a screenshot, a forwarded text.
 - **Quantum computers.** The cipher suite is classic (X25519, Ed25519). It is **not post-quantum**;
   see "Cipher suite". The "require quantum-safe" setting does not make these messages quantum-safe.
@@ -52,7 +58,7 @@ externally audited" wherever the feature shows up, and so should you when you re
 | Licence | MIT for all four, compatible with GPL-3.0-or-later (`cargo deny check`). |
 | Maintenance | Active upstream (releases through 2026, a 0.10 line in release candidates); maintained by the OpenMLS team, implements RFC 9420. |
 | C code | None at build or run time. `libcrux-secrets` names a Valgrind helper (`crabgrind`, built with `bindgen`) only under the test configuration `cfg(valgrind_ct_test)`; it is in `Cargo.lock` but never built. |
-| Advisories | `cargo audit` and `cargo deny` were run. Accepted with reasons in `deny.toml` / `.cargo/audit.toml`: `RUSTSEC-2026-0620` (curve25519-dalek 4.1.3, wrong results in the AVX-512 back end, which that crate selects only when it is built with a **nightly** compiler; releases are built with stable Rust, the fuzz builds are not shipped), `RUSTSEC-2026-0173` (`proc-macro-error2` unmaintained; a build-time macro of `hax-lib`), `RUSTSEC-2026-0330` and `RUSTSEC-2026-0331` (`libcrux-kem` 0.0.9: panics on short hybrid keys; the crate sits in `Cargo.lock` as an optional dependency of `hpke-rs` that is not enabled, so it is not compiled). |
+| Advisories | `cargo audit` and `cargo deny` were run. Accepted with reasons in `deny.toml` / `.cargo/audit.toml`: `RUSTSEC-2026-0620` (curve25519-dalek 4.1.3, wrong results in the AVX-512 back end, which that crate selects only when it is built with a **nightly** compiler; releases are built with stable Rust, the fuzz builds are not shipped), `RUSTSEC-2026-0173` (`proc-macro-error2` unmaintained; a build-time macro of `hax-lib`), `RUSTSEC-2026-0330` and `RUSTSEC-2026-0331` (`libcrux-kem` 0.0.9: panics on short hybrid keys; the crate sits in `Cargo.lock` as an optional dependency of `hpke-rs` that is not enabled, so it is not compiled; accepted for cargo-audit only, so `cargo deny`, which checks the compiled graph, fails if it ever gets compiled). |
 | Build cost | About 60 new packages in `Cargo.lock`, among them duplicates of RustCrypto crates in older versions. |
 
 ### Cipher suite
@@ -140,7 +146,11 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   in the conversation is encrypted or refused: when the text cannot be encrypted (too long, the
   state not readable, the store locked, out of step) the send fails with the reason and the text
   stays in the composer. Files, voice messages and polls are refused. Only ending the session
-  (an explicit action, confirmed) allows plain text again.
+  (an explicit action, confirmed) allows plain text again. An `end` that arrives is not signed
+  (the service could send one in the other side's name), so it closes an active or broken session
+  but leaves it *Broken* ("the other side ended it"): this side rebuilds it or ends it too. An
+  invitation or acceptance of a blocked key is dropped without touching the running or broken
+  session and without moving the pinned key.
 
 ### Key renewal and concurrent commits
 
@@ -148,21 +158,23 @@ The two members renew their keys in turns: in epoch *n* only the member with lea
 *n mod 2* may commit. Whinchat makes that commit before the 50th message of an epoch it sends.
 Because only one side may commit in an epoch, two honest clients never make concurrent commits.
 A commit from the member whose turn it is not (a damaged or rolled-back client, or a forgery) is
-refused and the session becomes *Broken*. A commit is applied by its sender as it is sent; the
-other side applies it when it arrives.
+refused and the session becomes *Broken*, and so is a commit that adds or removes a member or
+brings another identity key than the pinned one (the safety number and the trust level belong to
+that key). A commit is applied by its sender as it is sent; the other side applies it when it
+arrives.
 
 ### Lost, duplicated, reordered, edited and deleted messages
 
 | Case | What happens |
 | --- | --- |
 | Lost text message | Nothing: the next ones decrypt (the ratchet skips up to 1000 keys). |
-| Duplicate (history loaded again, a service that shows a message twice) | Each wire text is processed once; its plaintext is remembered (sealed) by the SHA-256 of the text and shown again. |
+| Duplicate (history loaded again) | Each wire text is processed once; its plaintext is remembered (sealed) by the SHA-256 of the text, with the service's id of the message it came in, and shown again for that message only. The same text under another message id is shown as already read. |
 | Reordered within an epoch | Decrypts (out-of-order window of 100 messages). |
 | A message of the previous epochs after a renewal | Decrypts (the secrets of 3 past epochs are kept). |
 | A message of the next epoch before its renewal commit | Held back and shown as "waiting for the key renewal", read when the commit arrives. |
 | Lost or deleted renewal commit | After 3 held-back messages, or a message two epochs ahead, the session is **out of step**. |
 | Edited message | An edit made in Whinchat sends a new ciphertext; the service shows the new text, which is read as a new message. A text changed by the service does not decrypt and is shown as damaged. |
-| Deleted message | Nothing to do; the plaintext of a deleted message is dropped from memory with the row. |
+| Deleted message | Nothing to do. Its remembered plaintext stays in the sealed state until it drops out of the last 2000 of the conversation (or "Delete all local data"). |
 | Own messages | MLS cannot decrypt what this installation sent; the plaintext is remembered (sealed) when it is sent and shown for the echo. A message sent from another device shows "sent from another device". |
 
 **Out of step (divergence):** the conversation shows a banner "The encrypted session is out of
@@ -200,7 +212,7 @@ other state the lock is what the service reports (Talk and Mattermost: encrypted
 `mls = "forbidden"` switches the feature off and disables its switch; sessions are not started or
 accepted and messages are not read (they show the hint line). `mls = "required"` switches the
 feature on and locks it on; a session cannot be ended by the person (an `end` from the other side
-makes it *Broken* instead of plain text). `"forbidden"` wins over `"required"`. See
+leaves it *Broken*, as always, and here the person cannot end it either). `"forbidden"` wins over `"required"`. See
 [enterprise.md](enterprise.md).
 
 ### Groups and several devices (design only, not built)

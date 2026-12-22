@@ -1317,19 +1317,50 @@ async fn an_ice_check_from_an_unannounced_address_makes_it_a_peer() {
     let _local = open_host(&mut p, &mut rx, 1).await;
     let noise: SocketAddr = "198.51.100.20:4000".parse().unwrap();
     let checker: SocketAddr = "198.51.100.21:4000".parse().unwrap();
-    p.note_recv(S, Some(noise), b"not a check at all, longer than twenty");
+    p.note_recv(
+        S,
+        Some(noise),
+        b"not a check at all, longer than twenty",
+        false,
+    );
     let (_, check) = whinchat_stun::binding_request();
     // A Binding success response is no check either.
     let mut response = check.clone();
     response[..2].copy_from_slice(&[0x01, 0x01]);
-    p.note_recv(S, Some(noise), &response);
-    p.note_recv(S, Some(checker), &check);
+    p.note_recv(S, Some(noise), &response, false);
+    p.note_recv(S, Some(checker), &check, false);
     p.net_send(S, SocketId(1), Some(noise), b"x".to_vec())
         .unwrap();
     assert_eq!(p.dropped(S).stranger, 1);
     p.net_send(S, SocketId(1), Some(checker), b"x".to_vec())
         .unwrap();
     assert_eq!(p.dropped(S).stranger, 1);
+}
+
+/// An ICE check from a private network makes no peer unless the call accepts private candidates:
+/// otherwise a participant who gets one check through (or a forged sender address) would make
+/// this device send into its own network, which the candidate rule forbids.
+#[tokio::test]
+async fn an_ice_check_from_a_private_network_needs_the_consent_of_the_call() {
+    // The gate of the program: a private address passes it, only the peer list holds it back.
+    let (mut p, mut rx, _d) = pump_with(direct(), false, false);
+    p.open_session(S, &[], false).unwrap();
+    let _local = open_host(&mut p, &mut rx, 1).await;
+    let (_, check) = whinchat_stun::binding_request();
+    for lan in [
+        "192.168.1.20:4000",
+        "10.0.0.7:4000",
+        "[fd12::7]:4000",
+        "100.64.1.2:4000",
+    ] {
+        let lan: SocketAddr = lan.parse().unwrap();
+        p.note_recv(S, Some(lan), &check, false);
+        assert!(p.peers_of(S).is_empty(), "{lan}");
+    }
+    // With consent (a server in a private network, or the person's switch) it is a peer.
+    let lan: SocketAddr = "192.168.1.20:4000".parse().unwrap();
+    p.note_recv(S, Some(lan), &check, true);
+    assert_eq!(p.peers_of(S), [lan]);
 }
 
 /// The send budget of a call: a burst beyond it is dropped, the sessions of one call share it,
