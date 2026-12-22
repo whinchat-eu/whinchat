@@ -95,7 +95,7 @@ if [ "$DO_FLATPAK" = 1 ]; then
     fi
 
     step "Flatpak: process isolation (Landlock and seccomp of host and decoder)"
-    for b in corp talk matrix; do
+    for b in corp talk matrix telegram teamserver; do
         out=$("${FPRUN[@]}" --command=whinchat-host $ID --backend "$b" --list-profiles 2>&1) \
             && grep -q 'landlock abi [0-9]*, files on.*scope on, seccomp Kill' <<<"$out" \
             && ok "host $b: $out" || fail "host $b sandbox: $out"

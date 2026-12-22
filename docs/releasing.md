@@ -160,6 +160,10 @@ It writes, next to the tarball:
   Linux x86-64 target without dev dependencies, so each document lists exactly the crates
   that binary is built from (the sign-in window and the Qt libraries are system libraries
   and are not crates; they are listed in `THIRD-PARTY-LICENSES.md` and the packages).
+  Known limit: `cargo-cyclonedx` resolves features for the whole workspace, so the document of `whinchat`
+  also lists the WebRTC engine crates (`str0m`, `dimpl`) although the interface is linked without them
+  (`cargo tree -p whinchat-gui` has none, and the package checks look for them in the binary): it errs on
+  the side of listing too much, never too little.
 - `dist/whinchat-X-sbom.tar.gz`: the seven files in a deterministic archive (sorted, the
   commit's time, owner 0, `gzip -n`). Its line is added to `dist/SHA256SUMS` (**run the
   script before signing** `SHA256SUMS`; a signature made earlier no longer matches).
