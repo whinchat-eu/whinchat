@@ -284,6 +284,9 @@ impl AudioCapture for QtMic {
             return Err(DeviceError::NoDevice);
         }
         lock(&self.shared.errors)[SLOT_MIC] = None;
+        // What the Qt thread captured between the last close and now belongs to the last use of
+        // the microphone, not to this one: it is never sent.
+        lock(&self.shared.mic).clear();
         self.shared.set_desired(SLOT_MIC, Some(device.to_string()));
         Ok(())
     }
@@ -364,6 +367,7 @@ impl VideoCapture for QtCamera {
             return Err(DeviceError::NoDevice);
         }
         lock(&self.shared.errors)[SLOT_CAM] = None;
+        *lock(&self.shared.camera) = None;
         self.shared.set_desired(SLOT_CAM, Some(device.to_string()));
         Ok(())
     }
