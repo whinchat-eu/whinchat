@@ -17,8 +17,7 @@ fn badge(s: &State, id: &str) -> String {
     s.message_rows()
         .into_iter()
         .find(|r| r.id == id)
-        .map(|r| r.pgp_json)
-        .unwrap_or_else(|| panic!("no row {id}"))
+        .map_or_else(|| panic!("no row {id}"), |r| r.pgp_json)
 }
 
 #[test]
