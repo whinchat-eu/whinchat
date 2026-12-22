@@ -51,9 +51,21 @@ mod tests {
         let n = items_of(TEXT).len();
         assert_eq!(items_of(TEXT_DE).len(), n);
         assert_eq!(items_of(TEXT_FR).len(), n);
-        assert_ne!(items_of(TEXT_DE), items_of(TEXT), "the German list is translated");
-        assert_ne!(items_of(TEXT_FR), items_of(TEXT), "the French list is translated");
-        assert_eq!(text_for("sv"), TEXT, "any other language shows the English list");
+        assert_ne!(
+            items_of(TEXT_DE),
+            items_of(TEXT),
+            "the German list is translated"
+        );
+        assert_ne!(
+            items_of(TEXT_FR),
+            items_of(TEXT),
+            "the French list is translated"
+        );
+        assert_eq!(
+            text_for("sv"),
+            TEXT,
+            "any other language shows the English list"
+        );
     }
 
     fn list_is_short_plain_and_not_empty(text: &str) {
