@@ -199,6 +199,9 @@ the permissive alternative named here is the one used:
   decoder process, and of call audio, in the media process; a pure Rust implementation of RFC 6716, no dependencies. See
   `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+- `rqrr` ((MIT OR Apache-2.0) AND ISC; the ISC part is the code taken over from the C library
+  quirc) with `g2p`, `g2gen`, `g2poly` (MIT OR Apache-2.0) and `lru` (MIT): the QR code reader of
+  the scan dialog, in the decoder process only, without its `image` feature
 
 ## Media process: WebRTC engine (Rust crates)
 

@@ -24,6 +24,30 @@ fn refusal(e: &ImageError) -> Refusal {
 }
 
 pub fn decode(bytes: &[u8], max_dim: u32) -> Result<DecodedImage, Refusal> {
+    let (img, format, sw, sh) = open(bytes, max_dim)?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(rgba.as_raw(), w, h, ExtendedColorType::Rgba8)
+        .map_err(|_| Refusal::Malformed)?;
+    if png.len() > MAX_RESPONSE_BYTES - 1024 * 1024 {
+        // Ask for a smaller `max_dim`.
+        return Err(Refusal::TooLarge);
+    }
+    Ok(DecodedImage {
+        format,
+        source_width: sw,
+        source_height: sh,
+        width: w,
+        height: h,
+        png,
+    })
+}
+
+/// The picture in `bytes`, at most `max_dim` x `max_dim`, upright, with its format and its
+/// size in the file. All the bounds of the decoder apply.
+pub fn open(bytes: &[u8], max_dim: u32) -> Result<(DynamicImage, ImageFormat, u32, u32), Refusal> {
     if !(1..=MAX_THUMBNAIL_SIDE).contains(&max_dim) {
         return Err(Refusal::BadRequest);
     }
@@ -76,22 +100,5 @@ pub fn decode(bytes: &[u8], max_dim: u32) -> Result<DecodedImage, Refusal> {
     // Metadata is dropped by the re-encoding, so the camera's rotation is
     // applied here.
     img.apply_orientation(orientation);
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let mut png = Vec::new();
-    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
-        .write_image(rgba.as_raw(), w, h, ExtendedColorType::Rgba8)
-        .map_err(|_| Refusal::Malformed)?;
-    if png.len() > MAX_RESPONSE_BYTES - 1024 * 1024 {
-        // Ask for a smaller `max_dim`.
-        return Err(Refusal::TooLarge);
-    }
-    Ok(DecodedImage {
-        format,
-        source_width: sw,
-        source_height: sh,
-        width: w,
-        height: h,
-        png,
-    })
+    Ok((img, format, sw, sh))
 }
