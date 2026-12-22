@@ -5,7 +5,7 @@
 #
 # - one container (matrixdotorg/synapse), SQLite, TLS served by Synapse itself
 # - bound to 127.0.0.1 only; self-signed CA + server certificate are generated
-#   into the state directory (default: <repo>/target/matrix-instance), never
+#   into the state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/matrix-instance), never
 #   installed into any trust store
 # - no federation: no outgoing connection to other servers or key servers
 # - synthetic users with random passwords, written to an env file (mode 600)
@@ -14,7 +14,7 @@
 # Variables (all optional):
 #   CONTAINER=podman|docker   container engine (default: podman)
 #   MATRIX_PORT=8448          HTTPS port on 127.0.0.1
-#   MATRIX_STATE_DIR=...      state directory (default: <repo>/target/matrix-instance)
+#   MATRIX_STATE_DIR=...      state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/matrix-instance)
 #   MATRIX_PREFIX=...         name of the container, volume and label (default:
 #                             whinchat-matrix-test), to run a second instance
 #   MATRIX_TURN_URIS, MATRIX_TURN_SECRET   a TURN server for calls: space separated URIs
@@ -36,7 +36,7 @@ MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave erin frank grace}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-STATE_DIR=${MATRIX_STATE_DIR:-$REPO_DIR/target/matrix-instance}
+STATE_DIR=${MATRIX_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/matrix-instance}
 ENV_FILE=$STATE_DIR/matrix.env
 CA_FILE=$STATE_DIR/certs/ca.crt
 CONF_FILE=$STATE_DIR/conf/homeserver.yaml

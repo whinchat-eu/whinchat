@@ -99,7 +99,9 @@ ensure_rust() {
 # is never silent (docs/ci.md).
 run_tests() {
     ensure_rust
-    cd "$here"
+    cd "$here" || exit 1
+    # Scratch XDG folders, no keyring, no session bus: test builds refuse the real profile.
+    . scripts/lib/isolate.sh
     step "cargo test --workspace --locked --no-fail-fast"
     log=${TEST_LOG:-${TMPDIR:-/tmp}/whinchat-test.log}
     set +e
@@ -132,7 +134,7 @@ run_tests() {
 
 run_build() {
     ensure_rust
-    cd "$here"
+    cd "$here" || exit 1
     step "cargo build --workspace --locked"
     cargo build --workspace --locked
 }
@@ -141,7 +143,7 @@ run_build() {
 # Ubuntu 24.04 ships Qt 6.4: the program builds and the Rust tests pass there, but the QML
 # tests fail by design, so they are skipped there, loudly. QML_FORCE=1 runs them anyway.
 run_gui_tests() {
-    cd "$here"
+    cd "$here" || exit 1
     step "QML tests"
     local qmake qt
     qmake=$(command -v qmake6 || command -v qmake || true)

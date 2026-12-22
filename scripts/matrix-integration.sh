@@ -8,12 +8,16 @@ set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# Scratch XDG folders, no keyring, no session bus; podman keeps its image store.
+export ISOLATE_PODMAN=1
+. "$SCRIPT_DIR/lib/isolate.sh"
 INSTANCE="$SCRIPT_DIR/matrix-instance.sh"
 
 cleanup() {
   status=$?
   trap - EXIT INT TERM
   "$INSTANCE" down || echo "warning: the test instance could not be removed completely" >&2
+  isolate_cleanup
   exit "$status"
 }
 trap cleanup EXIT

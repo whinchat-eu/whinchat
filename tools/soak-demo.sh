@@ -40,6 +40,8 @@ export XDG_CONFIG_HOME=$SCRATCH/xdg/config XDG_DATA_HOME=$SCRATCH/xdg/data
 export XDG_CACHE_HOME=$SCRATCH/xdg/cache XDG_STATE_HOME=$SCRATCH/xdg/state
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent QT_QPA_PLATFORM=offscreen
 export WHINCHAT_NO_KEYRING=1 QT_FORCE_STDERR_LOGGING=1
+# Checks the folders above (one in the real profile, SCRATCH below ~/.cache say, is replaced).
+. "$root/scripts/lib/isolate.sh"
 [ -z "${DEMO_SCALE:-}" ] || export WHINCHAT_DEMO_SCALE=$DEMO_SCALE
 unset WHINCHAT_LOG WHINCHAT_HOST WHINCHAT_IN_PROCESS
 

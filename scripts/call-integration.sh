@@ -16,9 +16,12 @@ set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# Scratch XDG folders, no keyring, no session bus; podman keeps its image store.
+export ISOLATE_PODMAN=1
+. "$SCRIPT_DIR/lib/isolate.sh"
 CONTAINER=${CONTAINER:-podman}
 COTURN_IMAGE=${COTURN_IMAGE:-docker.io/coturn/coturn}
-STATE_DIR=${CALL_STATE_DIR:-$REPO_DIR/target/call-instance}
+STATE_DIR=${CALL_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/call-instance}
 PREFIX=whinchat-call-test
 NAME=$PREFIX-turn-$$
 
@@ -50,6 +53,7 @@ cleanup() {
     || echo "warning: the Synapse instance could not be removed completely" >&2
   "$CONTAINER" rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$STATE_DIR"
+  isolate_cleanup
   exit "$status"
 }
 trap cleanup EXIT
