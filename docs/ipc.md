@@ -503,7 +503,10 @@ enums, version 8 as above): `StartCall { account, conversation, kind }` is answe
 `CallInfo`, `AcceptCall`, `DeclineCall`, `Hangup` and `SendCallSignal { account, call, peer,
 signal }` with `Ok` (an empty `peer` is the one other side of a 1:1 call), `CallIceServers` with
 `IceServers`. Everything the other side does arrives as `Event::Call(CallEvent)`. A backend
-that does not offer calls answers `Unsupported`. `Frame::check` bounds the strings of a call
+that does not offer calls answers `Unsupported`. `CallEvent::Notice(CallNotice)` is appended at
+the end of `CallEvent` (a hint about a call on a service where the program cannot take part, with
+no call id, bounded like the other call texts); it is a variant inside an event, so the number of
+`Event` variants and `WIRE_VERSION` (8) do not change. `Frame::check` bounds the strings of a call
 (identifiers and names 512 bytes, a signal 64 KiB, at most 8 ICE servers with 8 addresses each)
 and counts the lists inside for `MAX_NESTED_ITEMS`; `IceServer`'s `Debug` never prints a credential.
 

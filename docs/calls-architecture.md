@@ -1,8 +1,9 @@
 # Calls: architecture and decisions
 
-Status: **foundation only.** The protocol, the state machine, the sandboxed media process with
-a synthetic engine, the hub and the demo exist and are tested. No real WebRTC engine is built in
-yet and no backend offers calls yet, so a real run cannot place a call. This document says what
+Status: **foundation, with signalling for Matrix.** The protocol, the state machine, the
+sandboxed media process with a synthetic engine, the hub and the demo exist and are tested; the
+Matrix backend carries the signalling of one-to-one calls (`docs/matrix.md`). No real WebRTC engine
+is built in yet, so a real run cannot carry media. This document says what
 was decided, why, and what the next steps are. Facts about third-party projects were read in
 December 2026 and will age; check them again before building on them.
 
@@ -246,10 +247,24 @@ through a server must never be drawn like an end-to-end chat.
   sessions, but the hub maps one session to one call today and has to key its routes by
   `(call, peer)` for that. `CallInfo::group` and `CallEvent::PeerJoined`/`PeerLeft` are
   there for it.
-* **Matrix backend**: `m.call.*` events for 1:1 through the same methods; MatrixRTC with a
-  LiveKit server for groups is a further engine concern (a SFU session), advertised only when it
-  works. Matrix end-to-end calls (`m.call.encryption_keys`) set `call_security` to `EndToEnd`
-  and report it with `CallEvent::Security` when keys were really exchanged.
+* **Matrix backend** (done for 1:1, `docs/matrix.md`): `m.call.*` events through the same
+  methods, `call_audio` and `TransportOnly`. The offer is the invitation, so `start_call` only
+  makes the call and the invitation leaves with `send_call_signal(Offer)`. MatrixRTC with a
+  LiveKit server for groups is a further engine concern (a SFU session) and is **not built**:
+  it needs a LiveKit client (SFU WebSocket signalling, publisher and subscriber peer
+  connections, simulcast, data channels, frame keys), advertised only when it works; the
+  backend reports a room call as a hint. Matrix end-to-end calls (`m.call.encryption_keys`) would
+  set `call_security` to `EndToEnd` and report it with `CallEvent::Security` when keys were really
+  exchanged; the engine has no frame keys, so they are not exchanged and an encrypted *room* is
+  still a `TransportOnly` *call*.
+* **Calls this program cannot join (hints)**: `CallEvent::Notice(CallNotice { conversation,
+  kind, peer, what })` with `NoticeKind` `Ringing`, `InProgress`, `Ended`, `Missed` is information
+  only: it has no call id, never enters the call book, never opens a session or a device, and the
+  interface offers no accept or decline for it ("incoming call on Teams: answer in the Teams
+  app"). The hub keeps the newest hint per conversation (at most 20) in `CallsView::notices`;
+  lock, panic and sign-out forget them. Teams (`Event/Call` chat messages) and Telegram
+  (`updateNewCall`, `updateCall`, `messageCall`) report hints and keep their call capabilities
+  off; Matrix reports MatrixRTC member events so.
 * **Interface**: reads `Core::calls_view()` and sends `Command::Call(CallCommand)`. The
   capabilities appear in the account sheet's JSON (`callAudio`, `callVideo`, `callScreenShare`,
   `callGroup`, `callSecurity`) so QML hides what a backend cannot do. Do-not-disturb, focus and

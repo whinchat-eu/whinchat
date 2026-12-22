@@ -36,6 +36,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Matrix calls, one to one: the backend carries the signalling of audio calls with the Matrix
+  VoIP events of version 1 (`m.call.invite`, `answer`, `candidates`, `hangup`, `reject`,
+  `select_answer`; party ids, a 60 second lifetime, glare resolved by the smaller user id, only in
+  chats of exactly two people, old or foreign invitations and plain events in an encrypted room
+  ignored) and the TURN servers of the homeserver (`/voip/turnServer`, kept until 80 % of the
+  lifetime). The call is shown as transport protection only: an encrypted room protects the
+  signalling, not the media. No video, no group calls (MatrixRTC needs a LiveKit client that this
+  program does not have; a room call is reported as a hint), no `m.call.encryption_keys`. New fuzz
+  target `matrix_call_events`, a Synapse test of the whole exchange (plain and encrypted room, glare,
+  decline, a room of three refused).
+- Hints about calls this program cannot join (`CallEvent::Notice`, no call id, nothing to accept
+  or decline, appended inside `CallEvent`, wire version unchanged): Teams (call messages of the
+  chat: started, ended, missed), Telegram (`updateNewCall`, `updateCall` and `messageCall` of
+  incoming calls; TDLib's call API is never used) and Matrix (a MatrixRTC room call). The call
+  buttons of those backends stay hidden. The core keeps the newest hint per conversation.
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
