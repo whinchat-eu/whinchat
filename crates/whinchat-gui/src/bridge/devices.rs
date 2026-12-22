@@ -714,8 +714,15 @@ impl qobject::CallDevices {
                         let rate = u32::try_from(dev.rate()).unwrap_or(0);
                         let me = &mut *self.as_mut().rust_mut();
                         me.mic_resampler = Resampler::new(rate);
-                        me.mic_id.clone_from(id);
-                        me.mic = Some(dev);
+                        if me.mic_resampler.is_none() {
+                            // A rate nobody can use: no sound would ever arrive, so the
+                            // microphone is not kept open for nothing.
+                            dev.pin_mut().end();
+                            lock(&sh.errors)[SLOT_MIC] = Some(DeviceError::Failed);
+                        } else {
+                            me.mic_id.clone_from(id);
+                            me.mic = Some(dev);
+                        }
                     }
                 }
             }
@@ -747,10 +754,15 @@ impl qobject::CallDevices {
                         let channels = usize::try_from(dev.channels()).unwrap_or(1).max(1);
                         let me = &mut *self.as_mut().rust_mut();
                         me.spk_resampler = Resampler::with_rates(48_000, rate);
-                        me.spk_channels = channels;
-                        me.spk_id.clone_from(id);
-                        me.spk_pending.clear();
-                        me.spk = Some(dev);
+                        if me.spk_resampler.is_none() {
+                            dev.pin_mut().end();
+                            lock(&sh.errors)[SLOT_SPK] = Some(DeviceError::Failed);
+                        } else {
+                            me.spk_channels = channels;
+                            me.spk_id.clone_from(id);
+                            me.spk_pending.clear();
+                            me.spk = Some(dev);
+                        }
                     }
                 }
             }
