@@ -98,8 +98,10 @@ impl NetSetup {
 
 /// The most sockets one media session holds.
 pub const MAX_SOCKETS: usize = 16;
-/// The most relay allocations a session gathers by itself.
-pub const MAX_RELAYS: usize = 2;
+/// The most relay allocations a session gathers by itself: one per way of getting there (UDP, TCP,
+/// TLS), as browsers do. With only two, a `turns:` listed after a `turn:?transport=tcp` was never
+/// tried, and TLS (often on port 443) is what passes a firewall that blocks the TURN ports.
+pub const MAX_RELAYS: usize = 3;
 /// The most peer addresses one session may send to (one SDP carries at most 64 candidates).
 pub const MAX_PEERS: usize = 256;
 /// What the media process may send per call and second: packets, and bytes. Audio is about
@@ -383,8 +385,8 @@ impl Pump {
     }
 
     fn gather_relays(&self, session: SessionId, s: &mut Session) {
-        // One allocation per distinct way of getting there (UDP first, then a stream), at most
-        // [`MAX_RELAYS`]: a second one is the fallback for a network that drops UDP.
+        // One allocation per distinct way of getting there, at most [`MAX_RELAYS`]: the streams
+        // are the fallback for a network that drops UDP or the TURN port.
         let mut taken: Vec<Wire> = Vec::new();
         let pending = Arc::new(AtomicUsize::new(0));
         let mut chosen = Vec::new();
@@ -420,6 +422,7 @@ impl Pump {
             };
             let (cmd_tx, cmd_rx) = mpsc::channel(256);
             let (rtx, mut rrx) = mpsc::channel(256);
+            let wire = r.target.wire;
             let run = tokio::spawn(relay::run(params, cmd_rx, rtx));
             let out = self.out.clone();
             let pending = pending.clone();
@@ -434,7 +437,7 @@ impl Pump {
                                 Some(NetMsg::Candidate {
                                     session,
                                     socket: id,
-                                    line: relay::relay_candidate(relayed, foundation),
+                                    line: relay::relay_candidate(relayed, foundation, wire),
                                 }),
                                 true,
                             )

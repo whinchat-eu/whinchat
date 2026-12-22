@@ -293,6 +293,12 @@ permissions and channels on demand. The candidate carries no related address (`r
 rport 0`), and the mapped address of the allocation is never passed on, so under "Hide my IP
 address" the peer does not learn this device's address from the candidate either.
 
+The pump makes one allocation per way the account's server names (UDP, TCP, TLS; at most three,
+`MAX_RELAYS`), as browsers do, so that a network that drops UDP or blocks the TURN port still has
+`turns:` (often on 443). The candidate's priority prefers the relay reached over UDP, then TCP,
+then TLS (local preference 65535, 65534, 65533): a stream adds latency and stalls on a lost
+segment. The relayed address itself is always UDP.
+
 The hub starts this gathering only when it is switched on (`NetSetup::gather`), because the
 engine needs one command that does not exist yet. The hub side is prepared
 (`local_candidate_command` in `hub/calls.rs` returns `None` today). The media pipe expects:

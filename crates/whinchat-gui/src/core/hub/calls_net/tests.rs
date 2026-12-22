@@ -702,6 +702,54 @@ async fn candidate_of(rx: &mut mpsc::Receiver<NetMsg>) -> (SocketId, String) {
 }
 
 #[tokio::test]
+async fn a_relay_is_tried_over_udp_tcp_and_tls() {
+    // A server that names all three ways: each gets its allocation (a `turns:` after a TCP one
+    // was never tried while only two were gathered). Port 9 of the loopback: nothing answers.
+    let (mut p, _rx, d) = pump_with(direct(), true, true);
+    p.open_session(
+        S,
+        &[ice(
+            &[
+                "turn:t.example.com:9?transport=udp",
+                "turn:t.example.com:9?transport=tcp",
+                "turns:t.example.com:9",
+            ],
+            Some("u"),
+        )],
+        true,
+    )
+    .unwrap();
+    wait_for(|| {
+        let a = d.attempts();
+        a.iter().any(|x| x == "udp") && a.iter().filter(|x| *x == "tcp").count() == 2
+    })
+    .await;
+}
+
+#[test]
+fn a_relay_over_udp_is_preferred_to_one_over_a_stream() {
+    let at: SocketAddr = "198.51.100.5:50000".parse().unwrap();
+    let priority = |w| {
+        relay::relay_candidate(at, 1, w)
+            .split(' ')
+            .nth(3)
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+    };
+    let (udp, tcp, tls) = (
+        priority(gate::Wire::Udp),
+        priority(gate::Wire::Tcp),
+        priority(gate::Wire::Tls),
+    );
+    assert_eq!(udp, 16_777_215);
+    assert!(udp > tcp && tcp > tls, "{udp} {tcp} {tls}");
+    // Still the type preference of a relayed candidate (0) and component 1.
+    assert_eq!(tls >> 24, 0);
+    assert_eq!(tls & 0xff, 255);
+}
+
+#[tokio::test]
 async fn a_relay_over_udp_allocates_carries_data_and_is_released() {
     let turn = Turn::udp("u").await;
     let (mut p, mut rx, _d) = pump_with(direct(), true, true);
