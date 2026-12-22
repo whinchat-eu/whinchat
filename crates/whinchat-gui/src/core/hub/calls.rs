@@ -885,7 +885,12 @@ impl Actor {
             return;
         };
         // The audio gate: a video call may still be answered with audio when video is refused.
-        if let Err(refusal) = calls::gate(&caps, &inner.policy, &inner.calls.cfg.media, CallKind::Audio) {
+        if let Err(refusal) = calls::gate(
+            &caps,
+            &inner.policy,
+            &inner.calls.cfg.media,
+            CallKind::Audio,
+        ) {
             let _ = wait(instance.decline_call(&account, &info.id)).await;
             if let Some(reason) = refusal.reason() {
                 Self::log_refused(inner, key, &info.conversation.0, info.kind, reason);
@@ -1116,7 +1121,7 @@ impl Actor {
                     FrameData::Video { .. } => {}
                 }
             }
-            _ => {}
+            MediaEvent::Ready { .. } => {}
         }
     }
 
@@ -1276,8 +1281,14 @@ impl Actor {
         let ice = self.ice.get(&ck).cloned().unwrap_or_default();
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
+        // The same rules as for the call's own session: the pump opens every socket of it.
+        let relay_only = inner.calls_hide_ip();
+        if self.pump.open_session(session, &ice, relay_only).is_err() {
+            tracing::info!(target: "whinchat::calls", "a participant is not received: the network rules allow no route");
+            return;
+        }
         let policy = MediaPolicy {
-            relay_only: false,
+            relay_only,
             allow_video: inner.policy.call_video_allowed(),
             allow_screen: inner.policy.screen_share_allowed(),
         };
@@ -1294,6 +1305,7 @@ impl Actor {
             .is_err()
         {
             tracing::warn!(target: "whinchat::calls", "the media process does not answer");
+            self.pump.close_session(session);
         }
     }
 
@@ -1305,6 +1317,7 @@ impl Actor {
         if let Some(session) = self.routes.remove(&(ck.clone(), peer.to_string())) {
             self.back.remove(&session);
             self.offered.remove(&session);
+            self.pump.close_session(session);
             self.send_media(MediaCommand::Close { session }).await;
         }
     }
