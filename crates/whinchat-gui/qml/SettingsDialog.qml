@@ -28,6 +28,8 @@ Popup {
     signal contactsRequested
     signal keysRequested
     signal scheduledRequested
+    signal setupRequested
+    signal helpRequested
 
     // Opens the settings on `name`; `accountId` selects an account (accounts) or its data sheet (privacy).
     function openPage(name, accountId) {
@@ -160,7 +162,10 @@ Popup {
                 Layout.column: root.compact ? 0 : 1
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                SettingsGeneral {}
+                SettingsGeneral {
+                    onSetupRequested: root.setupRequested()
+                    onHelpRequested: root.helpRequested()
+                }
                 SettingsAccounts {
                     id: accountsPage
                     onAddRequested: root.addAccountRequested()

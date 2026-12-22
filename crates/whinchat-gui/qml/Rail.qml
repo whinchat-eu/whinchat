@@ -22,6 +22,8 @@ Rectangle {
     // The call list was asked for.
     signal callsRequested
     signal settingsRequested
+    // The help button (F1) was used.
+    signal helpRequested
     function focusFirst() {
         allItem.forceActiveFocus()
     }
@@ -237,6 +239,14 @@ Rectangle {
             iconColor: Notifications.pausedUntilMs > 0 ? Theme.accent : Theme.sidebarText
             Layout.alignment: Qt.AlignHCenter
             onClicked: pauseMenu.popup()
+        }
+        IconButton {
+            objectName: "helpButton"
+            glyph: "question"
+            tip: App.tr("help-open", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: root.helpRequested()
         }
         IconButton {
             glyph: "gear"

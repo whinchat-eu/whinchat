@@ -40,6 +40,11 @@ Item {
         case "addAccount": window.openAddAccount(); break
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
+        case "help": window.openHelp(); break
+        // The setup assistant, at a step (`wizard`, `wizard:privacy`); the demo does not show it by itself.
+        case "wizard": window.openSetupWizard(); break
+        // A demo error with its next step and details (a failed edit of somebody else's message).
+        case "errorDemo": errorDemo(); break
         case "callList": window.openCallList(); break
         // A call to the open conversation, answered by the demo's scripted peer; the picture is
         // taken when the call is running (the longer wait is in `save`).
@@ -90,7 +95,10 @@ Item {
         case "voiceCard": voiceCard(); break
         case "voiceRecord": voiceRecord(); break
         default:
-            if (name.startsWith("settings:")) {
+            if (name.startsWith("wizard:")) {
+                window.openSetupWizard()
+                window.wizardItem.step = Math.max(0, window.wizardItem.steps.indexOf(name.slice(7)))
+            } else if (name.startsWith("settings:")) {
                 window.openSettings(name.slice(9))
                 // The network page ends with the list of ways: show it.
                 if (name === "settings:network")
@@ -103,7 +111,7 @@ Item {
     // conversations are the ones of the demo accounts (core/demo.rs: c1 has the pins, files, a
     // voice message and an "@ me", c2 a poll, c4 a thread).
     // Which conversation a view needs when none was chosen.
-    readonly property var viewChats: ({ formatBar: "c1", pollCreate: "c2", pinned: "c1", thread: "c4", chatThread: "c4", pollCard: "c2", threadCard: "c4", mentions: "c1",
+    readonly property var viewChats: ({ errorDemo: "c1", formatBar: "c1", pollCreate: "c2", pinned: "c1", thread: "c4", chatThread: "c4", pollCard: "c2", threadCard: "c4", mentions: "c1",
         voiceCard: "c1", voiceRecord: "c1", gallery: "c1", viewer: "c1" })
     // The texts of the pictures, per language (the demo data itself is English and German).
     readonly property var shotTexts: ({
@@ -115,6 +123,11 @@ Item {
               question: "Où va-t-on déjeuner ?", answers: ["Soupe", "Pizza"], search: "notes" }
     })
     readonly property var shot: shotTexts[App.language] || shotTexts.en
+    // The demo fails nothing by itself; a poll without a question is refused by the core, which shows
+    // the error bar with its next step and details (a picture of the real window).
+    function errorDemo() {
+        later2.run(() => Convo.pollCreate(App.currentAccountId, App.currentConvId, "", JSON.stringify(["a", "b"]), false), 300)
+    }
     function formatBar() {
         App.setUi("formatBar", "true")
         const c = window.pane0.composerItem
@@ -287,6 +300,14 @@ Item {
                 : hook.spec.view === "callRinging" ? window.ringWindowItem() : null
             if (callItem) {
                 callItem.grabToImage(result => {
+                    result.saveToFile(hook.spec.path)
+                    Qt.quit()
+                })
+                return
+            }
+            // The setup assistant covers the window: it is saved by itself.
+            if (String(hook.spec.view).startsWith("wizard")) {
+                window.wizardItem.grabToImage(result => {
                     result.saveToFile(hook.spec.path)
                     Qt.quit()
                 })

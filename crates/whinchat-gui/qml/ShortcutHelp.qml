@@ -21,6 +21,7 @@ AppDialog {
             { keys: "Ctrl+Shift+B", text: App.tr("shortcut-bookmarks", App.revision) },
             { keys: "Ctrl+Shift+M", text: App.tr("shortcut-mentions", App.revision) },
             { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
+            { keys: "F1", text: App.tr("shortcut-help-f1", App.revision) },
             { keys: "Esc", text: App.tr("shortcut-escape", App.revision) },
             { keys: Privacy.panicShortcut !== "" ? Privacy.panicShortcut : "-", text: App.tr("shortcut-panic", App.revision) } ] },
         { head: App.tr("shortcut-group-navigate", App.revision), items: [
