@@ -96,9 +96,15 @@ if [ "$DO_FLATPAK" = 1 ]; then
 
     step "Flatpak: process isolation (Landlock and seccomp of host and decoder)"
     for b in corp talk matrix telegram teamserver; do
-        out=$("${FPRUN[@]}" --command=whinchat-host $ID --backend "$b" --list-profiles 2>&1) \
-            && grep -q 'landlock abi [0-9]*, files on.*scope on, seccomp Kill' <<<"$out" \
-            && ok "host $b: $out" || fail "host $b sandbox: $out"
+        status=0
+        out=$("${FPRUN[@]}" --command=whinchat-host $ID --backend "$b" --list-profiles 2>&1) || status=$?
+        # The unix socket scope needs Landlock ABI 9; an older kernel (GitHub's runners have
+        # ABI 8) must report it off, never on.
+        abi=$(sed -n 's/.*landlock abi \([0-9]*\),.*/\1/p' <<<"$out" | head -1)
+        scope=on
+        [ "${abi:-0}" -ge 9 ] || scope=off
+        [ "$status" = 0 ] && grep -q "landlock abi [0-9]*, files on.*scope $scope, seccomp Kill" <<<"$out" \
+            && ok "host $b: $out" || fail "host $b sandbox (expected scope $scope): $out"
     done
     # The decoder with an empty input: reports ready and ends with status 0 (a seccomp
     # kill would show as status 159).

@@ -168,7 +168,9 @@ All checks run by `scripts/package-check.sh`, on a CachyOS machine with Plasma, 
   --list-profiles` prints `sandbox <backend>: landlock abi 11, files on, tcp on ports [],
   scope on, seccomp Kill, hardened on` and ends with status 0, so Landlock and seccomp work
   on top of Flatpak's own filter. A host process built without the GUI in a bare Flatpak
-  (same runtime) gave the same line.
+  (same runtime) gave the same line. On a kernel below Landlock ABI 9 (GitHub's runners
+  have ABI 8) the line says `scope off`: the unix socket scope needs ABI 9, and
+  `scripts/package-check.sh` expects `scope off` there and `scope on` from ABI 9.
 - Metainfo: `appstreamcli validate --no-net` passes (one pedantic hint: the id has upper
   case letters, which Flathub accepts for reverse-DNS ids). `desktop-file-validate`
   passes. `flatpak-builder-lint` (Flathub's linter, version of 2026-12) finds nothing in the
