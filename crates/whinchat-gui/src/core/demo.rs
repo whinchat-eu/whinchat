@@ -554,6 +554,7 @@ impl Shared {
             call_video: !audio_only_demo(),
             call_screen_share: !audio_only_demo(),
             call_group: true,
+            call_reoffer: true,
             call_security: self.call_security(),
             reactions: true,
             attachments: true,

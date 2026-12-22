@@ -566,6 +566,39 @@ impl Pump {
         }
     }
 
+    /// Starts again for an ICE restart: the allocations this pump made (the sockets it numbered
+    /// itself) are released and gathered anew under the same rules of the session (the gate
+    /// keeps "hide my IP address" and the proxy settings). The sockets the media process opened
+    /// are its own to close. Returns the ids that went, so the process can be told.
+    pub fn regather(&mut self, session: SessionId) -> Vec<SocketId> {
+        let Some(mut s) = self.sessions.remove(&session) else {
+            return Vec::new();
+        };
+        let mut old: Vec<SocketId> = s
+            .sockets
+            .keys()
+            .copied()
+            .filter(|id| id.0 >= OWN_SOCKET_BASE)
+            .collect();
+        old.sort_by_key(|id| id.0);
+        for id in &old {
+            Self::end(s.sockets.remove(id));
+        }
+        if self.gather {
+            self.gather_relays(session, &mut s);
+        }
+        self.sessions.insert(session, s);
+        old
+    }
+
+    /// Whether the session holds this socket.
+    #[must_use]
+    pub fn has_socket(&self, session: SessionId, socket: SocketId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|s| s.sockets.contains_key(&socket))
+    }
+
     /// Ends a media session: every socket goes, every allocation is released.
     pub fn close_session(&mut self, session: SessionId) {
         if let Some(mut s) = self.sessions.remove(&session) {

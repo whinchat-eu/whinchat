@@ -16,6 +16,7 @@ one is missing, every call capability stays off and the interface shows no call 
 | `call_video` | off (`ENGINE_VIDEO` in `calls.rs` is `false`; the media engine has no video yet) |
 | `call_screen_share` | off (`ENGINE_SCREEN_SHARE` in `calls.rs`; same reason) |
 | `call_group` | on only with a signaling server (HPB) that has a media server, see below |
+| `call_reoffer` | on for calls on Talk's own signaling (a second offer with the same connection id), off with a signaling server (HPB) |
 | `call_security` | `TransportOnly`: DTLS-SRTP up to the peer or the media server. Never `EndToEnd` |
 
 Flipping the two constants is all the backend needs once the media engine can do video and

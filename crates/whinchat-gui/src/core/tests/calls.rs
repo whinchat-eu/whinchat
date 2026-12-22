@@ -15,6 +15,8 @@ use super::*;
 use crate::core::CallCommand;
 use crate::core::calls::{CallsConfig, LogOutcome, MediaMode, Timeouts};
 
+mod restart;
+
 const KEY: &str = "corp:p1";
 
 fn cfg(media: MediaMode, timeouts: Timeouts) -> CallsConfig {
@@ -44,6 +46,7 @@ fn slow() -> Timeouts {
         calling: Duration::from_secs(300),
         connecting: Duration::from_secs(300),
         reconnecting: Duration::from_secs(300),
+        ice_restart: Duration::from_secs(300),
     }
 }
 

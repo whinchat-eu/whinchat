@@ -113,6 +113,12 @@ enum Work {
     },
     /// A tick of 20 ms while devices are open: the devices are read.
     Tick,
+    /// A media session has been without a route for the ICE timeout: only valid while the
+    /// outage `token` of that session still lasts.
+    IceTimer {
+        session: SessionId,
+        token: u64,
+    },
     /// Ends every call (lock, panic).
     EndAll(Block),
     ForgetAccount(String),
@@ -152,6 +158,11 @@ struct Actor {
     /// The ICE servers a call was opened with (its participants' sessions use them too).
     ice: HashMap<CallKey, Vec<IceServer>>,
     next_session: u32,
+    /// Sessions whose route is lost: the token of the outage and whether the restart was
+    /// already asked for (once per outage; the outage ends when the route is back).
+    ice_down: HashMap<SessionId, (u64, bool)>,
+    /// Sessions that asked for an ICE restart and wait for its new offer.
+    restarting: std::collections::HashSet<SessionId>,
     /// Every socket of every call.
     pump: Pump,
     /// Signals of a call that is still ringing (no media session yet), with their sender.
@@ -180,6 +191,8 @@ impl Inner {
             offered: std::collections::HashSet::new(),
             ice: HashMap::new(),
             next_session: 1,
+            ice_down: HashMap::new(),
+            restarting: std::collections::HashSet::new(),
             pump: self.calls.cfg.net.pump(net_tx),
             pending: HashMap::new(),
             epochs: HashMap::new(),
@@ -234,6 +247,12 @@ impl Inner {
     }
 
     /// Ends every call at once: the panic lock and the lock screen call this.
+    /// Test hook: an event as the media process would send it.
+    #[cfg(test)]
+    pub(super) fn calls_inject_media(&self, event: MediaEvent) {
+        self.calls.send(Work::Media(event));
+    }
+
     pub(super) fn calls_end_all(&self, why: Block) {
         self.calls.send(Work::EndAll(why));
     }
@@ -337,9 +356,12 @@ impl Actor {
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
             Work::Media(event) => self.media_event(inner, event).await,
+            Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
             Work::MediaGone => {
                 self.media = None;
                 self.pump.close_all();
+                self.ice_down.clear();
+                self.restarting.clear();
                 let open: std::collections::BTreeSet<(String, CallId)> =
                     self.routes.keys().map(|(ck, _)| ck.clone()).collect();
                 for (key, call) in open {
@@ -956,13 +978,7 @@ impl Actor {
         // Who makes the offer of this session: the participants of a call through a media server
         // are received (the server offers); the call's own session is ours in such a call;
         // otherwise the caller offers.
-        let we_offer = if !slot.is_empty() {
-            false
-        } else if self.media_servers.contains(&ck) {
-            true
-        } else {
-            rec.0 == CallDirection::Outgoing
-        };
+        let we_offer = self.we_offer(&ck, slot, rec.0);
         match (signal, we_offer) {
             (CallSignal::Offer(sdp), false) => {
                 self.send_media(MediaCommand::SetRemote {
@@ -995,7 +1011,83 @@ impl Actor {
         }
     }
 
+    /// Who makes the offer of a media session: the participants of a call through a media server
+    /// are received (the server offers); the call's own session is ours in such a call;
+    /// otherwise the caller offers. Only the side that offers restarts ICE (no glare).
+    fn we_offer(&self, ck: &CallKey, slot: &str, direction: CallDirection) -> bool {
+        if !slot.is_empty() {
+            false
+        } else if self.media_servers.contains(ck) {
+            true
+        } else {
+            direction == CallDirection::Outgoing
+        }
+    }
+
     // ---- the media process ----
+
+    /// Follows the route of a session: a loss that lasts starts a timer, a route that is back
+    /// ends the outage.
+    fn note_route(&mut self, session: SessionId, state: MediaState) {
+        match state {
+            MediaState::Disconnected => {
+                if self.ice_down.contains_key(&session) {
+                    return;
+                }
+                let token = self.next_epoch;
+                self.next_epoch += 1;
+                self.ice_down.insert(session, (token, false));
+                let (tx, after) = (self.tx.clone(), self.cfg.timeouts.ice_restart);
+                tokio::spawn(async move {
+                    tokio::time::sleep(after).await;
+                    let _ = tx.send(Work::IceTimer { session, token });
+                });
+            }
+            MediaState::Connected | MediaState::Failed | MediaState::Closed => {
+                self.ice_down.remove(&session);
+            }
+            _ => {}
+        }
+    }
+
+    /// The route of a session stayed lost for the ICE timeout: the side that offers asks the
+    /// engine for a restart, once per outage. The pump closes its old allocations first and
+    /// gathers again under the rules of the session. When the backend cannot carry a new offer
+    /// nothing is asked: the reconnect timer of the call ends it.
+    async fn ice_timer(&mut self, inner: &Arc<Inner>, session: SessionId, token: u64) {
+        match self.ice_down.get_mut(&session) {
+            Some((t, done)) if *t == token && !*done => *done = true,
+            _ => return,
+        }
+        let Some(((key, call), slot)) = self.back.get(&session).cloned() else {
+            return;
+        };
+        let ck = (key.clone(), call.clone());
+        let Some((direction, state)) = lock(&inner.calls.book)
+            .get(&key, &call)
+            .map(|r| (r.info.direction, r.state))
+        else {
+            return;
+        };
+        if !matches!(state, CallState::Active | CallState::Reconnecting)
+            || !self.we_offer(&ck, &slot, direction)
+        {
+            return;
+        }
+        if !inner
+            .read(|s| s.caps_of(&key))
+            .is_some_and(|c| c.call_reoffer)
+        {
+            tracing::info!(target: "whinchat::calls", "no ICE restart: the backend cannot carry a new offer");
+            return;
+        }
+        for socket in self.pump.regather(session) {
+            self.send_media(MediaCommand::NetClosed { session, socket })
+                .await;
+        }
+        self.restarting.insert(session);
+        self.send_media(MediaCommand::RestartIce { session }).await;
+    }
 
     async fn media_event(&mut self, inner: &Arc<Inner>, event: MediaEvent) {
         let Some(session) = session_of(&event) else {
@@ -1007,6 +1099,9 @@ impl Actor {
         // What a participant's session reports is that participant's: only the call's own
         // session moves the call (a lost voice of one of many does not end the call).
         let own = peer == MAIN;
+        if let MediaEvent::State { state, .. } = &event {
+            self.note_route(session, *state);
+        }
         match event {
             MediaEvent::Sdp { .. } | MediaEvent::LocalCandidate { .. }
                 if lock(&inner.calls.book)
@@ -1031,7 +1126,15 @@ impl Actor {
                     SdpKind::Offer => CallSignal::Offer(sdp),
                     SdpKind::Answer => CallSignal::Answer(sdp),
                 };
-                self.send_signal(inner, &key, &call, &peer, signal).await;
+                if kind == SdpKind::Offer && self.restarting.remove(&session) {
+                    // The offer of an ICE restart: a backend that fails to carry it does not end
+                    // the call (the outage is why it was made); the reconnect timer decides.
+                    if !push_signal(inner, &key, &call, &peer, &signal).await {
+                        tracing::info!(target: "whinchat::calls", "the offer of an ICE restart was not sent");
+                    }
+                } else {
+                    self.send_signal(inner, &key, &call, &peer, signal).await;
+                }
             }
             MediaEvent::LocalCandidate { candidate, .. } => {
                 self.send_signal(inner, &key, &call, &peer, CallSignal::Candidate(candidate))
@@ -1117,6 +1220,9 @@ impl Actor {
                     return;
                 }
                 let input = match error {
+                    // The engine could not restart now (an offer is still open): the outage
+                    // goes on and the reconnect timer decides.
+                    MediaError::BadState if self.restarting.remove(&session) => None,
                     MediaError::NetworkBlocked => Some(CallInput::Blocked(Block::Network)),
                     MediaError::PolicyViolation => Some(CallInput::Blocked(Block::Policy)),
                     MediaError::BadSdp if !own => None,
@@ -1163,14 +1269,8 @@ impl Actor {
         peer: &str,
         signal: CallSignal,
     ) {
-        let (Some(instance), Some(account)) = (inner.instance(key), account_of(inner, key)) else {
-            return;
-        };
         // An empty peer is the call's own session (or the one other side of a 1:1 call).
-        if wait(instance.send_call_signal(&account, call, peer, &signal))
-            .await
-            .is_err()
-        {
+        if !push_signal(inner, key, call, peer, &signal).await {
             self.step(
                 inner,
                 key,
@@ -1347,6 +1447,8 @@ impl Actor {
         if let Some(session) = self.routes.remove(&(ck.clone(), peer.to_string())) {
             self.back.remove(&session);
             self.offered.remove(&session);
+            self.ice_down.remove(&session);
+            self.restarting.remove(&session);
             self.pump.close_session(session);
             self.send_media(MediaCommand::Close { session }).await;
         }
@@ -1411,8 +1513,10 @@ impl Actor {
                 socket,
                 line,
             } => {
+                // (A candidate of an allocation that an ICE restart released is stale.)
                 if let Some(command) = local_candidate_command(session, socket, &line)
                     && self.back.contains_key(&session)
+                    && self.pump.has_socket(session, socket)
                 {
                     self.send_media(command).await;
                 }
@@ -1495,6 +1599,8 @@ impl Actor {
             self.routes.remove(&(ck.clone(), peer));
             self.back.remove(&session);
             self.offered.remove(&session);
+            self.ice_down.remove(&session);
+            self.restarting.remove(&session);
             // Every socket of the call goes first: nothing is left open when the call is over.
             self.pump.close_session(session);
             self.send_media(MediaCommand::Close { session }).await;
@@ -1562,6 +1668,22 @@ impl Actor {
 }
 
 /// The name the device host knows a call by.
+/// Hands a signal of a call to its backend; `false` when the backend refused it.
+async fn push_signal(
+    inner: &Arc<Inner>,
+    key: &str,
+    call: &CallId,
+    peer: &str,
+    signal: &CallSignal,
+) -> bool {
+    let (Some(instance), Some(account)) = (inner.instance(key), account_of(inner, key)) else {
+        return true;
+    };
+    wait(instance.send_call_signal(&account, call, peer, signal))
+        .await
+        .is_ok()
+}
+
 fn device_id(account: &str, call: &CallId) -> String {
     format!("{account}\n{}", call.0)
 }

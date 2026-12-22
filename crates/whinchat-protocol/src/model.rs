@@ -420,6 +420,10 @@ pub struct Capabilities {
     pub call_screen_share: bool,
     /// Calls with more than two people.
     pub call_group: bool,
+    /// The backend can carry a new offer on a running call (an ICE restart after a long outage
+    /// or a changed address). Without it the interface never asks the media engine for one: a
+    /// call that cannot heal by itself ends when its reconnect timer runs out.
+    pub call_reoffer: bool,
     /// The strongest protection the backend can reach for a call; what a call really has is
     /// told per call. `CallSecurity::None` when it offers no calls.
     pub call_security: crate::calls::CallSecurity,

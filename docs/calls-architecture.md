@@ -398,7 +398,44 @@ engine, holds the signals of a call that still rings until it is answered (at mo
 the state machine, closes the media session and tells the backend when a call ends on this side
 for a reason the backend does not know (failure, block, timer). A missed call tells nobody.
 
-Timers: ringing 45 s, calling 60 s, connecting 30 s, reconnecting 30 s (configurable).
+Timers: ringing 45 s, calling 60 s, connecting 30 s, reconnecting 30 s, ICE restart 8 s
+(configurable, `Timeouts`).
+
+### ICE restart after a long outage
+
+The engine heals a short outage itself. When the route of a media session stays lost (the
+engine reports `Disconnected`) for the ICE timeout (8 s, `Timeouts::ice_restart`), the hub
+asks for a restart, **once per outage** (an outage ends when the session is `Connected` again;
+a new outage is a new episode). Rules:
+
+* **Only the side that offers.** The caller of a one-to-one call, and the call's own session in
+  a call through a media server (the server offers each participant's session): that side sends
+  `RestartIce { session }`, the engine answers with a new offer (`Event::Sdp`), the hub sends it
+  as a normal `CallSignal::Offer`, and the peer's hub answers it like any offer (`SetRemote` and
+  `CreateAnswer`, already the path of the first offer). The answering side never restarts, so
+  there is no glare. A lost session of another participant in a group call is not ours to restart
+  (nothing asks the media server for a new offer; Talk's `requestoffer` is not wired). Only the
+  sessions that lost their route are looked at; the others are left alone.
+* **Only for a living call** (active or reconnecting) and **only when the backend can carry a
+  new offer**: `Capabilities::call_reoffer`. Talk on its own signaling has it (the second offer
+  goes to the same peer with the same connection id; the hub's own answering path takes it, the
+  interoperation with Talk's web client was not tried); Talk through a signaling server (HPB)
+  does not (nothing was tried there), and **Matrix does not**: `m.call.negotiate` is not built,
+  a second offer on a running call is refused and an incoming `negotiate` is ignored. Without
+  the capability nothing is sent and the engine is left alone (a restart that cannot finish
+  would throw the old routes away for nothing): the call goes on until the reconnect timer
+  (30 s) ends it as `Timeout`. If the backend refuses the new offer anyway, the call does not
+  end by itself either; the reconnect timer decides.
+* **The network rules hold.** Before the restart the pump releases the allocations it made (the
+  relayed and reflexive sockets; the engine is told with `NetClosed`) and gathers again with the
+  gate of the session: "hide my IP address", a required proxy and the deny list are applied as
+  for the first gathering, and a candidate of a released allocation is dropped. The engine
+  closes its own sockets itself. The hide-address check on every outgoing SDP and candidate
+  applies to the new offer too.
+* **Not built:** a restart on a changed local address. The core has no network-change event
+  (it only knows the backends' connection states), so nothing calls it; the lost route of the
+  old address is found by the same outage timer, which is slower (about 8 s plus the engine's
+  own detection). A platform watcher can feed the same path later.
 
 Policy keys (`docs/enterprise.md`): `calls`, `call_video`, `screen_share`, each `"allowed"`
 (default) or `"forbidden"`; forbidding calls removes video and screen sharing too, forbidding
@@ -478,8 +515,9 @@ its loopback tests, the two-process test under the real sandbox and a fuzz targe
    `deny_hosts`, a required proxy and relay-only. The engine's side of it is finished
    (`AddLocalCandidate`, `LocalGatheringDone`, `RestartIce`).
 2. Capture and playback behind device traits, portals for screen sharing, release on lock.
-3. The hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout, or the
-   network changed.
+3. Done: the hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout (see
+   "ICE restart after a long outage"). Open: a restart on a changed network, which needs a
+   network-change event in the core.
 4. Video (section 7): the engine parts, then VP8 behind its own Cargo feature with a fuzz
    target and dimension checks against `MAX_VIDEO_*`.
 5. Re-check the licence and maintenance facts of this document.
