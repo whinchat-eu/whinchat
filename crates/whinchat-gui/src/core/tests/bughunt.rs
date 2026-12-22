@@ -138,3 +138,31 @@ async fn a_blocked_account_places_no_call() {
     );
     assert!(h.core.calls_view().calls.is_empty());
 }
+
+#[tokio::test]
+async fn signing_out_forgets_the_call_log_of_the_account() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("bh-signout-log", &factory, |c, _| {
+        c.calls = CallsConfig {
+            media: MediaMode::Synthetic,
+            timeouts: slow(),
+            net: open_net(),
+            ..CallsConfig::default()
+        };
+    });
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    f.emit(Event::Call(CallEvent::Incoming(incoming("in-1"))));
+    until_ok("ringing", || !h.core.calls_view().calls.is_empty()).await;
+    f.emit(Event::Call(CallEvent::Remote {
+        call: CallId("in-1".into()),
+        event: RemoteEvent::Hangup,
+    }));
+    until_ok("missed", || !h.core.calls_view().log.is_empty()).await;
+    f.emit(Event::Call(CallEvent::Incoming(incoming("in-2"))));
+    until_ok("ringing", || !h.core.calls_view().calls.is_empty()).await;
+    h.send(Command::SignOut(KEY.into()));
+    until_ok("gone", || h.core.accounts_rows().is_empty()).await;
+    until_ok("no calls", || h.core.calls_view().calls.is_empty()).await;
+    until_ok("no log", || h.core.calls_view().log.is_empty()).await;
+}

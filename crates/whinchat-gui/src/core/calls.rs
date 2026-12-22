@@ -583,6 +583,11 @@ impl CallBook {
         self.notices.truncate(MAX_NOTICES);
     }
 
+    /// Forgets the log lines of one account (it was removed).
+    pub fn drop_log(&mut self, account: &str) {
+        self.log.retain(|e| e.account != account);
+    }
+
     /// Forgets the hints of one account (it was removed).
     pub fn drop_notices(&mut self, account: &str) {
         self.notices.retain(|n| n.account != account);

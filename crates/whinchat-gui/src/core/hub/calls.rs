@@ -418,6 +418,9 @@ impl Actor {
                     self.step(inner, &key, &call, CallInput::Decline, false)
                         .await;
                 }
+                // The names of the account's calls go with it (the lines of the calls just ended too).
+                lock(&inner.calls.book).drop_log(&key);
+                inner.calls_changed();
             }
         }
     }
