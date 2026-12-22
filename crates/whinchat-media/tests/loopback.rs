@@ -91,6 +91,8 @@ struct Harness {
     next_frame: Instant,
     /// Packets that hit an address nobody holds.
     lost_to_nowhere: usize,
+    /// A man in the middle of the signalling: rewrites every SDP on its way (`kind`, text).
+    tamper: Option<fn(SdpKind, &str) -> String>,
 }
 
 fn side(ip: [u8; 4]) -> Side {
@@ -152,6 +154,7 @@ impl Harness {
             feed: false,
             next_frame: now,
             lost_to_nowhere: 0,
+            tamper: None,
         }
     }
 
@@ -211,6 +214,7 @@ impl Harness {
                 }
                 Event::Sdp { kind, sdp, .. } => {
                     self.sides[who].sdps.push((kind, sdp.clone()));
+                    let sdp = self.tamper.map_or(sdp.clone(), |f| f(kind, &sdp));
                     match kind {
                         SdpKind::Offer => {
                             self.cmd(
@@ -924,4 +928,194 @@ fn closing_says_goodbye_and_frees_the_sockets() {
     assert!(h.sides[0].sockets.is_empty());
     assert_eq!(h.sides[0].states.last(), Some(&MediaState::Closed));
     assert_eq!(h.sides[0].server.session_count(), 0);
+}
+
+// ---- hostile signalling: the fingerprint comes from the signalling and must be checked ----
+
+/// Changes the first digit of the first fingerprint of an SDP.
+fn flip_fingerprint(sdp: &str) -> String {
+    let at =
+        sdp.find("a=fingerprint:sha-256 ").expect("a fingerprint") + "a=fingerprint:sha-256 ".len();
+    let mut out = sdp.to_string();
+    let digit = if out.as_bytes()[at] == b'0' { "1" } else { "0" };
+    out.replace_range(at..=at, digit);
+    out
+}
+
+/// Both sides must stay away from `Connected` and never claim a protected call.
+fn assert_never_connected(h: &Harness) {
+    for (who, s) in h.sides.iter().enumerate() {
+        assert!(
+            !s.states.contains(&MediaState::Connected),
+            "side {who}: {:?}",
+            s.states
+        );
+        assert_eq!(s.security, None, "side {who}");
+        assert!(s.got.is_empty(), "side {who} played media");
+    }
+}
+
+#[test]
+fn a_wrong_fingerprint_in_the_answer_never_connects() {
+    let mut h = Harness::new(41);
+    h.tamper = Some(|kind, sdp| {
+        if kind == SdpKind::Answer {
+            flip_fingerprint(sdp)
+        } else {
+            sdp.to_string()
+        }
+    });
+    h.call(&config(false, false));
+    h.feed = true;
+    h.run(Duration::from_secs(20));
+    assert_never_connected(&h);
+}
+
+#[test]
+fn a_wrong_fingerprint_in_the_offer_never_connects() {
+    let mut h = Harness::new(42);
+    h.tamper = Some(|kind, sdp| {
+        if kind == SdpKind::Offer {
+            flip_fingerprint(sdp)
+        } else {
+            sdp.to_string()
+        }
+    });
+    h.call(&config(false, false));
+    h.feed = true;
+    h.run(Duration::from_secs(20));
+    assert_never_connected(&h);
+}
+
+#[test]
+fn a_fingerprint_hash_the_engine_cannot_check_never_connects() {
+    // The validator lets sha-384 through (it is a legal hash); the engine cannot compute it, so
+    // it must refuse the call rather than skip the check.
+    let mut h = Harness::new(43);
+    h.tamper = Some(|kind, sdp| {
+        if kind != SdpKind::Answer {
+            return sdp.to_string();
+        }
+        let fp = format!("a=fingerprint:sha-384 {}", vec!["AB"; 48].join(":"));
+        sdp.lines()
+            .map(|l| {
+                if l.starts_with("a=fingerprint:") {
+                    fp.clone()
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
+            + "\r\n"
+    });
+    h.call(&config(false, false));
+    h.feed = true;
+    h.run(Duration::from_secs(20));
+    assert_never_connected(&h);
+}
+
+#[test]
+fn mutated_offers_and_answers_never_panic_the_engine() {
+    // A real offer, then thousands of damaged copies that may still pass the validator: the engine
+    // behind it may refuse them, but must not panic (a panic ends the process and every call).
+    let mut h = Harness::new(51);
+    h.call(&config(false, false));
+    let offer = h.sides[0].sdps[0].1.clone();
+    let answer = h.sides[1].sdps[0].1.clone();
+    let words = [
+        "a=setup:active",
+        "a=setup:passive",
+        "a=mid:",
+        "a=rtcp-mux",
+        "a=sendonly",
+        "a=inactive",
+        "m=audio 0 UDP/TLS/RTP/SAVPF 111",
+        "m=audio 9 UDP/TLS/RTP/SAVPF 0 8 111",
+        "a=rtpmap:111 opus/0/0",
+        "a=rtpmap:111 opus/48000/99999999999",
+        "a=fmtp:111 maxplaybackrate=-1;stereo=9;ptime=0",
+        "a=extmap:99999 urn:ietf:params:rtp-hdrext:sdes:mid",
+        "a=ssrc:4294967295 cname:x",
+        "a=ssrc-group:FID 1 1 1",
+        "a=group:BUNDLE 0 0 1",
+        "a=group:BUNDLE",
+        "a=rid:a send",
+        "a=simulcast:send a;b;c",
+        "a=ice-lite",
+        "a=ice-options:trickle renomination",
+        "a=sctp-port:5000",
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+        "a=max-message-size:0",
+        "a=candidate:1 1 udp 1 192.0.2.7 9 typ host",
+        "a=end-of-candidates",
+        "a=msid:- -",
+        "a=rtcp-fb:111 nack pli",
+        "a=rtcp-fb:* ccm fir",
+        "c=IN IP4 0.0.0.0",
+        "t=0 0",
+        "b=AS:0",
+    ];
+    let mut rng = Rng(0x5eed);
+    for round in 0..150 {
+        let base = if round % 2 == 0 { &offer } else { &answer };
+        let mut lines: Vec<String> = base.split("\r\n").map(str::to_string).collect();
+        for _ in 0..=(rng.next() % 4) {
+            let at = (rng.next() as usize) % lines.len();
+            match rng.next() % 5 {
+                0 => {
+                    lines.remove(at);
+                }
+                1 => lines.insert(at, words[(rng.next() as usize) % words.len()].to_string()),
+                2 => {
+                    let copy = lines[at].clone();
+                    lines.insert(at, copy);
+                }
+                3 => {
+                    // A number inside the line becomes an extreme one.
+                    let l = lines[at].clone();
+                    lines[at] = l.replacen('9', "4294967295", 1).replacen('1', "-1", 1);
+                }
+                _ => {
+                    let other = (rng.next() as usize) % lines.len();
+                    lines.swap(at, other);
+                }
+            }
+        }
+        let text = lines.join("\r\n");
+        let mut server = MediaServer::new(WebRtcEngine::new());
+        let now = Instant::now();
+        let session = SessionId(1);
+        for c in [
+            Command::Open {
+                session,
+                config: config(false, false),
+            },
+            Command::CreateOffer { session },
+            Command::SetRemote {
+                session,
+                kind: SdpKind::Answer,
+                sdp: text.clone(),
+            },
+        ] {
+            let _ = server.handle(c, now);
+        }
+        let mut server = MediaServer::new(WebRtcEngine::new());
+        for c in [
+            Command::Open {
+                session,
+                config: config(false, false),
+            },
+            Command::SetRemote {
+                session,
+                kind: SdpKind::Offer,
+                sdp: text,
+            },
+            Command::CreateAnswer { session },
+            Command::RestartIce { session },
+        ] {
+            let _ = server.handle(c, now);
+        }
+        let _ = server.tick(now + Duration::from_secs(1));
+    }
 }

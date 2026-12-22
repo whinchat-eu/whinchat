@@ -37,6 +37,9 @@ pub struct MediaClient {
     commands: mpsc::Sender<Command>,
     /// What the process said about its sandbox.
     pub sandbox: SandboxReport,
+    /// Dropped with the handle: the task that owns the child process then ends the process
+    /// (set for a real process only).
+    reaper: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl MediaClient {
@@ -66,6 +69,9 @@ impl MediaClient {
         let _ = self.commands.send(Command::Shutdown).await;
     }
 }
+
+/// How long a process that lost its input may take to end before it is killed.
+const KILL_AFTER: Duration = Duration::from_secs(2);
 
 /// `whinchat-media` next to the running executable.
 #[must_use]
@@ -171,6 +177,7 @@ where
         MediaClient {
             commands: cmd_tx,
             sandbox,
+            reaper: None,
         },
         ev_rx,
     ))
@@ -206,13 +213,24 @@ pub async fn spawn_process(
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(StartError::Unavailable);
     };
-    // The child is reaped, and killed when the handle goes away: the writer task ends with the
-    // handle, stdin closes, the process sees the end of input and exits; `kill_on_drop` covers
-    // the rest.
+    // The child is reaped here. When the handle goes away, or the process never got to `Ready`
+    // or broke the protocol (the handle is dropped then too), it gets a moment to end on the
+    // closed pipe and is killed after that: a process that ignores the end of its input must not
+    // outlive its call.
+    let (reaper, gone) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        let _ = child.wait().await;
+        tokio::select! {
+            _ = child.wait() => {}
+            _ = gone => {
+                if tokio::time::timeout(KILL_AFTER, child.wait()).await.is_err() {
+                    let _ = child.kill().await;
+                }
+            }
+        }
     });
-    attach(stdout, stdin).await
+    let (mut client, events) = attach(stdout, stdin).await?;
+    client.reaper = Some(reaper);
+    Ok((client, events))
 }
 
 /// Serves `server` over a pair of async pipes, for the in-process engine (and for tests that want

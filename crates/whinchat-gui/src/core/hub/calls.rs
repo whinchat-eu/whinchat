@@ -1086,6 +1086,21 @@ impl Actor {
             }
             MediaEvent::NetClose { socket, .. } => self.pump.net_close(session, socket),
             MediaEvent::Error { error, .. } => {
+                // What goes wrong in the session of one participant (an offer the engine will
+                // not take) is that participant's: the session is closed and the call goes on.
+                // Any participant of a group call can send such an offer.
+                if !own
+                    && !matches!(
+                        error,
+                        MediaError::NetworkBlocked
+                            | MediaError::PolicyViolation
+                            | MediaError::BadSdp
+                            | MediaError::BadCandidate
+                    )
+                {
+                    self.close_peer(&(key, call), &peer).await;
+                    return;
+                }
                 let input = match error {
                     MediaError::NetworkBlocked => Some(CallInput::Blocked(Block::Network)),
                     MediaError::PolicyViolation => Some(CallInput::Blocked(Block::Policy)),
