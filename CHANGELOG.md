@@ -615,6 +615,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Calls: an ICE check from a private network (a peer-reflexive address) makes that address a
+  peer only under the same rule as private candidates (the account's server is in a private
+  network, or the person allowed it); before, one check got this device sending into its own
+  network.
+- Calls: whether the account's server is in a private network is no longer asked of the local
+  resolver when the network settings route the server through a proxy (the proxy resolves it).
+- Calls: "Hide my IP address" switched on during a call also holds for that call: a new host or
+  reflexive candidate (for example after an ICE restart on another network) is not sent, and the
+  call ends as blocked for privacy.
+- Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
+  `localhost.` with a final dot, and a name that resolves to such an address are refused like the
+  plain address.
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);

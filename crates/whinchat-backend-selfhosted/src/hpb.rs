@@ -67,19 +67,47 @@ fn net(what: &str) -> Error {
 /// name, or an address that is not the machine itself or its link (a server must not be able to
 /// point this client at services on the local machine).
 pub(crate) fn host_allowed(server_host: &str, host: &str) -> bool {
-    let norm = |h: &str| h.trim_matches(['[', ']']).to_ascii_lowercase();
-    let (s, h) = (norm(server_host), norm(host));
-    if s == h {
+    if same_host(server_host, host) {
         return true;
     }
+    let h = norm(host);
     match h.parse::<IpAddr>() {
         Err(_) => !h.is_empty() && h != "localhost" && !h.ends_with(".localhost"),
-        Ok(ip) => {
-            let v6_link = matches!(ip, IpAddr::V6(a) if a.segments()[0] & 0xffc0 == 0xfe80);
-            let v4_link = matches!(ip, IpAddr::V4(a) if a.is_link_local());
-            !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || v6_link || v4_link)
-        }
+        Ok(ip) => addr_allowed(ip),
     }
+}
+
+fn norm(h: &str) -> String {
+    h.trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+fn same_host(server_host: &str, host: &str) -> bool {
+    norm(server_host) == norm(host)
+}
+
+/// An address a signaling server other than the account's server may have: not the machine
+/// itself or its link, also not written as an IPv4-mapped address.
+fn addr_allowed(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    let v6_link = matches!(ip, IpAddr::V6(a) if a.segments()[0] & 0xffc0 == 0xfe80);
+    let v4_link = matches!(ip, IpAddr::V4(a) if a.is_link_local());
+    !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || v6_link || v4_link)
+}
+
+/// The addresses a name of a signaling server resolved to that may be connected to: a name must
+/// not lead where an address literal may not ([`host_allowed`]).
+pub(crate) fn reachable(
+    server_host: &str,
+    host: &str,
+    addrs: impl IntoIterator<Item = std::net::SocketAddr>,
+) -> Vec<std::net::SocketAddr> {
+    let own = same_host(server_host, host);
+    addrs
+        .into_iter()
+        .filter(|a| own || addr_allowed(a.ip()))
+        .collect()
 }
 
 fn percent_decode(s: &str) -> String {
@@ -212,9 +240,21 @@ pub(crate) async fn connect(inner: &Inner, url: &url::Url) -> Result<Ws> {
     let (conf, credentials) = whinchat_tls::route::process();
     let route = signaling_route(&conf, credentials.as_deref(), &host)?;
     let tcp = match route {
-        Route::Direct => tokio::net::TcpStream::connect((host.as_str(), port))
-            .await
-            .map_err(|_| net("The signaling server could not be reached"))?,
+        Route::Direct => {
+            let found = tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map_err(|_| net("The signaling server could not be reached"))?;
+            let addrs = reachable(&server.host(), &host, found);
+            if addrs.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Service,
+                    "The server pointed to a signaling server address that is not used",
+                ));
+            }
+            tokio::net::TcpStream::connect(&addrs[..])
+                .await
+                .map_err(|_| net("The signaling server could not be reached"))?
+        }
         Route::Proxy(p) => connect_via(&p, &host, port).await?,
     };
     let stream: Box<dyn Io> = if secure {

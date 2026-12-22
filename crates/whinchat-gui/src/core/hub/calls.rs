@@ -1328,10 +1328,13 @@ impl Actor {
             self.note_route(session, *state);
         }
         match event {
+            // (The setting as it is now counts too: switched on during a call, a new address of
+            // this device, such as one an ICE restart gathers on another network, stays hidden.)
             MediaEvent::Sdp { .. } | MediaEvent::LocalCandidate { .. }
-                if lock(&inner.calls.book)
+                if (lock(&inner.calls.book)
                     .get(&key, &call)
                     .is_some_and(|r| r.hide_ip)
+                    || inner.calls_hide_ip())
                     && match &event {
                         MediaEvent::Sdp { sdp, .. } => names_a_local_address(sdp),
                         MediaEvent::LocalCandidate { candidate, .. } => {
@@ -1584,7 +1587,22 @@ impl Actor {
                     .map(|x| (x.meta.calls_private_peers, x.meta.server.clone()))
             })
             .unwrap_or_default();
-        if allowed || super::calls_net::peers::server_is_private(server.as_deref()).await {
+        let egress = self
+            .cfg
+            .net
+            .egress
+            .clone()
+            .unwrap_or_else(whinchat_plugin_net::Egress::current);
+        let dialer = self
+            .cfg
+            .net
+            .dialer
+            .clone()
+            .unwrap_or_else(|| Arc::new(super::calls_net::SystemDialer));
+        if allowed
+            || super::calls_net::peers::server_is_private(server.as_deref(), &egress, &*dialer)
+                .await
+        {
             self.private_peers.insert((key.to_string(), call.clone()));
         }
         let session = SessionId(self.next_session);
@@ -1761,7 +1779,11 @@ impl Actor {
                 from,
                 data,
             } => {
-                self.pump.note_recv(session, from, &data);
+                let private_ok = self
+                    .back
+                    .get(&session)
+                    .is_some_and(|(ck, _)| self.private_peers.contains(ck));
+                self.pump.note_recv(session, from, &data, private_ok);
                 self.send_media(MediaCommand::NetRecv {
                     session,
                     socket,

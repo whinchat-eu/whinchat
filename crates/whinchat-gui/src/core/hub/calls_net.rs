@@ -682,10 +682,18 @@ impl Pump {
 
     /// A datagram arrived for the session. An ICE check (a STUN Binding request) from an address
     /// that is no candidate makes it a peer: the address it came from is real (a peer-reflexive
-    /// candidate), and the answer must go there.
-    pub fn note_recv(&mut self, session: SessionId, from: Option<SocketAddr>, data: &[u8]) {
+    /// candidate), and the answer must go there. The rule for candidates holds for it too: an
+    /// address in a private network only with `private_ok` ([`peers::admit`]).
+    pub fn note_recv(
+        &mut self,
+        session: SessionId,
+        from: Option<SocketAddr>,
+        data: &[u8],
+        private_ok: bool,
+    ) {
         if let Some(from) = from
             && is_binding_request(data)
+            && (private_ok || !whinchat_media::sdp::address_is_private(from.ip()))
         {
             let _ = self.allow_peer(session, from);
         }
@@ -700,6 +708,18 @@ impl Pump {
         if let Some(s) = self.sessions.get_mut(&session) {
             s.limit = limit;
         }
+    }
+
+    /// The peers of a session, sorted (tests).
+    #[cfg(test)]
+    #[must_use]
+    pub fn peers_of(&self, session: SessionId) -> Vec<SocketAddr> {
+        let mut v: Vec<SocketAddr> = self
+            .sessions
+            .get(&session)
+            .map_or_else(Vec::new, |s| s.peers.iter().copied().collect());
+        v.sort();
+        v
     }
 
     /// What was dropped of a session's sends so far (tests; the program logs it at the end).

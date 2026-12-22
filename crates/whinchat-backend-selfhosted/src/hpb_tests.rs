@@ -949,10 +949,46 @@ fn the_signaling_server_cannot_point_the_client_at_the_machine() {
         "224.0.0.1",
         "localhost",
         "x.localhost",
+        "localhost.",
+        "[::ffff:127.0.0.1]",
+        "[::ffff:169.254.169.254]",
         "",
     ] {
         assert!(!ok("cloud.example.org", bad), "{bad}");
     }
+}
+
+/// A name of a signaling server leads nowhere an address could not: the resolved addresses are
+/// checked as literals are (the account's own server is where it is).
+#[test]
+fn a_signaling_name_cannot_resolve_to_the_machine_either() {
+    use crate::hpb::reachable;
+    let at = |s: &str| -> std::net::SocketAddr { s.parse().unwrap() };
+    let found = [
+        at("127.0.0.1:443"),
+        at("[::ffff:127.0.0.1]:443"),
+        at("169.254.169.254:443"),
+        at("[fe80::1]:443"),
+        at("[::1]:443"),
+        at("203.0.113.9:443"),
+        at("192.168.1.5:443"),
+    ];
+    assert_eq!(
+        reachable("cloud.example.org", "hpb.example.org", found),
+        [at("203.0.113.9:443"), at("192.168.1.5:443")]
+    );
+    assert!(
+        reachable(
+            "cloud.example.org",
+            "rebind.example.org",
+            [at("127.0.0.1:8443")]
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        reachable("localhost", "LOCALHOST.", [at("127.0.0.1:8443")]),
+        [at("127.0.0.1:8443")]
+    );
 }
 
 #[tokio::test]
