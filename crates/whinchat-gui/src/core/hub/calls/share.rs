@@ -16,6 +16,8 @@ fn note_for(error: DeviceError) -> &'static str {
         DeviceError::Cancelled => "call-screen-cancelled",
         // The lock ends the calls itself; it needs no note.
         DeviceError::Locked => "",
+        // The policy forbids it: say so in the words of the call's own policy message.
+        DeviceError::Forbidden => "call-end-policy",
         DeviceError::NoDevice | DeviceError::Failed => "call-screen-failed",
     }
 }
