@@ -45,7 +45,7 @@ QtObject {
     function make(over) {
         return Object.assign({ account: "a1", call: "k1", conversation: "c1", peer: "Demo Bravo",
             direction: "incoming", kind: "audio", state: "ringing", security: "none", group: false,
-            connection: "unknown", hideIp: false, muted: false, videoOn: false, sharing: false, silent: false,
+            connection: "unknown", hideIp: false, muted: false, videoOn: false, sharing: false, sharingAsking: false, screenNote: "", silent: false,
             quality: "unknown", rttMs: null, startedMs: Date.now(), activeMs: 0, peers: [] }, over || {})
     }
 

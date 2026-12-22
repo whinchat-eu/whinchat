@@ -53,6 +53,7 @@ mod settingsage;
 mod settingsio;
 mod spaces;
 mod sso;
+mod screen;
 mod stepwise;
 mod sync;
 mod talk;

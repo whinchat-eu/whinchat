@@ -299,6 +299,58 @@ Item {
             Calls.setCalls([running({ call: "b1", sharing: false })])
             tryVerify(() => !banner.visible)
         }
+        function test_a_share_that_waits_for_the_dialog_shows_the_notice_and_a_way_out() {
+            caps()
+            Calls.setCalls([running({ call: "b2", sharingAsking: true })])
+            tryVerify(() => callWindow() !== null)
+            const w = callWindow()
+            const banner = find(w.content, "sharingBanner")
+            tryVerify(() => banner.visible)
+            compare(find(w.content, "sharingText").text, "Choose what to share in the system dialog. Nothing is shared yet.")
+            compare(find(w.content, "sharingStop").text, "Cancel")
+            compare(find(w.content, "shareButton").active, true)
+            find(w.content, "sharingStop").clicked()
+            compare(last("setScreenShare"), ["corp:alpha", "b2", false])
+            // Live: the notice says it in plain words and the button stops it.
+            Calls.setCalls([running({ call: "b2", sharing: true })])
+            tryVerify(() => find(w.content, "sharingText").text === "You are sharing your screen")
+            compare(find(w.content, "sharingStop").text, "Stop sharing")
+        }
+        function test_the_notice_has_no_way_to_be_dismissed_and_follows_the_share_only() {
+            caps()
+            Calls.setCalls([running({ call: "b3", sharing: true })])
+            tryVerify(() => callWindow() !== null)
+            const w = callWindow()
+            const banner = find(w.content, "sharingBanner")
+            tryVerify(() => banner.visible)
+            // Escape, the small window and other taps do not take it away.
+            keyClick(Qt.Key_Escape)
+            w.mini = true
+            w.mini = false
+            verify(banner.visible)
+            // The call's state changes (reconnecting) do not hide it either.
+            Calls.setCalls([running({ call: "b3", sharing: true, state: "reconnecting" })])
+            wait(30)
+            verify(banner.visible)
+            verify(find(w.content, "sharingStop").visible)
+            // Only the end of the share takes it away.
+            Calls.setCalls([running({ call: "b3", sharing: false, state: "reconnecting" })])
+            tryVerify(() => !banner.visible)
+        }
+        function test_a_share_that_did_not_start_says_why_and_shows_no_banner() {
+            caps()
+            Calls.setCalls([running({ call: "b4", screenNote: "call-screen-refused" })])
+            tryVerify(() => callWindow() !== null)
+            const w = callWindow()
+            const note = find(w.content, "screenNote")
+            tryVerify(() => note.visible)
+            compare(note.text, "Screen sharing needs a Wayland session with the desktop portal. Nothing was shared.")
+            verify(!find(w.content, "sharingBanner").visible)
+            Calls.setCalls([running({ call: "b4", screenNote: "call-screen-cancelled" })])
+            tryVerify(() => note.text.indexOf("did not start") >= 0)
+            Calls.setCalls([running({ call: "b4", sharingAsking: true })])
+            tryVerify(() => !note.visible)
+        }
         function test_a_group_call_shows_a_tile_per_person_and_switches_to_the_speaker() {
             caps({ callGroup: true })
             Calls.setCalls([running({ call: "g1", group: true, peers: [{ id: "p1", name: "Demo Bravo" }, { id: "p2", name: "Demo Charlie" }, { id: "p3", name: "Demo Delta" }] })])

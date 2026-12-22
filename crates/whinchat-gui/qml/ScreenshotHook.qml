@@ -47,6 +47,19 @@ Item {
             if (App.currentKey !== "")
                 Calls.start(App.currentAccountId, App.currentConvId, "video")
             break
+        // The same, and the screen is shared once the call is running (the demo's synthetic
+        // screen: no real screen, no portal).
+        case "callSharing":
+            if (App.currentKey !== "")
+                Calls.start(App.currentAccountId, App.currentConvId, "video")
+            later2.run(() => {
+                const rows = Util.parse(Calls.callsJson) || []
+                for (let i = 0; i < rows.length; i++) {
+                    if (rows[i].state === "active")
+                        Calls.setScreenShare(rows[i].account, rows[i].call, true)
+                }
+            }, 1800)
+            break
         case "chatWindow": window.openInWindow(App.currentAccountId, App.currentConvId); break
         case "gallery": window.openMediaGallery(); break
         case "viewer": window.openMediaViewer(); break
@@ -274,7 +287,7 @@ Item {
     Timer {
         id: save
         // A picture of a large file or of a call window needs a moment to load.
-        interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callRinging") ? 3500
+        interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callSharing" || hook.spec.view === "callRinging") ? 3500
             : hook.spec && hook.spec.view === "viewer" ? 3000 : 1200
         onTriggered: {
             if (hook.spec.report) {
@@ -283,7 +296,7 @@ Item {
             }
             // A chat window of its own is saved by itself, the main window is not in the picture.
             // The ring and the window of a call are windows of their own, like a chat window.
-            const callItem = hook.spec.view === "callActive" ? window.callWindowItem()
+            const callItem = hook.spec.view === "callActive" || hook.spec.view === "callSharing" ? window.callWindowItem()
                 : hook.spec.view === "callRinging" ? window.ringWindowItem() : null
             if (callItem) {
                 callItem.grabToImage(result => {

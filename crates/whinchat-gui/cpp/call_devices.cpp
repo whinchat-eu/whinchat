@@ -3,6 +3,7 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
 #include <QtMultimedia/QAudioDevice>
 #include <QtMultimedia/QAudioFormat>
@@ -12,6 +13,7 @@
 #include <QtMultimedia/QCameraFormat>
 #include <QtMultimedia/QMediaCaptureSession>
 #include <QtMultimedia/QMediaDevices>
+#include <QtMultimedia/QScreenCapture>
 #include <QtMultimedia/QVideoFrame>
 #include <QtMultimedia/QVideoSink>
 
@@ -310,6 +312,120 @@ void CamIn::end()
     latest_.reset();
     taken_.reset();
     fresh_ = false;
+}
+
+bool screen_share_supported()
+{
+    return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+}
+
+ScreenIn::ScreenIn() = default;
+
+ScreenIn::~ScreenIn()
+{
+    end();
+}
+
+int ScreenIn::begin()
+{
+    end();
+    if (!screen_share_supported()) {
+        return 1;
+    }
+    capture_ = std::make_unique<QScreenCapture>();
+    session_ = std::make_unique<QMediaCaptureSession>();
+    sink_ = std::make_unique<QVideoSink>();
+    latest_ = std::make_unique<QImage>();
+    taken_ = std::make_unique<QImage>();
+    session_->setScreenCapture(capture_.get());
+    session_->setVideoSink(sink_.get());
+    state_ = 0;
+    QObject::connect(sink_.get(), &QVideoSink::videoFrameChanged, sink_.get(), [this](const QVideoFrame& frame) {
+        QImage img = frame.toImage();
+        if (img.isNull()) {
+            return;
+        }
+        if (img.width() > kMaxWidth || img.height() > kMaxHeight) {
+            img = img.scaled(kMaxWidth, kMaxHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        *latest_ = img.convertToFormat(QImage::Format_RGBA8888);
+        fresh_ = true;
+        // The first picture is the proof that the person chose something.
+        if (state_ == 0) {
+            state_ = 1;
+        }
+    });
+    QObject::connect(capture_.get(), &QScreenCapture::errorOccurred, capture_.get(),
+        [this](QScreenCapture::Error, const QString&) { state_ = state_ == 1 ? 3 : 2; });
+    QObject::connect(capture_.get(), &QScreenCapture::activeChanged, capture_.get(), [this](bool active) {
+        if (!active && state_ == 1) {
+            state_ = 3;
+        }
+    });
+    // The portal's dialog opens now; nothing is captured before the person has chosen.
+    capture_->start();
+    return 0;
+}
+
+int ScreenIn::state() const
+{
+    return state_;
+}
+
+bool ScreenIn::take()
+{
+    if (!fresh_ || !latest_ || state_ != 1) {
+        return false;
+    }
+    std::swap(latest_, taken_);
+    fresh_ = false;
+    return !taken_->isNull();
+}
+
+int ScreenIn::width() const
+{
+    return taken_ ? taken_->width() : 0;
+}
+
+int ScreenIn::height() const
+{
+    return taken_ ? taken_->height() : 0;
+}
+
+rust::Slice<const uint8_t> ScreenIn::rgba() const
+{
+    if (!taken_ || taken_->isNull()) {
+        return rust::Slice<const uint8_t>();
+    }
+    return rust::Slice<const uint8_t>(taken_->constBits(), static_cast<size_t>(taken_->sizeInBytes()));
+}
+
+int ScreenIn::stride() const
+{
+    return taken_ ? static_cast<int>(taken_->bytesPerLine()) : 0;
+}
+
+void ScreenIn::end()
+{
+    if (capture_) {
+        capture_->stop();
+    }
+    if (session_) {
+        session_->setScreenCapture(nullptr);
+        session_->setVideoSink(nullptr);
+    }
+    sink_.reset();
+    session_.reset();
+    capture_.reset();
+    latest_.reset();
+    taken_.reset();
+    fresh_ = false;
+    state_ = 0;
+}
+
+std::unique_ptr<ScreenIn> new_screen_in()
+{
+    return std::make_unique<ScreenIn>();
 }
 
 std::unique_ptr<AudioLive> new_audio_live()

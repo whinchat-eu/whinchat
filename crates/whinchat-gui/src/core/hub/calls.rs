@@ -33,6 +33,8 @@ use whinchat_protocol::{
 };
 
 use super::calls_net::{NetMsg, Pump};
+
+mod share;
 use super::{Inner, lock};
 use crate::core::calls::{
     self, ApplyError, CallBook, CallCommand, CallsConfig, CallsRules, CallsView, LogEntry,
@@ -330,6 +332,7 @@ impl Actor {
                 self.deliver(pumped.targets, pumped.audio, pumped.camera, pumped.screen)
                     .await;
                 self.device_failures(inner, &pumped.failures).await;
+                self.refresh_sharing(inner);
             }
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
@@ -409,7 +412,7 @@ impl Actor {
                 .map(|r| ActiveCall {
                     id: device_id(&r.account, &r.info.id),
                     video: r.video_on,
-                    screen: false,
+                    screen: r.wants_screen(),
                     muted: r.muted,
                 })
                 .collect();
@@ -476,6 +479,7 @@ impl Actor {
             }
             return;
         }
+        self.screen_failed(inner, failures);
         if failures.iter().any(|f| f.slot == Slot::Camera) {
             // The call goes on without picture.
             let changed: Vec<CallKey> = {
@@ -597,21 +601,14 @@ impl Actor {
                 call,
                 enabled,
             } => {
-                let call = CallId(call);
                 let allowed = inner
                     .read(|s| s.caps_of(&account))
                     .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed());
                 if !allowed && enabled {
                     return;
                 }
-                // shortcut: the flag follows the request; the screen capture (portal consent) is
-                // another module's job and will set it only when frames really flow.
-                let set = lock(&inner.calls.book).get_mut(&account, &call).map(|r| {
-                    r.sharing = enabled && r.state == CallState::Active;
-                });
-                if set.is_some() {
-                    inner.calls_changed();
-                }
+                self.set_screen_share(inner, &account, &CallId(call), enabled)
+                    .await;
             }
             CallCommand::MarkSeen { account } => {
                 lock(&inner.calls.book).mark_seen(&account);

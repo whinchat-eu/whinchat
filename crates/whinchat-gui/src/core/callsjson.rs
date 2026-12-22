@@ -84,6 +84,8 @@ fn row(r: &CallRow) -> Value {
         "muted": r.muted,
         "videoOn": r.video_on,
         "sharing": r.sharing,
+        "sharingAsking": r.share_asking,
+        "screenNote": r.screen_note,
         "silent": r.silent,
         "quality": r.quality.name(),
         "rttMs": r.rtt_ms,
@@ -234,6 +236,8 @@ mod tests {
             rtt_ms: Some(40),
             silent: false,
             sharing: false,
+            share_asking: false,
+            screen_note: "",
         }
     }
 

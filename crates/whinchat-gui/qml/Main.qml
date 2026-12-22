@@ -624,6 +624,10 @@ ApplicationWindow {
             Layout.fillWidth: true
             onChangeRequested: win.openSettings("security")
         }
+        // The screen is shared in a call: cannot be closed, has the stop button.
+        SharingStrip {
+            Layout.fillWidth: true
+        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
