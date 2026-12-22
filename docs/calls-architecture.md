@@ -412,7 +412,10 @@ a real microphone, camera or screen.
     queue (at most 0.6 s measured at a low rate) after the stop; two real processes carry video
     under the sandbox; hostile frames are refused before the decoder. The fuzz target
     `media_video` runs str0m's depacketizers and our checks and decoder.
-  * **Not tested:** a real browser (Element Web, Talk's web client) on the other side. Talk's
+  * **Against real browsers** (`scripts/interop-integration.sh`, `docs/calls.md`, "Interop with
+    web clients"): Element Web and Talk's web client in a headless Chromium call a core and are
+    called by it; sound and VP8 pictures are measured both ways. Not tested there: screen
+    sharing, muting, video added to a running call. Talk's
     web client shares the screen on a separate connection of its own; ours arrives where the
     camera was. Neither service tells our program that the peer switched the camera off (a
     black picture or a frozen one is what is seen).
@@ -579,7 +582,8 @@ its loopback tests, the two-process test under the real sandbox and a fuzz targe
    "ICE restart after a long outage"). Open: a restart on a changed network, which needs a
    network-change event in the core.
 4. Done: video (section 7). Open: video added to a running call (renegotiation, Talk), the
-   camera portal for the Flatpak, a test against a real browser.
+   camera portal for the Flatpak. Done: tests against real browsers (Element Web, Talk's web
+   client; `scripts/interop-integration.sh`).
 5. Re-check the licence and maintenance facts of this document.
 
 ## 12. Deliberately not done

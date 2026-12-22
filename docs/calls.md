@@ -201,6 +201,63 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
 The script is not part of the blocking CI: the core needs the Qt build (about 3 minutes of
 compile for the test binary on a warm cache) plus two images.
 
+## Interop with web clients
+
+`sh scripts/interop-integration.sh` calls one core of the end-to-end tests (bob, with its
+sandboxed media program and synthetic devices) from real web clients, all on this machine. It runs
+`scripts/call-integration.sh` with `CALL_INTEROP=1` (and `CALL_TALK=1`, `CALL_TALK=` leaves Talk
+out); the tests are `core::tests::e2e_calls::interop`.
+
+* **Element Web** (`docker.io/vectorim/element-web`, pinned in `scripts/interop/setup.sh`) is
+  served by its own nginx on 127.0.0.1 and signs in to the local Synapse as alice. Element Web
+  1.12 calls one to one in a room of two people with its own legacy calls (`m.call.*`, VoIP
+  version 1), the stack this program speaks; Element Call (MatrixRTC) is only offered when the
+  homeserver names a LiveKit service, and the test switches it off in Element's config so that no
+  other stack can be picked. Group calls and MatrixRTC are not covered (see "Calls this program
+  cannot take").
+* **The Talk web UI** of the local Nextcloud (internal signalling, no signalling server) signs in
+  as alice and starts the call in the one-to-one conversation. The script gives Talk the local
+  coturn as its STUN and TURN server (Talk's default STUN server is a public one).
+* The browser is Debian's Chromium, headless, in a container built from
+  `scripts/interop/Containerfile`, driven by `scripts/interop/browser.py` (Selenium, Debian's
+  ChromeDriver). Media are synthetic only: Chromium's fake camera (a moving test pattern) and a
+  generated 440 Hz tone as its microphone (`--use-fake-device-for-media-stream`,
+  `--use-file-for-fake-audio-capture`); no device is opened, the sound goes to a fake output. Its
+  host resolver knows `localhost` only. The test CAs are trusted inside the container only.
+* **Network.** The browser has a network namespace of its own (pasta) whose loopback reaches the
+  host's loopback only on the forwarded ports of the web servers and of coturn, so it binds nothing
+  on the host's interfaces. Its connection is forced to relay candidates
+  (`scripts/interop/shim.js`): its media go through the local coturn, which talks to Whinchat on
+  127.0.0.1. As in the end-to-end tests the servers name coturn 192.0.2.10; the page script turns
+  that name into 127.0.0.1 for the browser and signals only the relay candidates. Nothing else in
+  the SDP is changed.
+* **What is measured.** Two video calls in one browser session (a second sign-in of Element
+  would first have to confirm the new session): the browser calls Whinchat, then Whinchat calls
+  the browser; the other side takes the call each time. In each call Whinchat sends the tone, then
+  silence; the browser measures with `getStats()` (packets, `totalAudioEnergy`, frames decoded and
+  encoded, codecs, the selected route) and an `AnalyserNode` on the received track (the share of
+  the energy that is 440 Hz) and checks that the browser plays the stream out
+  (`totalSamplesReceived`). The Talk web UI reports a `totalAudioEnergy` of 0 for the stream it
+  plays though the analyser hears the tone (seen with Talk 24.0 in Chromium 156; the cause was not
+  looked into), so the energy is printed but not checked. While Whinchat is silent its speaker
+  measures the browser's tone.
+  One direction at a time: the browser's echo canceller takes the far side's 440 Hz out of its
+  own 440 Hz microphone. Whinchat must decode new pictures of the browser's camera (VP8), the
+  browser must decode Whinchat's (VP8, `framesDecoded`). Whinchat hangs up; the browser must see
+  the call end, and no device or socket of Whinchat's may be left open.
+* A failed run leaves the browser's report in the test output (connections, candidates, buttons);
+  `WHINCHAT_INTEROP_KEEP=<folder>` keeps a copy of its work folder (screenshots, console log,
+  the remote SDP, the measurements).
+
+Found with it: the answer of the media program named its streams with the offer's own `msid`
+ids (the engine copies them), so Element took Whinchat's stream for its own and never played it:
+no sound from Whinchat in a call with Element. The answer now names its own streams
+(`an_answer_names_its_own_streams_not_those_of_the_offer` in `crates/whinchat-media`). And the
+candidates of our Talk calls named the media section `0` while the media program names the
+sections of its offers at random: the Talk web client refused them, and a call that Whinchat
+placed to it never connected. They now name the section of our own SDP
+(`an_outgoing_call_runs_from_the_join_to_the_hangup` in `crates/whinchat-backend-selfhosted`).
+
 ## Demo and screenshots
 
 `whinchat --demo` runs calls through a synthetic engine: no network, no device. A test pattern

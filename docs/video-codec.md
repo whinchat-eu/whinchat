@@ -50,8 +50,9 @@ decoder and str0m's depacketizer on hostile input.
   `vp8-decoder` gives identical pictures; the P10 measurement (`docs/calls-architecture.md`,
   section 7) found the encoder's stream decoded by libvpx's `vpxdec` identically, and libvpx's
   stream decoded identically by the crate. A 3000-run mutation test of both decoders on damaged
-  streams found no panic. Interoperation with a real browser is **not tested** (no browser in
-  the test setup); see "What needs a human test" in `docs/calls-architecture.md`.
+  streams found no panic. Against real browsers: Chromium (Element Web and Talk's web client,
+  `scripts/interop-integration.sh`) decodes our VP8 and we decode Chromium's, both ways in one
+  call; see `docs/calls.md`, "Interop with web clients".
 
 What was not taken, and when to look again:
 

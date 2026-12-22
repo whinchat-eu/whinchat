@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls: interop tests against real web clients on this machine, `scripts/interop-integration.sh`: Element Web (its one-to-one calls) and the Talk web UI, each in a headless Chromium in a container with synthetic media only, call a core of the end-to-end tests; sound and VP8 pictures are measured both ways (`docs/calls.md`, "Interop with web clients"). The call test scripts give Talk the local coturn as STUN and TURN server instead of its public default.
 - Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
 - Video calls (`docs/video-codec.md`, `docs/calls-architecture.md` section 7): VP8 in the sandboxed
   media process, encoded with `vp8-encoder` and decoded with `fabric_vp8` (both pure Rust; the
@@ -426,6 +427,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ai_settings`, `translate_frame`.
 
 ### Fixed
+
+- Talk calls placed by Whinchat to the Talk web client connect: our ICE candidates named the media section "0", but our offers name their sections at random, and the browser refused the candidates. They now name the section of our own offer or answer (internal signaling and the signaling server). Found by the interop tests.
+- Calls with Element Web: Element now plays what Whinchat sends. The answer of the media program named its streams with the ids of the caller's own streams, so Element took them for its own and dropped them (no sound from Whinchat). The answer names its own streams now, and our offers put sound and pictures into one stream. Found by the interop tests (`docs/calls.md`, "Interop with web clients").
 
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 
