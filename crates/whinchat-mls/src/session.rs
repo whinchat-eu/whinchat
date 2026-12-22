@@ -72,7 +72,8 @@ pub enum Broken {
     Restored,
     /// The other side started a new session (its old one was lost).
     PeerRestarted,
-    /// The other side ended the session while the policy requires encryption.
+    /// The other side ended the session (or someone sent an end in its name): nothing is sent
+    /// in plain text until the person ends it here too or rebuilds it.
     EndedByPeer,
 }
 
@@ -434,9 +435,16 @@ impl Session {
                 if self.phase == Phase::Idle && self.offer.is_none() {
                     Event::Ignored
                 } else {
+                    // An end is not signed: whoever carries the messages can send one. A session
+                    // it ends stays closed, so only the person here opens plain text again.
+                    let closed = matches!(self.phase, Phase::Active | Phase::Broken(_));
                     self.wipe();
                     self.offer = None;
-                    self.phase = Phase::Idle;
+                    self.phase = if closed {
+                        Phase::Broken(Broken::EndedByPeer)
+                    } else {
+                        Phase::Idle
+                    };
                     Event::Ended
                 }
             }

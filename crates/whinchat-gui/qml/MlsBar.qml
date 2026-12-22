@@ -53,7 +53,8 @@ Rectangle {
                 Layout.fillWidth: true
                 text: view.status === "unreadable" ? App.tr("mls-bar-unreadable", App.revision)
                     : root.blocked ? App.tr("mls-bar-blocked", App.revision)
-                    : App.tr("mls-bar-" + root.phase + (root.phase === "active" ? (root.conv.verified ? "-verified" : "-unverified") : ""), App.revision)
+                    : App.tr("mls-bar-" + root.phase + (root.phase === "active" ? (root.conv.verified ? "-verified" : "-unverified")
+                        : root.phase === "ended-by-peer" && root.conv.required === true ? "-required" : ""), App.revision)
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSmall
             }

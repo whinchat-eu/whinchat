@@ -140,7 +140,11 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   in the conversation is encrypted or refused: when the text cannot be encrypted (too long, the
   state not readable, the store locked, out of step) the send fails with the reason and the text
   stays in the composer. Files, voice messages and polls are refused. Only ending the session
-  (an explicit action, confirmed) allows plain text again.
+  (an explicit action, confirmed) allows plain text again. An `end` that arrives is not signed
+  (the service could send one in the other side's name), so it closes an active or broken session
+  but leaves it *Broken* ("the other side ended it"): this side rebuilds it or ends it too. An
+  invitation or acceptance of a blocked key is dropped without touching the running or broken
+  session and without moving the pinned key.
 
 ### Key renewal and concurrent commits
 
@@ -200,7 +204,7 @@ other state the lock is what the service reports (Talk and Mattermost: encrypted
 `mls = "forbidden"` switches the feature off and disables its switch; sessions are not started or
 accepted and messages are not read (they show the hint line). `mls = "required"` switches the
 feature on and locks it on; a session cannot be ended by the person (an `end` from the other side
-makes it *Broken* instead of plain text). `"forbidden"` wins over `"required"`. See
+leaves it *Broken*, as always, and here the person cannot end it either). `"forbidden"` wins over `"required"`. See
 [enterprise.md](enterprise.md).
 
 ### Groups and several devices (design only, not built)

@@ -548,6 +548,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
+  service could send one in the other side's name; an active or broken session now stays closed
+  ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
+  blocked key no longer ends a session or moves the pinned key.
+
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);

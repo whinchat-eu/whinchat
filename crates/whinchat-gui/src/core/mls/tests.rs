@@ -103,7 +103,43 @@ fn never_plain_text_while_a_session_holds_the_conversation() {
     let end = b.end(CONV).unwrap();
     assert_eq!(b.plan(CONV), Plan::Plain);
     assert_eq!(a.row(CONV, &end, false), Some(Body::Note("ended")));
+    // An end is not signed, so it does not open plain text on the other side: A ends too.
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-broken"));
+    assert_eq!(a.conv_json(CONV, true)["phase"], "ended-by-peer");
+    a.end(CONV).unwrap();
     assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+#[test]
+fn an_end_or_a_blocked_key_from_the_service_never_opens_plain_text() {
+    // The service sends an end in the other side's name.
+    let (a, _b) = pair();
+    let forged = whinchat_mls::wire::encode(whinchat_mls::wire::Kind::End, b"");
+    assert_eq!(a.row(CONV, &forged, false), Some(Body::Note("ended")));
+    assert_ne!(a.plan(CONV), Plan::Plain);
+    // A key A blocked once (M) comes back while A has a session with B.
+    let (a, m) = pair();
+    let end = a.set_level(CONV, "blocked").unwrap().unwrap();
+    m.row(CONV, &end, false);
+    let b = mls(None, None);
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    b.row(CONV, &a.accept(CONV).unwrap(), false);
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    let pinned = a.identities().1[0].1["fingerprint"].clone();
+    let again = m.start(CONV).unwrap();
+    a.row(CONV, &again, false);
+    // Nothing in plain text, the invitation is gone, and B stays pinned and verified.
+    assert_ne!(a.plan(CONV), Plan::Plain);
+    let json = a.conv_json(CONV, true);
+    assert_eq!(json["hasOffer"], false);
+    assert_eq!(json["level"], "verified");
+    assert_eq!(a.identities().1[0].1["fingerprint"], pinned);
+    // So the session is rebuilt with B, not refused as blocked.
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    a.row(CONV, &b.accept(CONV).unwrap(), false);
+    assert_eq!(a.active(CONV), Some(true));
 }
 
 #[test]
@@ -191,12 +227,14 @@ fn a_blocked_key_that_comes_back_stays_blocked() {
     a.row(CONV, &invite, false);
     assert_eq!(a.conv_json(CONV, true)["level"], "unknown");
     a.decline(CONV).unwrap();
-    // The blocked key again: blocked, its invitation declined.
+    // The blocked key again: its invitation is dropped; the pin stays on the newer key.
     let _ = b.end(CONV);
     let invite = b.start(CONV).unwrap();
     a.row(CONV, &invite, false);
-    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
     assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
+    assert_eq!(a.conv_json(CONV, true)["hasOffer"], false);
+    assert_eq!(a.accept(CONV), Err("error-mls-state"));
+    assert_eq!(a.identities().1[0].1["history"][0]["level"], "blocked");
 }
 
 #[test]

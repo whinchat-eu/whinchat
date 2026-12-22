@@ -91,6 +91,13 @@ Item {
             verify(find("mlsAccept").visible && !find("mlsRebuild").visible)
             conv("active", { required: true })
             verify(!find("mlsEnd").visible)
+            // An end from the other side leaves the decision here: rebuild or end too.
+            conv("ended-by-peer")
+            compare(find("mlsLine").text, App.tr("mls-bar-ended-by-peer", 0))
+            verify(find("mlsRebuild").visible && find("mlsEnd").visible)
+            conv("ended-by-peer", { required: true })
+            compare(find("mlsLine").text, App.tr("mls-bar-ended-by-peer-required", 0))
+            verify(!find("mlsEnd").visible)
         }
 
         function test_a_blocked_key_offers_no_start() {

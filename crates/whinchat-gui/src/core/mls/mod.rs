@@ -143,6 +143,21 @@ impl Conv {
         self.drop_if_blocked()
     }
 
+    /// The other side's key (of the waiting invitation or the session) is blocked: the pinned
+    /// one, or one blocked before another key came.
+    fn peer_blocked(&self) -> bool {
+        let Some(key) = self.s.peer_key() else {
+            return false;
+        };
+        if self.pin.as_ref() == Some(&key) {
+            return self.trust == Trust::Blocked;
+        }
+        let k = B64.encode(&key);
+        self.history
+            .iter()
+            .any(|h| h.key == k && h.trust == Trust::Blocked)
+    }
+
     fn drop_if_blocked(&mut self) -> Option<String> {
         if self.trust != Trust::Blocked {
             return None;
@@ -487,7 +502,17 @@ impl Mls {
                 // shortcut: the decline or end for a blocked key is not sent from a row (no
                 // network here); the other side sees its messages go unread. Upgrade when rows
                 // can send.
-                let _ = c.pin_peer();
+                if c.peer_blocked() {
+                    // Dropped without moving the pin, and a broken session stays closed: a
+                    // blocked key can neither end a session nor open plain text.
+                    if c.s.has_offer() {
+                        let _ = c.s.decline();
+                    } else {
+                        let _ = c.s.end();
+                    }
+                } else {
+                    let _ = c.pin_peer();
+                }
             }
             if e == Event::Ended && rule == Rule::Required {
                 c.s.keep_closed();
