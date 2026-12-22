@@ -136,6 +136,11 @@ for l in en de fr; do
   [ "$(sort "$tmp/$l" | uniq -d | wc -l)" -eq 0 ] || { echo "duplicate keys in $l:"; sort "$tmp/$l" | uniq -d; exit 1; }
 done
 status=0
+# A key defined twice in core.ftl silently keeps only one text.
+for l in en de fr; do
+  d=$(grep -oE '^[a-z][a-z0-9-]*' locales/$l/core.ftl | sort | uniq -d)
+  [ -z "$d" ] || { echo "duplicate keys in $l/core.ftl:"; echo "$d"; status=1; }
+done
 for l in en de fr; do
   missing=$(comm -23 "$tmp/used" "$tmp/$l")
   [ -z "$missing" ] || { echo "used in QML, missing in $l/gui.ftl:"; echo "$missing"; status=1; }

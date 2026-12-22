@@ -90,7 +90,7 @@ voice-error-input = Das Mikrofon ist ausgefallen.
 
 ## Probleme: was du als Nächstes tun kannst, steht unter dem Grund (core/errinfo.rs).
 
-error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Sie bleiben, bis du Whinchat schließt.
+error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Die Änderungen bleiben, bis du Whinchat schließt.
 error-ctx-send = Deine Nachricht wurde nicht gesendet.
 error-ctx-sign-in = Die Anmeldung hat nicht geklappt.
 error-next-generic = Versuche es noch einmal. Wenn es immer wieder passiert, speichere unter Einstellungen > Hilfe und Support ein Support-Paket und gib es an die Person weiter, die dir hilft.
