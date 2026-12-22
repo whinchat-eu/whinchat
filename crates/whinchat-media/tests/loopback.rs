@@ -925,3 +925,73 @@ fn closing_says_goodbye_and_frees_the_sockets() {
     assert_eq!(h.sides[0].states.last(), Some(&MediaState::Closed));
     assert_eq!(h.sides[0].server.session_count(), 0);
 }
+
+/// Every dotted-quad in `text`.
+fn ipv4_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter(|t| t.split('.').count() == 4 && t.split('.').all(|p| !p.is_empty()))
+        .map(str::to_string)
+        .collect()
+}
+
+/// "Hide my address": the text of the offer, the answer and every candidate that goes to the
+/// peer names the relay and nothing else (no host address, no base address, no address of the
+/// interface the media process might know about). The line is the one the network pump builds.
+#[test]
+fn hide_my_address_puts_no_local_address_into_any_sdp_or_candidate() {
+    let mut h = Harness::new(31);
+    let cfg = config(true, true);
+    for who in 0..2 {
+        h.cmd(
+            who,
+            Command::Open {
+                session: S,
+                config: cfg.clone(),
+            },
+        );
+    }
+    let relays = ["192.0.2.200:50000", "198.51.100.200:50001"];
+    for (who, r) in relays.iter().enumerate() {
+        let addr: SocketAddr = r.parse().unwrap();
+        let socket = SocketId(EXTERNAL_SOCKET_BASE);
+        h.sides[who].relay = Some((socket, addr));
+        h.addrs.insert(addr, (who, socket));
+        h.cmd(
+            who,
+            Command::AddLocalCandidate {
+                session: S,
+                socket,
+                candidate: format!(
+                    "candidate:101 1 udp 16777215 {} {} typ relay raddr 0.0.0.0 rport 0",
+                    addr.ip(),
+                    addr.port()
+                ),
+            },
+        );
+        h.cmd(who, Command::LocalGatheringDone { session: S });
+    }
+    h.cmd(0, Command::CreateOffer { session: S });
+    h.feed = true;
+    h.run_until_connected(Duration::from_secs(15));
+    h.run(Duration::from_secs(3));
+    for who in 0..2 {
+        let own = relays[who].rsplit_once(':').unwrap().0;
+        let texts: Vec<&String> = h.sides[who]
+            .sdps
+            .iter()
+            .map(|(_, s)| s)
+            .chain(h.sides[who].candidates.iter())
+            .collect();
+        assert!(!texts.is_empty());
+        for t in texts {
+            for ip in ipv4_tokens(t) {
+                assert!(
+                    ip == own || ip == "0.0.0.0",
+                    "side {who} leaks {ip} in: {t}"
+                );
+            }
+            // No IPv6 address and no host or reflexive candidate either.
+            assert!(!t.contains("typ host") && !t.contains("typ srflx") && !t.contains("typ prflx"));
+        }
+    }
+}
