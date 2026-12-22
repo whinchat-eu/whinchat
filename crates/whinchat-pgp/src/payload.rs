@@ -70,7 +70,11 @@ fn decode(s: &str) -> Option<String> {
         }
     }
     let text = String::from_utf8(out).ok()?;
-    (!text.chars().any(char::is_control)).then_some(text)
+    // (A name that reorders or hides text could read as another one.)
+    (!text
+        .chars()
+        .any(|c| c.is_control() || crate::keys::is_direction_mark(c)))
+    .then_some(text)
 }
 
 impl KeyPayload {
@@ -80,7 +84,10 @@ impl KeyPayload {
         let fp = normalize_fingerprint(fingerprint).ok_or(Error::Malformed)?;
         let mut text = format!("{PREFIX}fp={fp}");
         if let Some(u) = uid.map(str::trim).filter(|u| !u.is_empty()) {
-            let clean: String = u.chars().filter(|c| !c.is_control()).collect();
+            let clean: String = u
+                .chars()
+                .filter(|c| !c.is_control() && !crate::keys::is_direction_mark(*c))
+                .collect();
             let mut cut = clean.as_str();
             while cut.len() > MAX_UID_BYTES {
                 let end = cut.char_indices().last().map_or(0, |(i, _)| i);
@@ -200,6 +207,9 @@ mod tests {
             format!("{ok}&uid=%G0"),
             format!("{ok}&uid=%0A"),
             format!("{ok}&uid=%FF"),
+            // Direction marks and zero-width characters (U+202E, U+200B): a name that hides itself.
+            format!("{ok}&uid=Al%E2%80%AEice"),
+            format!("{ok}&uid=A%E2%80%8Bb"),
             format!("{ok}&uid=é"),
             format!("{ok}&uid=%41&uid=%42"),
             format!("{ok}&uid={}", "%41".repeat(MAX_UID_BYTES + 1)),

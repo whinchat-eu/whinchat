@@ -533,6 +533,46 @@ async fn password_sign_in_keeps_the_session_token_out_of_everything_but_the_stor
 }
 
 #[tokio::test]
+async fn a_user_id_that_is_no_id_is_not_taken_into_the_session() {
+    let m = Mock::http().await;
+    m.on(
+        "POST",
+        "/users/login",
+        vec![resp(200, &user_json("../../x", "alice")).header("Token", TOKEN)],
+    );
+    let secrets = Arc::new(MemoryStore::default());
+    let b = TeamserverBackend::build("p", env(&secrets, None, Vec::new()), Some(&m.url()), LAX)
+        .unwrap();
+    let e = b
+        .sign_in_with_password("alice", "pw-123", AccountKind::Personal)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(secrets.get().unwrap().is_none());
+    assert!(b.accounts().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_redirect_is_never_followed_so_the_token_stays_with_the_server() {
+    let elsewhere = Mock::http().await;
+    elsewhere.on("GET", "/users/me/teams", vec![resp(200, "[]")]);
+    let m = Mock::http().await;
+    m.on(
+        "GET",
+        "/users/me/teams",
+        vec![resp(302, "").header(
+            "Location",
+            &format!("{}/api/v4/users/me/teams", elsewhere.url()),
+        )],
+    );
+    let b = signed_in(&m);
+    let e = b.conversations(&account(), 5).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(elsewhere.requests().is_empty());
+    assert_eq!(m.requests_to("/users/me/teams").len(), 1);
+}
+
+#[tokio::test]
 async fn a_wrong_password_is_refused_without_echoing_it() {
     let m = Mock::http().await;
     m.on(

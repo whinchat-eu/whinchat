@@ -28,6 +28,15 @@ impl Inner {
         if !poll.is_valid() {
             return self.update(|s| s.set_error(whinchat_protocol::ErrorKind::InvalidInput));
         }
+        // The question and the answers would go out in the clear: a conversation that is meant
+        // to be encrypted (or whose state is not known) gets no poll.
+        if self
+            .pgp
+            .plan(&crate::core::state::conv_key(account, conversation))
+            != crate::core::pgp::Plan::Plain
+        {
+            return self.update(|s| s.set_error_key("error-pgp-poll"));
+        }
         let (inner, conv) = (self.clone(), ConversationId(conversation.to_string()));
         self.spawn(async move {
             if let Err(e) = instance.create_poll(&acct, &conv, &poll).await {

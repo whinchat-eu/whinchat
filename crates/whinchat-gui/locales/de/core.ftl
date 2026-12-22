@@ -67,6 +67,7 @@ error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsse
 error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
 error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.
+error-pgp-poll = Umfragen werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.
 
 # Bilder und Sprachnachrichten: Gründe aus dem Kern (docs/media.md)
 viewer-error-off = für dieses Konto sind keine Dateien verfügbar

@@ -35,7 +35,7 @@ fit the browser path the Matrix backend uses. Use a personal access token on suc
 | Feature | Notes |
 | --- | --- |
 | Teams, channels | A team is a "space" (`Capabilities::spaces`). Public and private channels, direct and group messages are conversations; with several teams the team's name is added to a channel's title. The public channels of a team can be listed and joined. |
-| Messages | History (paged), send, **thread** replies (`root_id`), edit, delete, mentions (`@username`), **Markdown** through the common rich-text path (bold, italic, strike, code, code block, quote, lists, links, headings; no underline or colour: the server has none). A message is at most 16 000 characters. |
+| Messages | History (paged), send, **thread** replies (`root_id`), edit, delete, mentions (`@username`), **Markdown** through the common rich-text path (bold, italic, strike, code, code block, quote, lists, links, headings; no underline or colour: the server has none). A message is at most 16 000 characters.  A post that a webhook or integration shows under another name appears as `Name (account)`, so it cannot pass for a person it does not come from. File names are made safe (no separators, no direction marks) before they are shown or used. |
 | Reactions | Add and remove; the emoji names of the server map to characters and back (a name without a character shows as `:name:`). |
 | Pins | Pin, unpin, list; a change by someone else arrives as an event. |
 | Files | Upload (raw body, up to 100 MiB, from the staging folder like the other backends) and download with the usual checks (size announced and counted, type claim checked); thumbnails of pictures. |

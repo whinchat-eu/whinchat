@@ -366,6 +366,23 @@ mod tests {
     }
 
     #[test]
+    fn restoring_an_older_backup_does_not_undo_a_revocation() {
+        let (mut r, fp) = ring_with_key(0);
+        let backup = r.export_secret(&fp).unwrap();
+        r.revoke_own(&fp, PASS, now()).unwrap();
+        assert_eq!(own_state(&r, now()).0, KeyState::Revoked);
+        // The backup was made before the revocation; the list keeps what it knows.
+        assert_eq!(r.import_secret(backup.as_bytes(), now()).unwrap(), fp);
+        assert_eq!(r.own_keys(now()).len(), 1);
+        assert_eq!(own_state(&r, now()).0, KeyState::Revoked);
+        assert!(matches!(r.own_public(&fp, now()), Err(Error::Revoked(_))));
+        // A key the list does not hold yet is added as it is.
+        let mut other = Keyring::new();
+        assert_eq!(other.import_secret(backup.as_bytes(), now()).unwrap(), fp);
+        assert_eq!(own_state(&other, now()).0, KeyState::Valid);
+    }
+
+    #[test]
     fn a_revocation_certificate_revokes_a_contact_and_only_the_right_one() {
         let bob = generate("bob@example.invalid", None);
         let eve = generate("eve@example.invalid", None);

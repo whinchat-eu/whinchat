@@ -19,7 +19,7 @@ whether it is a key in this program or in the GnuPG agent, and its dates. Action
 | Revoke | Signs a revocation with the key (needs the passphrase). A revoked key is never used for encryption or signing again. It cannot be undone. |
 | Export / copy | The **public** key as armor, to a file or the clipboard. The secret part is never part of it. |
 | Back up | Writes the secret key into an **age file** (`age-encryption.org/v1`, passphrase mode, scrypt N = 2^18; the format of the settings backup, see [backup.md](backup.md)) under a backup passphrase of at least 12 characters. The key inside is still locked by its own passphrase, so the file needs both. The file is written like every private file (mode 0600, atomic replace). The secret key is held in memory only for the time of the write and is wiped afterwards. It also opens with the `age` tool. |
-| Restore | Reads such a file (strictly: a regular file of at most 1 MiB, one scrypt stanza, work factor at most 2^20) and adds the key. A wrong passphrase and a damaged file look the same. |
+| Restore | Reads such a file (strictly: a regular file of at most 1 MiB, one scrypt stanza, work factor at most 2^20) and adds the key. A key the list already holds is **merged**, not replaced: a revocation or a later expiry the list knows of stays, whatever the age of the backup. A wrong passphrase and a damaged file look the same. |
 | Remove | Removes the key from the list (nothing else). |
 
 A key that lives in the GnuPG agent (a smartcard, a YubiKey) is shown with its public part only;
@@ -51,7 +51,8 @@ unknown and leaves seen and blocked as they are.
 ### Key change
 
 The first key seen for an address is pinned. A **different** key for the same address (from a file,
-a lookup, anywhere) is stored as *waiting*, shown as a warning banner at the top of the view and
+a lookup, anywhere), and also a key you already hold that **gains** an address another contact's key
+is pinned to (an update with a new name), is stored as *waiting*, shown as a warning banner at the top of the view and
 in the card of the contact, and:
 
 - **no encrypted message is sent** to that address while the change waits (for every level, and
@@ -64,6 +65,10 @@ in the card of the contact, and:
   key by itself.
 
 A blocked key whose address gets a new key waits the same way; the block stays on the old key.
+
+A conversation that is set to OpenPGP sends **only encrypted text**: files, voice messages and
+polls are refused there with a reason (they would go out unencrypted), as is every send when the
+key list is not available.
 
 ## Comparing fingerprints and the QR code
 

@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use whinchat_protocol::{
     Attachment, AttachmentId, AttachmentKind, Conversation, ConversationId, ConversationKind,
-    Mention, Message, MessageId, Presence, Reaction, Sender,
+    Mention, Message, MessageId, Presence, Reaction, Sender, sanitize_filename,
 };
 
 /// `null` is as good as missing.
@@ -322,9 +322,15 @@ pub fn attachment_from(f: &FileInfo) -> Attachment {
         .unwrap_or_default()
         .trim()
         .to_string();
+    let mime = if mime.len() > 127 || mime.chars().any(char::is_control) {
+        String::new()
+    } else {
+        mime
+    };
     Attachment {
         id: AttachmentId(f.id.clone()),
-        name: f.name.clone(),
+        // A name from the server is data: no separators, no hidden direction marks.
+        name: sanitize_filename(&f.name),
         kind: attachment_kind(&mime),
         thumbnail_available: f.has_preview_image && mime.starts_with("image/"),
         mime,
@@ -398,6 +404,19 @@ pub struct Ctx<'a> {
     pub usernames: &'a HashMap<String, String>,
 }
 
+/// A name a post brings along, as text: no control or direction characters, at most 64.
+fn shown_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// A post as a message. `mentions_me` is what the server said about the mentions of this post
 /// (only the live event does); the text is never guessed from.
 pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
@@ -410,18 +429,19 @@ pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
         .metadata
         .as_ref()
         .map_or_else(Vec::new, |m| reactions_from(&m.reactions, ctx.own));
-    // A webhook or an integration may show another name than the account's.
-    let overridden = p
+    // A webhook or an integration may show another name than the account's. The account stays
+    // in the name, so a post cannot pass for a person it does not come from.
+    let real = (ctx.names)(&p.user_id).unwrap_or_else(|| "Unknown".to_string());
+    let name = p
         .props
         .get("from_webhook")
         .and_then(Value::as_str)
         .filter(|v| *v == "true")
         .and_then(|_| p.props.get("override_username"))
         .and_then(Value::as_str)
-        .map(str::to_string);
-    let name = overridden
-        .or_else(|| (ctx.names)(&p.user_id))
-        .unwrap_or_else(|| "Unknown".to_string());
+        .map(shown_name)
+        .filter(|o| !o.is_empty() && *o != real)
+        .map_or_else(|| real.clone(), |o| format!("{o} ({real})"));
     Message {
         id: MessageId(p.id.clone()),
         conversation: ConversationId(p.channel_id.clone()),
@@ -435,7 +455,7 @@ pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
             p.message.clone()
         },
         sent_at_ms: (p.create_at > 0).then_some(p.create_at),
-        attachments: files.iter().map(|f| f.name.clone()).collect(),
+        attachments: files.iter().map(|f| sanitize_filename(&f.name)).collect(),
         from_me: p.user_id == ctx.own,
         attachment_info: files.iter().map(|f| attachment_from(f)).collect(),
         reactions,
@@ -503,6 +523,35 @@ mod tests {
         // The sentence's dot is not part of the name.
         assert_eq!((m.mentions[0].start, m.mentions[0].len), (6, 4));
         assert_eq!(m.mentions[0].account_or_user_id.0, "u2");
+    }
+
+    #[test]
+    fn an_overridden_name_never_hides_the_account_and_a_file_name_is_made_safe() {
+        let p: Post = serde_json::from_str(
+            r#"{"id":"p1","channel_id":"c1","user_id":"u2","message":"hi","create_at":1,
+                "props":{"from_webhook":"true","override_username":"Alice A\u202e"},
+                "metadata":{"files":[{"id":"f1","name":"..\\x/\u202egpj.exe","size":1,"mime_type":"image/png\u0007"}]}}"#,
+        )
+        .unwrap();
+        let ids = HashMap::new();
+        let ctx = Ctx {
+            own: "u1",
+            names: &names,
+            usernames: &ids,
+        };
+        let m = message_from(&p, &ctx, false);
+        assert_eq!(m.sender.name, "Alice A (Bob)");
+        assert_eq!(m.sender.id, Some(whinchat_protocol::AccountId("u2".into())));
+        assert!(!m.attachments[0].contains(['/', '\\', '\u{202e}']));
+        assert_eq!(m.attachment_info[0].name, m.attachments[0]);
+        assert_eq!(m.attachment_info[0].mime, "");
+        // The account's own name is not doubled; a plain post has no override.
+        let same = Post {
+            props: serde_json::json!({"from_webhook":"true","override_username":"Bob"}),
+            user_id: "u2".into(),
+            ..Post::default()
+        };
+        assert_eq!(message_from(&same, &ctx, false).sender.name, "Bob");
     }
 
     #[test]
