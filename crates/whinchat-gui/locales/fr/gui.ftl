@@ -2217,3 +2217,9 @@ shortcut-viewer-ends = Dans la visionneuse : première ou dernière image
 shortcut-viewer-close = Fermer la visionneuse
 shortcut-voice-seek = Sur la forme d’onde d’un message vocal : cinq secondes en arrière ou en avant
 shortcut-panic = Verrouillage d’urgence (la touche se change dans les réglages, sous Sécurité)
+
+## Machine translated: Appareils des appels (docs/device-privacy.md)
+calldev-error-none = Aucun micro, haut-parleur ou caméra n’a été trouvé. Branche-en un ou choisis un autre appareil dans les réglages.
+calldev-error-failed = L’appareil ne démarre pas ou s’est arrêté. Un autre programme l’utilise peut-être.
+calldev-error-locked = Le programme est verrouillé. Aucun micro ni aucune caméra ne s’ouvre tant qu’il est verrouillé.
+calldev-error-notallowed = Cet appareil n’est pas autorisé ici.

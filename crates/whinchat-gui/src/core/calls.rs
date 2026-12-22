@@ -65,6 +65,9 @@ impl Default for Timeouts {
 pub struct CallsConfig {
     pub media: MediaMode,
     pub timeouts: Timeouts,
+    /// Which microphones, speakers, cameras and screens calls use (synthetic unless the program's
+    /// `main` says otherwise).
+    pub devices: super::devices::DevicesConfig,
 }
 
 /// A user action on calls.

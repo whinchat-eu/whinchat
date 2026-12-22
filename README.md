@@ -92,8 +92,11 @@ What exists today:
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
 - Planned: voice and video calls. The foundation (call states, a sandboxed media process with a
-  synthetic engine, policy keys) is in place; no backend offers calls yet and no real WebRTC
+  synthetic engine, policy keys, devices) is in place; no backend offers calls yet and no real WebRTC
   engine is built in. See `docs/calls-architecture.md`.
+- **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
+  it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
+  recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,

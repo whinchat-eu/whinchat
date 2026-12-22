@@ -161,17 +161,39 @@ real engine. The synthetic engine opens no sockets, so tests and the demo are no
 Capture runs in the interface process because that is where the desktop portals, PipeWire and Qt
 Multimedia live, where the user's permission prompts belong, and because a sandbox with no files
 and no sockets cannot open a device at all. Devices are opened **only after the person accepted**
-(or started the call) and released at hang-up, lock and panic. No recording feature exists.
+(or the other side answered) and released at hang-up, lock and panic. No recording feature exists.
+`docs/device-privacy.md` has the rules, the processing and the bridge API.
 
-* Microphone: Qt Multimedia audio source into 20 ms frames. Opus runs in the media process
-  (`rusty-opus`, a pure Rust encoder and decoder that the voice messages already use, or libopus).
-* Camera: Qt Multimedia, converted to I420 before it crosses the pipe.
-* Screen: `xdg-desktop-portal` ScreenCast with PipeWire (Wayland and X11 alike); the portal
-  asks the person which window or screen.
-* Playback: decoded PCM and I420 frames come back as `Event::Frame`.
+* **The host** (`core/devices`): one `DeviceHost` opens and closes every device. The call actor
+  tells it after every step which calls are past answering (`sync_calls`); the host opens what
+  those need and closes the rest. It is synchronous; `pump()` is called every 20 ms (by the actor
+  while calls run, by the interface for the settings test) and returns the frames due and for
+  whom. The lock and the panic lock call `lock_down()` synchronously before they return.
+* **Traits** (the same pattern as the voice-message recorder): `AudioCapture` (mono 48 kHz
+  samples), `AudioPlayback`, `VideoCapture` (I420 within the pipe's limits), `ScreenCapture`, made
+  by a `DeviceFactory`. The synthetic factory (a tone, silence, a moving pattern, a fake screen,
+  a speaker that keeps what it got) is the default, and the only one that tests and `--demo` get.
+  The real factory (`bridge/devices.rs`) is chosen in `main.rs` for a real run.
+* **Microphone**: Qt Multimedia `QAudioSource` with a device id, any device format, converted to
+  mono 48 kHz by a streaming resampler (windowed sinc), cut into frames of 20 ms. Then, in the
+  interface process: echo cancellation, noise suppression, automatic gain (switchable), mute and
+  push-to-talk gates. Opus runs in the media process (`rusty-opus`, a pure Rust encoder and
+  decoder that the voice messages already use, or libopus).
+* **Camera**: Qt Multimedia `QCamera` with `QVideoSink`; each picture is made RGBA, at most
+  1280×720, and converted to I420 (BT.601), even sides, within the pipe's limits, before it crosses
+  the pipe. The conversions are Rust functions with tests (`core/devices/convert.rs`); the C++ only
+  moves buffers.
+* **Screen**: `xdg-desktop-portal` ScreenCast with PipeWire (Wayland and X11 alike); the portal
+  asks the person which window or screen. Not built yet (the trait and a synthetic screen are).
+* **Playback**: decoded PCM from `Event::Frame` goes to the speaker (and, as the reference, to the
+  echo canceller); decoded pictures are kept for the call window (`CallDevices.videoUrl`).
+* **Threads**: Qt devices live on the Qt thread. The proxies that the host holds only write what
+  they *want* (open with this id, closed) and move samples through bounded buffers; the Qt thread
+  makes it so and reports failures back. A device that the host closed is closed on the Qt thread
+  at the next turn of its event loop.
 
-Every device sits behind a trait (the same pattern as the voice-message recorder) so tests and
-`--demo` use synthetic sources only; no test opens a real microphone, camera or screen.
+Every device sits behind a trait so tests and `--demo` use synthetic sources only; no test opens
+a real microphone, camera or screen.
 
 ## 7. Codecs
 

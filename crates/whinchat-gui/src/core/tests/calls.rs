@@ -18,7 +18,11 @@ use crate::core::calls::{CallsConfig, LogOutcome, MediaMode, Timeouts};
 const KEY: &str = "corp:p1";
 
 fn cfg(media: MediaMode, timeouts: Timeouts) -> CallsConfig {
-    CallsConfig { media, timeouts }
+    CallsConfig {
+        media,
+        timeouts,
+        ..CallsConfig::default()
+    }
 }
 
 /// Timers far away: a test that is not about a timer never meets one.

@@ -534,6 +534,15 @@ fn main() {
                         .filter(|p| p.is_file())
                         .map_or(core::calls::MediaMode::Off, core::calls::MediaMode::Process)
                 },
+                // Real microphones, speakers and cameras only in a real run; the demo and the
+                // fake-audio switch use the synthetic ones (a tone, a test pattern).
+                devices: if options.demo || std::env::var_os("WHINCHAT_FAKE_AUDIO").is_some() {
+                    core::devices::DevicesConfig::default()
+                } else {
+                    core::devices::DevicesConfig {
+                        factory: bridge::devices::qt_factory(),
+                    }
+                },
                 ..core::calls::CallsConfig::default()
             },
         },

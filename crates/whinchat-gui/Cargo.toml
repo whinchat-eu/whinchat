@@ -50,6 +50,10 @@ whinchat-translate = { path = "../whinchat-translate" }
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 # Calls: the client of the sandboxed media process (and its synthetic engine for --demo and tests).
 whinchat-media = { path = "../whinchat-media" }
+# Calls (core/devices): noise suppression (RNNoise, ported to Rust, BSD-3-Clause) and the FFT of
+# the echo canceller (the same realfft/rustfft that the first one needs). Pure Rust, no C build.
+nnnoiseless = { version = "0.5", default-features = false }
+realfft = "3"
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }

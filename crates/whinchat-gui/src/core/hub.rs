@@ -2656,6 +2656,15 @@ impl Core {
                 on_change.clone(),
             ))
         });
+        // The devices of calls (docs/device-privacy.md): choices beside the settings file.
+        let devices = super::devices::DeviceHost::new(
+            config.calls.devices.factory.clone(),
+            settings_path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|d| d.join("devices.json")),
+            on_change.clone(),
+        );
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2709,7 +2718,7 @@ impl Core {
                 saved_for_focus.windows.open_list(),
             ),
             convo,
-            calls: calls::CallsHub::new(config.calls),
+            calls: calls::CallsHub::new(config.calls, devices),
         });
         inner.calls_start_actor();
         let traffic = Arc::downgrade(&inner);
@@ -2973,6 +2982,11 @@ impl Core {
     #[allow(dead_code, reason = "hooked up with the privacy rules of calls")]
     pub fn end_all_calls(&self, why: whinchat_protocol::Block) {
         self.inner.calls_end_all(why);
+    }
+
+    /// The host of the devices of calls: lists, choices, the settings test, push-to-talk.
+    pub fn call_devices(&self) -> std::sync::Arc<super::devices::DeviceHost> {
+        self.inner.calls.devices.clone()
     }
 
     /// What the calls look like now: the calls that exist and the log.

@@ -33,6 +33,7 @@ use crate::core::calls::{
     self, ApplyError, CallBook, CallCommand, CallsConfig, CallsView, LogEntry, LogOutcome,
     MAX_BUFFERED_SIGNALS, MediaMode, Refusal,
 };
+use crate::core::devices::{ActiveCall, DeviceHost, Failure, Slot};
 use crate::core::state::now_ms;
 
 /// How long the actor waits for one answer of a backend.
@@ -41,6 +42,8 @@ const BACKEND_WAIT: Duration = Duration::from_secs(20);
 /// What the hub keeps for calls; the rest lives in the actor.
 pub(super) struct CallsHub {
     cfg: CallsConfig,
+    /// The only place that opens a microphone, a speaker, a camera or a screen.
+    pub(super) devices: Arc<DeviceHost>,
     /// The calls that exist and the log; read by the interface.
     book: Mutex<CallBook>,
     revision: AtomicI32,
@@ -49,10 +52,11 @@ pub(super) struct CallsHub {
 }
 
 impl CallsHub {
-    pub fn new(cfg: CallsConfig) -> Self {
+    pub fn new(cfg: CallsConfig, devices: Arc<DeviceHost>) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
             cfg,
+            devices,
             book: Mutex::new(CallBook::default()),
             revision: AtomicI32::new(1),
             tx,
@@ -80,6 +84,8 @@ enum Work {
         call: CallId,
         epoch: u64,
     },
+    /// A tick of 20 ms while devices are open: the devices are read.
+    Tick,
     /// Ends every call (lock, panic).
     EndAll(Block),
     ForgetAccount(String),
@@ -100,6 +106,8 @@ struct Actor {
     pending: HashMap<CallKey, Vec<(String, CallSignal)>>,
     epochs: HashMap<CallKey, u64>,
     next_epoch: u64,
+    /// Set while a ticker task runs for the devices; cleared to stop it.
+    ticker: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Inner {
@@ -119,6 +127,7 @@ impl Inner {
             pending: HashMap::new(),
             epochs: HashMap::new(),
             next_epoch: 1,
+            ticker: None,
         };
         self.spawn(async move {
             while let Some(work) = rx.recv().await {
@@ -178,7 +187,18 @@ async fn wait<T>(f: impl Future<Output = whinchat_protocol::Result<T>>) -> Resul
 
 impl Actor {
     async fn handle(&mut self, inner: &Arc<Inner>, work: Work) {
+        self.dispatch(inner, work).await;
+        self.sync_devices(inner).await;
+    }
+
+    async fn dispatch(&mut self, inner: &Arc<Inner>, work: Work) {
         match work {
+            Work::Tick => {
+                let pumped = inner.calls.devices.pump();
+                self.deliver(pumped.targets, pumped.audio, pumped.camera, pumped.screen)
+                    .await;
+                self.device_failures(inner, &pumped.failures).await;
+            }
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
             Work::Media(event) => self.media_event(inner, event).await,
@@ -225,6 +245,167 @@ impl Actor {
                     self.step(inner, &key, &call, CallInput::Decline, false)
                         .await;
                 }
+            }
+        }
+    }
+
+    // ---- the devices ----
+
+    /// Tells the device host which calls are past answering (the one place that decides what is
+    /// open) and runs the ticker while something is. A device that cannot open ends the calls
+    /// that need it; a camera that cannot open only turns the video off.
+    async fn sync_devices(&mut self, inner: &Arc<Inner>) {
+        for _ in 0..3 {
+            let active: Vec<ActiveCall> = lock(&inner.calls.book)
+                .calls()
+                .iter()
+                .filter(|r| {
+                    matches!(
+                        r.state,
+                        CallState::Connecting | CallState::Active | CallState::Reconnecting
+                    )
+                })
+                .map(|r| ActiveCall {
+                    id: device_id(&r.account, &r.info.id),
+                    video: r.video_on,
+                    screen: false,
+                    muted: r.muted,
+                })
+                .collect();
+            let failures = inner.calls.devices.sync_calls(&active);
+            if failures.is_empty() {
+                self.run_ticker(inner, !active.is_empty());
+                return;
+            }
+            self.device_failures(inner, &failures).await;
+        }
+    }
+
+    /// Starts the ticker that reads the devices every 20 ms, or stops it.
+    fn run_ticker(&mut self, _inner: &Arc<Inner>, on: bool) {
+        match (on, &self.ticker) {
+            (true, None) => {
+                let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                self.ticker = Some(flag.clone());
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let mut every = tokio::time::interval(Duration::from_millis(20));
+                    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    while flag.load(Ordering::SeqCst) {
+                        every.tick().await;
+                        if tx.send(Work::Tick).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            (false, Some(flag)) => {
+                flag.store(false, Ordering::SeqCst);
+                self.ticker = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// What a device that failed means for the calls.
+    async fn device_failures(&mut self, inner: &Arc<Inner>, failures: &[Failure]) {
+        for f in failures {
+            tracing::info!(target: "whinchat::calls", "a device failed: {:?} {:?}", f.slot, f.error);
+        }
+        if failures.iter().any(Failure::is_fatal_for_calls) {
+            let all: Vec<CallKey> = lock(&inner.calls.book)
+                .calls()
+                .iter()
+                .filter(|r| {
+                    matches!(
+                        r.state,
+                        CallState::Connecting | CallState::Active | CallState::Reconnecting
+                    )
+                })
+                .map(|r| (r.account.clone(), r.info.id.clone()))
+                .collect();
+            for (key, call) in all {
+                self.step(
+                    inner,
+                    &key,
+                    &call,
+                    CallInput::Failed(CallError::Device),
+                    true,
+                )
+                .await;
+            }
+            return;
+        }
+        if failures.iter().any(|f| f.slot == Slot::Camera) {
+            // The call goes on without picture.
+            let changed: Vec<CallKey> = {
+                let mut book = lock(&inner.calls.book);
+                let rows: Vec<CallKey> = book
+                    .calls()
+                    .iter()
+                    .filter(|r| r.video_on)
+                    .map(|r| (r.account.clone(), r.info.id.clone()))
+                    .collect();
+                for (k, c) in &rows {
+                    if let Some(r) = book.get_mut(k, c) {
+                        r.video_on = false;
+                    }
+                }
+                rows
+            };
+            for (k, c) in changed {
+                if let Some(s) = self.routes.get(&(k, c)).copied() {
+                    self.send_media(MediaCommand::SetVideoEnabled {
+                        session: s,
+                        enabled: false,
+                    })
+                    .await;
+                }
+            }
+            inner.calls_changed();
+        }
+    }
+
+    /// Hands what a tick made to the media sessions of the calls it is for.
+    async fn deliver(
+        &mut self,
+        targets: Vec<crate::core::devices::Target>,
+        audio: Vec<whinchat_media::proto::MediaFrame>,
+        camera: Option<whinchat_media::proto::MediaFrame>,
+        screen: Option<whinchat_media::proto::MediaFrame>,
+    ) {
+        for t in targets {
+            let Some(session) =
+                parse_device_id(&t.id).and_then(|(k, c)| self.routes.get(&(k, c)).copied())
+            else {
+                continue;
+            };
+            if t.audio {
+                for f in &audio {
+                    self.send_media(MediaCommand::Frame {
+                        session,
+                        frame: f.clone(),
+                    })
+                    .await;
+                }
+            }
+            if t.camera
+                && let Some(f) = &camera
+            {
+                self.send_media(MediaCommand::Frame {
+                    session,
+                    frame: f.clone(),
+                })
+                .await;
+            }
+            if t.screen
+                && let Some(f) = &screen
+            {
+                self.send_media(MediaCommand::Frame {
+                    session,
+                    frame: f.clone(),
+                })
+                .await;
             }
         }
     }
@@ -627,7 +808,26 @@ impl Actor {
                     self.step(inner, &key, &call, input, true).await;
                 }
             }
-            // Frames reach the interface's player later; nothing plays them here.
+            MediaEvent::Frame { frame, .. } => {
+                // The sound of the other side goes to the speaker, its picture to the call window.
+                match frame.data {
+                    whinchat_media::proto::FrameData::Audio { pcm } => {
+                        inner.calls.devices.play(&pcm);
+                    }
+                    whinchat_media::proto::FrameData::Video {
+                        width,
+                        height,
+                        i420,
+                    } => inner
+                        .calls
+                        .devices
+                        .set_remote_video(crate::core::devices::VideoFrame {
+                            width,
+                            height,
+                            i420,
+                        }),
+                }
+            }
             _ => {}
         }
     }
@@ -847,6 +1047,16 @@ impl Actor {
         });
         inner.calls_changed();
     }
+}
+
+/// The name the device host knows a call by.
+fn device_id(account: &str, call: &CallId) -> String {
+    format!("{account}\n{}", call.0)
+}
+
+fn parse_device_id(id: &str) -> Option<CallKey> {
+    id.split_once('\n')
+        .map(|(a, c)| (a.to_string(), CallId(c.to_string())))
 }
 
 fn state_of(inner: &Arc<Inner>, key: &str, call: &CallId) -> Option<CallState> {

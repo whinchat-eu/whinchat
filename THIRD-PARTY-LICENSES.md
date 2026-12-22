@@ -192,6 +192,14 @@ the permissive alternative named here is the one used:
   `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
 
+## Devices of calls (Rust crates, interface process)
+
+- `nnnoiseless` (BSD-3-Clause): RNNoise, ported to Rust, with its model weights (BSD-3-Clause):
+  noise suppression of the microphone signal. Pure Rust, no C build. Its helpers: `easyfft` (MIT
+  OR Apache-2.0), `array-init`, `generic_singleton`, `anymap3` (MIT OR Apache-2.0).
+- `realfft` (MIT) and `rustfft` (MIT OR Apache-2.0) with `primal-check`, `strength_reduce`,
+  `transpose` (MIT OR Apache-2.0): the FFT of the echo canceller (and of RNNoise).
+
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)
 
 `whinchat-plugins` runs WebAssembly plugins with wasmtime, built with the
