@@ -1,11 +1,11 @@
 # Calls: architecture and decisions
 
-Status: **audio engine built, no video, signalling for Matrix and Talk.** The protocol, the state machine, the
+Status: **audio and video engine built (Opus, VP8), signalling for Matrix and Talk.** The protocol, the state machine, the
 sandboxed media process, the hub and the demo exist and are tested. The media process contains a
 real WebRTC engine (str0m with Opus audio, section 4) that two instances of the process have been
 shown to carry a call with, under the real sandbox, over an in-memory network. The network pump in
 the interface process and the devices exist; the Matrix backend carries the signalling of
-one-to-one calls (`docs/matrix.md`). Video is still to come. This document says
+one-to-one calls (`docs/matrix.md`). Video (VP8, section 7) is negotiated at the start of a call. This document says
 what was decided, why, and what the next steps are. Facts about third-party projects were read in
 December 2026 and will age; check them again before building on them.
 
@@ -16,7 +16,7 @@ December 2026 and will age; check them again before building on them.
 | WebRTC stack | **str0m** (sans-IO Rust), inside a separate sandboxed program `whinchat-media`. |
 | Who owns the sockets | **The interface process**, never the media process. It opens each socket only after the proxy, `deny_hosts` and "hide my address" rules allow it, and moves opaque datagrams to and from the media process. The media process has no network syscall at all. |
 | Capture and playback | **In the interface process**, after the person accepted. Raw frames cross a small, length-checked pipe. |
-| Codecs | Opus for audio; VP8 for video first (mandatory in WebRTC), VP9, AV1 and H.264 later. |
+| Codecs | Opus for audio; VP8 for video (mandatory in WebRTC, pure Rust, `docs/video-codec.md`); VP9, AV1 and H.264 later. |
 | Encryption shown | Honest: `None`, `TransportOnly` (DTLS-SRTP up to the service), `EndToEnd` only when a backend negotiated keys. The media process can never claim `EndToEnd`. |
 | Backends | A trait capability (`Capabilities::call_*`, `Backend::start_call` and friends). Interfaces hide what a backend cannot do. |
 
@@ -68,7 +68,7 @@ Costs of the choice, accepted knowingly:
 * **The TURN client is ours** and lives with the network pump in the interface process (section 5):
   relayed candidates reach the engine through `Command::AddLocalCandidate`, the engine sends
   from the relayed address through the pump's socket. str0m has none.
-* **Video encode and decode** are ours too; see section 7 for what was found and why video is off.
+* **Video encode and decode** are ours too; see section 7 and `docs/video-codec.md`.
 * **str0m's DTLS** (`dimpl`) is young and has not been audited as far as we could find. The
   cryptography underneath is RustCrypto (pure Rust); DTLS *handshake logic* is the part to watch.
   DTLS-SRTP is transport protection only, which is why the interface never calls it end-to-end.
@@ -104,7 +104,10 @@ Costs of the choice, accepted knowingly:
 
 Framing: `u32` big-endian length, then a `postcard` body. The length is checked against
 `MAX_FRAME_BYTES` (largest video frame plus 64 KiB) **before** any buffer is allocated; trailing
-bytes after a message are refused. The process says `Event::Ready { protocol, sandbox }` first; a
+bytes after a message are refused. The sound and the pictures (`pcm`, `i420`) are written as one
+block of bytes, not as a sequence of single bytes; in postcard both look the same on the pipe, so
+this is no change of the protocol, but a picture is copied in one go (in a debug build 0.6 ms
+rather than 10 ms to write and read a 320 × 180 frame). The process says `Event::Ready { protocol, sandbox }` first; a
 different protocol version or a first message that is not `Ready` ends the session. Every
 command and event has a `validate()` that checks shapes and limits (frame sizes against track and
 format, strings against length and charset, sessions against `MAX_SESSIONS`).
@@ -148,7 +151,8 @@ parsed for a peer. A browser that offers a data channel next to the audio still 
 
 Media frames are rate-limited in the process (a token bucket; drops are counted in the stats and
 frames are dropped, never queued, when the interface cannot keep up). Audio is mono PCM, signed
-16 bit little endian at 48 kHz in 10, 20, 40 or 60 ms frames; video is I420 up to 1920×1080.
+16 bit little endian at 48 kHz in 10, 20, 40 or 60 ms frames; video is I420 with even sides of 16
+to 1920 pixels and at most 1920×1080 pixels in all (a portrait 1080×1920 is allowed).
 
 ### The real engine
 
@@ -192,7 +196,7 @@ engine code is linked into the interface process.
   longer gap as a pause, and keeps at most half a second of decoded audio (more is dropped and
   counted). Packet length and the Opus table of contents are checked before decoding. The bitrate
   follows the loss that the peer reports (32, 28, 24, 16 kbit/s and the expected loss up to 30 %).
-* **Video**: not available; the engine answers `Unsupported` (section 7).
+* **Video**: VP8 in a video session, see section 7.
 * **Statistics**: round trip, lost packets, path kind (direct or relayed), bytes and the
   frame counters, from str0m's reports.
 
@@ -359,8 +363,8 @@ and no sockets cannot open a device at all. Devices are opened **only after the 
   `xdg-desktop-portal` ScreenCast flow and reads the PipeWire stream; the portal asks the person
   which monitor or window, every time. Any other platform is refused (X11 would be read without
   asking). The capture is built and tested with a fake portal (`core/devices/screen.rs`, notice
-  and closing rules in `docs/screen-sharing.md`); **sending** it needs video in the engine
-  (section 7), so `call_screen_share` stays false.
+  and closing rules in `docs/screen-sharing.md`); its pictures go out on the video track of a
+  video call (section 7).
 * **Playback**: decoded PCM from `Event::Frame` goes to the speaker (and, as the reference, to the
   echo canceller); decoded pictures are kept for the call window (`CallDevices.videoUrl`).
 * **Threads**: Qt devices live on the Qt thread. The proxies that the host holds only write what
@@ -374,22 +378,44 @@ a real microphone, camera or screen.
 ## 7. Codecs
 
 * **Opus** is mandatory in WebRTC and the only audio codec we offer. It is built (section 4).
-* **VP8** is mandatory too and has a clean royalty-free licence. It is the first video codec, but
-  **video is switched off** (`call_video` is false everywhere and the engine answers
-  `Unsupported`). What was measured: the pure Rust crates `vp8-encoder` and `vp8-decoder` 0.1.3
-  (`forbid(unsafe_code)` for the encoder, 45 lines of `unsafe` in the decoder's SIMD loop filter)
-  work with libvpx. A 320×240 test pattern at 30 fps encoded with the crate was decoded by
-  libvpx's `vpxdec` and by the crate to identical output (37 dB mean PSNR at 500 kbit/s, which
-  is plain, not good). A libvpx stream (`vpxenc`, 46 dB) decoded identically in both decoders.
-  Reasons not to ship it now: both crates are young, single-vendor and unreviewed; the codec is
-  only a small part of video, and the rest is not built or testable here: keyframe requests (PLI
-  and FIR) and periodic keyframes, bandwidth estimation that drives the encoder rate,
-  separate camera and screen media sections, resolution changes and the 1920×1080 limit with even
-  sizes, renegotiation when video is switched on in a running call, and, above all, interoperation
-  with real peers (browsers, Nextcloud Talk, Element), which no test of ours can prove. Half
-  working video is worse than none. What a later step needs: those engine parts, a fuzz target
-  for the VP8 input path, a review of both crates and tests against a real browser
-  engine. libvpx stays the alternative (C code, system library, loaded only in the media process).
+* **VP8** is mandatory too and has a clean royalty-free licence. It is the video codec, built
+  with two pure Rust crates in the media process: `vp8-encoder` and `fabric_vp8` (the decoder,
+  no `unsafe`). Why these and not libvpx, H.264 or AV1: `docs/video-codec.md`. The code is
+  `crates/whinchat-media/src/video.rs`; the engine wiring is in `webrtc.rs`.
+  * **Sections.** A video session (`CallKind::Video`, allowed by the policy) offers one VP8
+    video section next to Opus, with NACK, PLI, FIR and transport-wide congestion control. An
+    audio session enables no video codec, so a peer's video section is answered as refused;
+    `SetVideoEnabled(true)` and a camera frame are `Unsupported` there (no renegotiation).
+  * **One track for camera and screen.** Camera pictures go out while the camera is on
+    (`SetVideoEnabled`). A screen picture (`Track::Screen`, needs `MediaPolicy::allow_screen`)
+    takes the track: camera pictures wait until no screen picture came for one second. A change
+    of source or size starts with a keyframe. Received pictures always come out as
+    `Track::Camera`: the peer's stream does not say what it shows.
+  * **Camera off** leaves the peer a black keyframe at the last size, not the last face.
+  * **Limits before decoding** (`docs/video-codec.md`): 512 KiB a frame, a keyframe header with a
+    picture of 16 to 1920 pixels a side and at most 1920 × 1080 pixels (portrait allowed), 30
+    decoded frames a second (burst 10); after a gap or a refused frame only a keyframe is
+    decoded. What is dropped is counted in `frames_dropped`. We send at most 30 frames a second,
+    camera up to 1280 × 720, screen up to 1920 × 1080; a larger picture is `BadFrame`.
+  * **Keyframes.** A peer's PLI or FIR makes the next frame a keyframe, and one comes every 300
+    frames anyway. A frame we cannot use asks the peer for one (PLI, else FIR), at most every
+    300 ms.
+  * **Bandwidth.** str0m's TWCC estimate (or a peer's REMB) less 48 kbit/s for audio is the
+    video budget (start 300 kbit/s; at most 1.5 Mbit/s camera, 2.5 Mbit/s screen). The encoder
+    follows it; when a picture would get fewer than 0.04 bits a pixel at 30 frames a second,
+    it is sent at half, then a quarter of each side; below 30 kbit/s no video is sent at all.
+    Audio is never paced and goes first.
+  * **Tests** (`tests/loopback.rs`, `tests/process.rs`, unit tests in `video.rs`): pictures both
+    ways next to the tone; 600 ms of lost video brings a keyframe and the picture back; a link of
+    400 kbit/s brings the rate below it while the tone stays clean; the rate grows on a wide
+    link; camera off and on; the screen takes the track and its pictures stop within the send
+    queue (at most 0.6 s measured at a low rate) after the stop; two real processes carry video
+    under the sandbox; hostile frames are refused before the decoder. The fuzz target
+    `media_video` runs str0m's depacketizers and our checks and decoder.
+  * **Not tested:** a real browser (Element Web, Talk's web client) on the other side. Talk's
+    web client shares the screen on a separate connection of its own; ours arrives where the
+    camera was. Neither service tells our program that the peer switched the camera off (a
+    black picture or a frozen one is what is seen).
 * **VP9** and **AV1** next (bandwidth); **H.264** only through a system OpenH264 build because of
   patent licensing, not shipped in our packages.
 * Simulcast and SVC are left to group calls through a service's media server.
@@ -552,8 +578,8 @@ its loopback tests, the two-process test under the real sandbox and a fuzz targe
 3. Done: the hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout (see
    "ICE restart after a long outage"). Open: a restart on a changed network, which needs a
    network-change event in the core.
-4. Video (section 7): the engine parts, then VP8 behind its own Cargo feature with a fuzz
-   target and dimension checks against `MAX_VIDEO_*`.
+4. Done: video (section 7). Open: video added to a running call (renegotiation, Talk), the
+   camera portal for the Flatpak, a test against a real browser.
 5. Re-check the licence and maintenance facts of this document.
 
 ## 12. Deliberately not done

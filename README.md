@@ -99,7 +99,7 @@ What exists today:
   engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
-- Calls: voice calls through Nextcloud Talk (one-to-one through the internal signaling, groups
+- Calls: voice and video calls through Nextcloud Talk (one-to-one through the internal signaling, groups
   through a signaling server with a media server) and Matrix (one-to-one, VoIP version 1), with
   the lock level "transport only"; Teams, Telegram and Matrix room calls show a hint only. The
   interface has a ring window, a call window with tiles, an honest lock and a direct or relayed
@@ -107,16 +107,18 @@ What exists today:
   ring rules that follow your notification rules. A call button appears only where the account can
   call and the media program is there; an incoming call rings with a tone made by the program (and
   an outgoing one plays a ringback) on the chosen speaker, held back by the same rules. Everything is only
-  tested against mocks and fakes (the demo runs calls through a synthetic engine); no video yet.
+  tested against mocks and fakes (the demo runs calls through a synthetic engine). Video is VP8,
+  encoded and decoded in pure Rust inside the sandboxed media program (`docs/video-codec.md`), and
+  is chosen when the call starts; it is not tested against a browser yet.
   See `docs/calls.md`, `docs/calls-architecture.md`, `docs/talk.md` and `docs/matrix.md`.
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
   it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
   recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
-- **Screen sharing (not sendable yet).** A screen is asked for only through the desktop portal on a
+- **Screen sharing in video calls.** A screen is asked for only through the desktop portal on a
   Wayland session, in the system's own dialog each time; a notice with a *Stop* button stays in
-  the call window, the main window and the tray tooltip while it lives; X11 is refused. The media
-  engine has no video yet, so no real backend offers it: it works in the demo and the tests with a
-  fake portal. See [docs/screen-sharing.md](docs/screen-sharing.md).
+  the call window, the main window and the tray tooltip while it lives; X11 is refused. The
+  picture goes out on the call's video track in place of the camera. See
+  [docs/screen-sharing.md](docs/screen-sharing.md).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,
@@ -208,7 +210,7 @@ What exists today:
 
 Known limits: calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
 typing indicator, reactions or link previews, and its rooms are not
-end-to-end encrypted. Matrix has no link previews and only one-to-one audio calls. Its data sheet lists only the
+end-to-end encrypted. Matrix has no link previews and only one-to-one calls. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport
 report for a Matrix account comes from the real connection of the SDK's HTTP

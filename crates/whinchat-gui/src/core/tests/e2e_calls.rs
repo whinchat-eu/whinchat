@@ -607,10 +607,15 @@ impl Rig {
 
     /// `a` calls `b`; `b` accepts; both are `Active` (or the test fails).
     async fn connect(&self) {
+        self.connect_as(CallKind::Audio).await;
+    }
+
+    /// The same as a voice or a video call.
+    async fn connect_as(&self, kind: CallKind) {
         self.a.command(CallCommand::Start {
             account: self.a.account.clone(),
             conversation: self.room.clone(),
-            kind: CallKind::Audio,
+            kind,
         });
         within(30, "b rings", || {
             self.b.state(&self.room) == Some(CallState::Ringing)
@@ -618,7 +623,7 @@ impl Rig {
         .await;
         let ring = self.b.calls(&self.room).remove(0);
         assert_eq!(ring.direction, CallDirection::Incoming);
-        assert_eq!(ring.kind, CallKind::Audio);
+        assert_eq!(ring.kind, kind);
         // Nothing that listens or films opens for a call that only rings (the speaker plays the
         // ring tone).
         for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
@@ -627,7 +632,7 @@ impl Rig {
         self.b.command(CallCommand::Accept {
             account: self.b.account.clone(),
             call: ring.call,
-            kind: CallKind::Audio,
+            kind,
         });
         let started = Instant::now();
         let end = started + Duration::from_secs(40);
@@ -836,6 +841,54 @@ async fn a_matrix_call_carries_a_tone_both_ways_over_a_direct_route() {
             side.user
         );
     }
+    r.hang_up().await;
+}
+
+/// A video call through the homeserver's signalling and, with "hide my IP address", through
+/// coturn: the synthetic cameras' pictures (VP8 in each side's sandboxed media process) arrive on
+/// the other side, the tone goes both ways next to them, and the camera closes with the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_matrix_video_call_carries_pictures_both_ways_through_the_relay() {
+    let i = instance!();
+    logs();
+    let Some(r) = rig("e2e-video", &i, true).await else {
+        return;
+    };
+    r.connect_as(CallKind::Video).await;
+    let ids = (
+        r.a.calls(&r.room).remove(0).call,
+        r.b.calls(&r.room).remove(0).call,
+    );
+    within(30, "pictures both ways", || {
+        !r.a.h.core.call_frame_url(&r.a.account, &ids.0).is_empty()
+            && !r.b.h.core.call_frame_url(&r.b.account, &ids.1).is_empty()
+    })
+    .await;
+    for side in [&r.a, &r.b] {
+        let row = side.calls(&r.room).remove(0);
+        assert_eq!(row.kind, CallKind::Video, "{}", side.user);
+        assert_eq!(row.route, CallRoute::Relayed, "{}", side.user);
+        assert_eq!(side.probe.open_now(Slot::Camera), 1, "{}", side.user);
+        assert_eq!(
+            side.wire.to_peer.load(Ordering::Relaxed),
+            0,
+            "{}: a datagram straight to the peer",
+            side.user
+        );
+    }
+    assert_tones(&tone_both_ways(&r).await);
+    // The pictures keep coming both ways: a new one replaces the one seen above (the test pattern
+    // moves with every frame).
+    let first = (
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0),
+        r.b.h.core.call_frame_url(&r.b.account, &ids.1),
+    );
+    within(10, "a newer picture on both sides", || {
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0) != first.0
+            && r.b.h.core.call_frame_url(&r.b.account, &ids.1) != first.1
+    })
+    .await;
     r.hang_up().await;
 }
 

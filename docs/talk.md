@@ -13,14 +13,13 @@ one is missing, every call capability stays off and the interface shows no call 
 | Capability | Value |
 | --- | --- |
 | `call_audio` | on, when the server features above are present |
-| `call_video` | off (`ENGINE_VIDEO` in `calls.rs` is `false`; the media engine has no video yet) |
-| `call_screen_share` | off (`ENGINE_SCREEN_SHARE` in `calls.rs`; same reason) |
+| `call_video` | on when the server has the feature `video` (`ENGINE_VIDEO` in `calls.rs`: the media engine sends and receives VP8, `docs/video-codec.md`). Video is negotiated when the call starts; a voice call does not become a video call |
+| `call_screen_share` | on with `call_video` (`ENGINE_SCREEN_SHARE`): the shared screen goes out on the call's video track in place of the camera, so only a video call can share. Talk's web client shows it where the camera picture was; Talk's own separate "screen" connection is not built |
 | `call_group` | on only with a signaling server (HPB) that has a media server, see below |
 | `call_reoffer` | on for calls on Talk's own signaling (a second offer with the same connection id), off with a signaling server (HPB) |
 | `call_security` | `TransportOnly`: DTLS-SRTP up to the peer or the media server. Never `EndToEnd` |
 
-Flipping the two constants is all the backend needs once the media engine can do video and
-screen capture. The privacy switch `calls` (feature key `calls`, shown as "Calls") turns every
+The two constants switch video off for a build again. The privacy switch `calls` (feature key `calls`, shown as "Calls") turns every
 call function off for an account.
 
 ### One-to-one calls (internal signaling)

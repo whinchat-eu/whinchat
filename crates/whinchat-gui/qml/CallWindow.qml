@@ -29,8 +29,10 @@ ApplicationWindow {
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[account] || ({})
     readonly property var rules: Util.parseObject(Calls.rulesJson) || ({})
     readonly property bool videoCall: row !== null && row.kind === "video"
-    readonly property bool canVideo: caps.callVideo === true && rules.videoAllowed !== false
-    readonly property bool canShare: caps.callScreenShare === true && rules.screenShareAllowed === true && row !== null && row.state === "active"
+    // Video is negotiated at the start of a call: a voice call has no video track to switch on
+    // or to share the screen on (no new offer, docs/calls.md).
+    readonly property bool canVideo: caps.callVideo === true && rules.videoAllowed !== false && videoCall
+    readonly property bool canShare: caps.callScreenShare === true && rules.screenShareAllowed === true && row !== null && row.state === "active" && videoCall
     // Shared (pictures flow) or asked (the system's dialog is open): in both the banner stays.
     readonly property bool sharing: row !== null && row.sharing === true
     readonly property bool sharingAsking: row !== null && row.sharingAsking === true

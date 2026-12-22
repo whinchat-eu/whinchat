@@ -28,6 +28,8 @@ webrtc = [
     "dep:p256",
     "dep:getrandom",
     "dep:rusty-opus",
+    "dep:vp8-encoder",
+    "dep:fabric_vp8",
 ]
 
 [dependencies]
@@ -53,6 +55,10 @@ sha2 = { version = "0.11", optional = true }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
 getrandom = { version = "0.4", optional = true }
 rusty-opus = { version = "1", optional = true }
+# VP8 (`docs/video-codec.md`): pure Rust, pinned exactly because both crates are young. The
+# encoder only sees our own pictures; the decoder, which reads the peer's bytes, has no `unsafe`.
+vp8-encoder = { version = "=0.1.3", optional = true }
+fabric_vp8 = { version = "=0.1.3", optional = true }
 
 [dev-dependencies]
 # Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).

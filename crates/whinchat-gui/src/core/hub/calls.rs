@@ -68,7 +68,7 @@ pub(super) struct CallsHub {
     revision: AtomicI32,
     /// The newest remote picture of each call (the interface draws it; nothing is kept after the
     /// call).
-    frames: Mutex<HashMap<(String, String), Picture>>,
+    frames: Mutex<HashMap<(String, String), Arc<Picture>>>,
     /// The media process the actor uses, for the lock to stop it without waiting for the actor.
     media: Mutex<Option<Arc<MediaClient>>>,
     /// Hang-ups and refusals on their way to a backend (the actor does not wait for them).
@@ -373,12 +373,14 @@ impl Inner {
         if self.is_locked() {
             return String::new();
         }
-        let frames = lock(&self.calls.frames);
-        frames
+        // The picture is taken out of the lock first: the media events that bring the next one
+        // never wait for the conversion.
+        let picture = lock(&self.calls.frames)
             .get(&(key.to_string(), call.to_string()))
-            .map_or_else(String::new, |p| {
-                crate::core::callframe::bmp_data_url(p.width, p.height, &p.i420)
-            })
+            .cloned();
+        picture.map_or_else(String::new, |p| {
+            crate::core::callframe::bmp_data_url(p.width, p.height, &p.i420)
+        })
     }
 
     fn calls_changed(&self) {
@@ -723,9 +725,11 @@ impl Actor {
                 call,
                 enabled,
             } => {
+                // The screen goes out on the video track: a voice call has none (no new offer).
                 let allowed = inner
                     .read(|s| s.caps_of(&account))
-                    .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed());
+                    .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed())
+                    && is_video_call(inner, &account, &CallId(call.clone()));
                 if !allowed && enabled {
                     return;
                 }
@@ -773,7 +777,8 @@ impl Actor {
                 let call = CallId(call);
                 let allowed = inner
                     .read(|s| s.caps_of(&account))
-                    .is_some_and(|c| c.call_video && inner.policy.call_video_allowed());
+                    .is_some_and(|c| c.call_video && inner.policy.call_video_allowed())
+                    && is_video_call(inner, &account, &call);
                 if !allowed && enabled {
                     return;
                 }
@@ -902,6 +907,8 @@ impl Actor {
         let video = kind == CallKind::Video;
         if let Some(r) = lock(&inner.calls.book).get_mut(key, call) {
             r.video_on = video;
+            // Answered as a voice call: the session has no video section, so the call is one.
+            r.info.kind = kind;
         }
         if !self.open_media(inner, key, call, kind).await {
             return;
@@ -1392,11 +1399,11 @@ impl Actor {
                     } if matches!(frame.track, Track::Camera | Track::Screen) => {
                         lock(&inner.calls.frames).insert(
                             (key, call.0),
-                            Picture {
+                            Arc::new(Picture {
                                 width,
                                 height,
                                 i420,
-                            },
+                            }),
                         );
                     }
                     FrameData::Video { .. } => {}
@@ -1907,6 +1914,13 @@ fn names_a_local_address(text: &str) -> bool {
 
 fn state_of(inner: &Arc<Inner>, key: &str, call: &CallId) -> Option<CallState> {
     lock(&inner.calls.book).get(key, call).map(|r| r.state)
+}
+
+/// Whether the call's media session carries video (a video call, not answered as a voice call).
+fn is_video_call(inner: &Arc<Inner>, key: &str, call: &CallId) -> bool {
+    lock(&inner.calls.book)
+        .get(key, call)
+        .is_some_and(|r| r.info.kind == CallKind::Video)
 }
 
 fn account_of(inner: &Arc<Inner>, key: &str) -> Option<AccountId> {

@@ -162,12 +162,14 @@ impl Backend for MatrixBackend {
             rich_text: RichText::all(),
             // One-to-one calls (`m.call.*`, VoIP version 1). The media is DTLS-SRTP between
             // the two programs: not end-to-end, even in an encrypted room (that protects only
-            // the signalling). No group calls (MatrixRTC needs a LiveKit client), no screen
-            // sharing. No `call_reoffer`: `m.call.negotiate` is not built, a second offer on a
-            // running call is refused (`call::Calls::local_signal`).
+            // the signalling). No group calls (MatrixRTC needs a LiveKit client). Video only
+            // from the start of a call, and the shared screen goes out on that video track in
+            // place of the camera. No `call_reoffer`: `m.call.negotiate` is not built, a second
+            // offer on a running call is refused (`call::Calls::local_signal`).
             // The person's switch "Calls" turns every call function off for the account.
             call_audio: self.calls_enabled(),
             call_video: self.calls_enabled() && crate::call::VIDEO,
+            call_screen_share: self.calls_enabled() && crate::call::VIDEO,
             call_security: if self.calls_enabled() {
                 CallSecurity::TransportOnly
             } else {
@@ -1055,8 +1057,9 @@ mod tests {
         );
         assert!(c.polls, "MSC3381 polls are supported");
         assert!(!c.calendar && !c.calls);
-        // One-to-one calls with audio, transport protection only; nothing else.
-        assert!(c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+        // One-to-one calls with audio and video (the screen on the video track), transport
+        // protection only; no group calls.
+        assert!(c.call_audio && c.call_video && c.call_screen_share && !c.call_group);
         assert!(!c.call_reoffer, "m.call.negotiate is not built");
         assert_eq!(c.call_security, CallSecurity::TransportOnly);
         // Marked unread is room account data, a mute is a push rule of the account.
