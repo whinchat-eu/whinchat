@@ -50,6 +50,29 @@ pub struct Room {
     /// 1 always, 2 on mention, 3 never.
     #[serde(rename = "notificationLevel", default)]
     pub notification_level: i64,
+    /// A call runs in the room.
+    #[serde(rename = "hasCall", default)]
+    pub has_call: bool,
+    /// The union of the in-call flags of the room's call (4: video).
+    #[serde(rename = "callFlag", default)]
+    pub call_flag: i64,
+    /// This account's own in-call flags (0: not in the call).
+    #[serde(rename = "participantFlags", default)]
+    pub participant_flags: i64,
+    /// 1: call notifications on (the default), 0: off.
+    #[serde(rename = "notificationCalls", default = "one")]
+    pub notification_calls: i64,
+    /// This account may start a call here.
+    #[serde(rename = "canStartCall", default = "yes")]
+    pub can_start_call: bool,
+}
+
+fn one() -> i64 {
+    1
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A chat message as `GET .../api/v1/chat/{token}` gives it.

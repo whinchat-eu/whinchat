@@ -91,9 +91,11 @@ What exists today:
   engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
-- Planned: voice and video calls. The foundation (call states, a sandboxed media process with a
-  synthetic engine, policy keys) is in place; no backend offers calls yet and no real WebRTC
-  engine is built in. See `docs/calls-architecture.md`.
+- Calls: the foundation (call states, a sandboxed media process with a synthetic engine, policy
+  keys) is in place, and the Nextcloud Talk backend offers voice calls (one-to-one through
+  the internal signaling, groups through a signaling server with a media server) with the lock
+  level "transport only". Only tested against mocks and fakes; no real WebRTC engine is built in,
+  so a real run cannot yet place a call. See `docs/calls-architecture.md` and `docs/talk.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,
@@ -179,8 +181,8 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: no calls yet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
-typing indicator, reactions, link previews or calls, and its rooms are not
+Known limits: calls are only tested against mocks (no real media engine yet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+typing indicator, reactions or link previews, and its rooms are not
 end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport

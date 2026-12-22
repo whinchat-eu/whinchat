@@ -382,6 +382,7 @@ feature-calendar = Kalender
 calendar-mirror-notice = Das Spiegeln legt im Kalender des anderen Kontos für Termine dieses Kontos einen Eintrag „Beschäftigt“ an (ohne Titel, Ort und Personen). Der andere Dienst und alle, die diesen Kalender sehen, können erkennen, wann du beschäftigt bist.
 calendar-sync-warning = Das automatische Spiegeln legt „Beschäftigt“-Einträge im Kalender des anderen Kontos selbstständig an, ändert und löscht sie, und der andere Dienst und alle, die diesen Kalender sehen, können erkennen, wann du beschäftigt bist. Es werden nur Einträge angefasst, die diese App angelegt hat. Schalte es nur ein, wenn du das willst.
 feature-calendar-sync = Kalender spiegeln
+feature-calls = Anrufe (Signalisierung und die STUN-/TURN-Server, die der Server nennt)
 feature-link-previews = Link-Vorschauen
 feature-gifs = GIFs
 feature-external-images = Externe Bilder

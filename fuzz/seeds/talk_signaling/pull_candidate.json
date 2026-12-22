@@ -1,0 +1,1 @@
+{"ocs": {"meta": {"status": "ok"}, "data": [{"type": "message", "data": "{\"from\": \"s-bob\", \"to\": \"s-me\", \"type\": \"candidate\", \"roomType\": \"video\", \"sid\": \"sid1\", \"payload\": {\"candidate\": {\"candidate\": \"candidate:1 1 UDP 2130706431 192.0.2.7 50000 typ host\", \"sdpMLineIndex\": 0, \"sdpMid\": \"0\"}}}"}, {"type": "disinvite"}]}}

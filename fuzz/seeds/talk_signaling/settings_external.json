@@ -1,0 +1,1 @@
+{"ocs": {"meta": {"status": "ok"}, "data": {"signalingMode": "external", "server": "https://hpb.example.invalid/standalone-signaling/", "stunservers": [], "turnservers": [], "helloAuthParams": {"1.0": {"userid": "user", "ticket": "example-ticket"}, "2.0": {"token": "example.jwt.token"}}}}}

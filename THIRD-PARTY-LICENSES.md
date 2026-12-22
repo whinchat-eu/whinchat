@@ -108,6 +108,12 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Talk calls (Rust crates)
+
+The signaling WebSocket of the Nextcloud Talk backend uses `tokio-tungstenite` and
+`tungstenite` (both MIT) and `tokio-rustls` (MIT OR Apache-2.0, listed above); all were already
+in the dependency tree for other parts. `cargo deny check` passes.
+
 ## Organisation settings (Rust crates)
 
 The policy files, the own certificate authorities, the proxy settings and the support

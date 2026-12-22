@@ -87,14 +87,29 @@ enum Work {
 
 type CallKey = (String, CallId);
 
+/// The media session of a call's own media (the offer of this side in a call through a media
+/// server, or the one session of a one-to-one call).
+const MAIN: &str = "";
+/// The most media sessions that receive other participants of one call through a media server
+/// (the pipe holds 32 sessions for all calls).
+const MAX_PEER_SESSIONS: usize = 24;
+
 /// The actor's own state.
 struct Actor {
     inner: Weak<Inner>,
     tx: mpsc::UnboundedSender<Work>,
     cfg: CallsConfig,
     media: Option<Arc<MediaClient>>,
-    routes: HashMap<CallKey, SessionId>,
-    back: HashMap<SessionId, CallKey>,
+    /// The media session of a call and one of its participants (`MAIN`: the call's own).
+    routes: HashMap<(CallKey, String), SessionId>,
+    back: HashMap<SessionId, (CallKey, String)>,
+    /// Calls whose media goes through a media server (`CallEvent::MediaServer`): this side makes
+    /// the offer of its own session and receives each participant in a session of its own.
+    media_servers: std::collections::HashSet<CallKey>,
+    /// Sessions that already made an offer.
+    offered: std::collections::HashSet<SessionId>,
+    /// The ICE servers a call was opened with (its participants' sessions use them too).
+    ice: HashMap<CallKey, Vec<IceServer>>,
     next_session: u32,
     /// Signals of a call that is still ringing (no media session yet), with their sender.
     pending: HashMap<CallKey, Vec<(String, CallSignal)>>,
@@ -115,6 +130,9 @@ impl Inner {
             media: None,
             routes: HashMap::new(),
             back: HashMap::new(),
+            media_servers: std::collections::HashSet::new(),
+            offered: std::collections::HashSet::new(),
+            ice: HashMap::new(),
             next_session: 1,
             pending: HashMap::new(),
             epochs: HashMap::new(),
@@ -184,7 +202,8 @@ impl Actor {
             Work::Media(event) => self.media_event(inner, event).await,
             Work::MediaGone => {
                 self.media = None;
-                let open: Vec<CallKey> = self.routes.keys().cloned().collect();
+                let open: std::collections::BTreeSet<(String, CallId)> =
+                    self.routes.keys().map(|(ck, _)| ck.clone()).collect();
                 for (key, call) in open {
                     self.step(
                         inner,
@@ -281,7 +300,7 @@ impl Actor {
                     r.muted = muted;
                 });
                 if set.is_some() {
-                    if let Some(s) = self.routes.get(&(account, call)).copied() {
+                    if let Some(s) = self.main_session(&(account, call)) {
                         self.send_media(MediaCommand::SetMute { session: s, muted })
                             .await;
                     }
@@ -304,7 +323,7 @@ impl Actor {
                     r.video_on = enabled;
                 });
                 if set.is_some() {
-                    if let Some(s) = self.routes.get(&(account, call)).copied() {
+                    if let Some(s) = self.main_session(&(account, call)) {
                         self.send_media(MediaCommand::SetVideoEnabled {
                             session: s,
                             enabled,
@@ -356,7 +375,19 @@ impl Actor {
         if !self.open_media(inner, key, &call, kind).await {
             return;
         }
-        if let Some(s) = self.routes.get(&(key.to_string(), call.clone())).copied() {
+        self.make_offer(&(key.to_string(), call.clone())).await;
+    }
+
+    /// The media session of the call's own media.
+    fn main_session(&self, ck: &CallKey) -> Option<SessionId> {
+        self.routes.get(&(ck.clone(), MAIN.to_string())).copied()
+    }
+
+    /// Makes the offer of the call's own session, once.
+    async fn make_offer(&mut self, ck: &CallKey) {
+        if let Some(s) = self.main_session(ck)
+            && self.offered.insert(s)
+        {
             self.send_media(MediaCommand::CreateOffer { session: s })
                 .await;
         }
@@ -411,6 +442,13 @@ impl Actor {
         if !self.open_media(inner, key, call, kind).await {
             return;
         }
+        // A call through a media server: this side makes the offer, whoever rang.
+        if self
+            .media_servers
+            .contains(&(key.to_string(), call.clone()))
+        {
+            self.make_offer(&(key.to_string(), call.clone())).await;
+        }
         // What arrived while it rang.
         let buffered = self
             .pending
@@ -439,18 +477,51 @@ impl Actor {
                 self.signal(inner, key, &call, &peer, signal).await;
             }
             CallEvent::PeerJoined { call, peer } => {
-                if let Some(r) = lock(&inner.calls.book).get_mut(key, &call)
-                    && r.peers.len() < whinchat_protocol::calls::MAX_CALL_PEERS
-                    && !r.peers.iter().any(|p| p.id == peer.id)
-                {
-                    r.peers.push(peer);
+                let id = peer.id.clone();
+                let added = lock(&inner.calls.book)
+                    .get_mut(key, &call)
+                    .is_some_and(|r| {
+                        let fresh = r.peers.len() < whinchat_protocol::calls::MAX_CALL_PEERS
+                            && !r.peers.iter().any(|p| p.id == peer.id);
+                        if fresh {
+                            r.peers.push(peer);
+                        }
+                        fresh
+                    });
+                if added {
                     inner.calls_changed();
+                }
+                // Through a media server every participant is received in a session of its own.
+                if state_of(inner, key, &call).is_some_and(CallState::has_media) {
+                    self.open_peer(inner, key, &call, &id).await;
                 }
             }
             CallEvent::PeerLeft { call, peer } => {
                 if let Some(r) = lock(&inner.calls.book).get_mut(key, &call) {
                     r.peers.retain(|p| p.id != peer);
                     inner.calls_changed();
+                }
+                self.close_peer(&(key.to_string(), call), &peer).await;
+            }
+            CallEvent::MediaServer { call } => {
+                let ck = (key.to_string(), call.clone());
+                if state_of(inner, key, &call).is_none() {
+                    return;
+                }
+                self.media_servers.insert(ck.clone());
+                // An answered call has its session by now; a ringing one makes the offer when it
+                // is answered (`accept`).
+                if state_of(inner, key, &call).is_some_and(CallState::has_media) {
+                    self.make_offer(&ck).await;
+                }
+                // Participants announced before the call had media get their session now.
+                let known: Vec<String> = lock(&inner.calls.book)
+                    .get(key, &call)
+                    .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
+                if state_of(inner, key, &call).is_some_and(CallState::has_media) {
+                    for id in known {
+                        self.open_peer(inner, key, &call, &id).await;
+                    }
                 }
             }
             CallEvent::Security { call, security } => {
@@ -498,7 +569,8 @@ impl Actor {
         }
     }
 
-    /// A signalling message of the peer.
+    /// A signalling message of the peer; `peer` names the session it is for (empty: the call's
+    /// own, or the one other side of a one-to-one call).
     async fn signal(
         &mut self,
         inner: &Arc<Inner>,
@@ -514,7 +586,13 @@ impl Actor {
         else {
             return;
         };
-        let Some(session) = self.routes.get(&ck).copied() else {
+        // (A call without a media server has one session: the peer's name is only a label.)
+        let slot = if self.media_servers.contains(&ck) {
+            peer
+        } else {
+            MAIN
+        };
+        let Some(session) = self.routes.get(&(ck.clone(), slot.to_string())).copied() else {
             // No media yet: only an incoming call that rings holds on to them.
             if rec == (CallDirection::Incoming, CallState::Ringing) {
                 let held = self.pending.entry(ck).or_default();
@@ -524,8 +602,18 @@ impl Actor {
             }
             return;
         };
-        match (signal, rec.0) {
-            (CallSignal::Offer(sdp), CallDirection::Incoming) => {
+        // Who makes the offer of this session: the participants of a call through a media server
+        // are received (the server offers); the call's own session is ours in such a call;
+        // otherwise the caller offers.
+        let we_offer = if !slot.is_empty() {
+            false
+        } else if self.media_servers.contains(&ck) {
+            true
+        } else {
+            rec.0 == CallDirection::Outgoing
+        };
+        match (signal, we_offer) {
+            (CallSignal::Offer(sdp), false) => {
                 self.send_media(MediaCommand::SetRemote {
                     session,
                     kind: SdpKind::Offer,
@@ -535,7 +623,7 @@ impl Actor {
                 self.send_media(MediaCommand::CreateAnswer { session })
                     .await;
             }
-            (CallSignal::Answer(sdp), CallDirection::Outgoing) => {
+            (CallSignal::Answer(sdp), true) => {
                 self.send_media(MediaCommand::SetRemote {
                     session,
                     kind: SdpKind::Answer,
@@ -551,7 +639,7 @@ impl Actor {
                 self.send_media(MediaCommand::EndOfRemoteCandidates { session })
                     .await;
             }
-            // An offer to a caller, an answer to a callee: not for this call.
+            // An offer to the one who offers, an answer to the one who answers: not for this call.
             _ => {}
         }
     }
@@ -562,25 +650,30 @@ impl Actor {
         let Some(session) = session_of(&event) else {
             return;
         };
-        let Some((key, call)) = self.back.get(&session).cloned() else {
+        let Some(((key, call), peer)) = self.back.get(&session).cloned() else {
             return;
         };
+        // What a participant's session reports is that participant's: only the call's own
+        // session moves the call (a lost voice of one of many does not end the call).
+        let own = peer == MAIN;
         match event {
             MediaEvent::Sdp { kind, sdp, .. } => {
                 let signal = match kind {
                     SdpKind::Offer => CallSignal::Offer(sdp),
                     SdpKind::Answer => CallSignal::Answer(sdp),
                 };
-                self.send_signal(inner, &key, &call, signal).await;
+                self.send_signal(inner, &key, &call, &peer, signal).await;
             }
             MediaEvent::LocalCandidate { candidate, .. } => {
-                self.send_signal(inner, &key, &call, CallSignal::Candidate(candidate))
+                self.send_signal(inner, &key, &call, &peer, CallSignal::Candidate(candidate))
                     .await;
             }
             MediaEvent::EndOfLocalCandidates { .. } => {
-                self.send_signal(inner, &key, &call, CallSignal::EndOfCandidates)
+                self.send_signal(inner, &key, &call, &peer, CallSignal::EndOfCandidates)
                     .await;
             }
+            MediaEvent::State { .. } if !own => {}
+            MediaEvent::Security { .. } | MediaEvent::Stats { .. } if !own => {}
             MediaEvent::State { state, .. } => {
                 let input = match state {
                     MediaState::Connected => Some(CallInput::MediaUp),
@@ -618,6 +711,7 @@ impl Actor {
                 let input = match error {
                     MediaError::NetworkBlocked => Some(CallInput::Blocked(Block::Network)),
                     MediaError::PolicyViolation => Some(CallInput::Blocked(Block::Policy)),
+                    MediaError::BadSdp if !own => None,
                     MediaError::BadSdp => Some(CallInput::Failed(CallError::Signaling)),
                     // One bad candidate of a peer does not end a call.
                     MediaError::BadCandidate => None,
@@ -637,14 +731,14 @@ impl Actor {
         inner: &Arc<Inner>,
         key: &str,
         call: &CallId,
+        peer: &str,
         signal: CallSignal,
     ) {
         let (Some(instance), Some(account)) = (inner.instance(key), account_of(inner, key)) else {
             return;
         };
-        // An empty peer is the one other side of a 1:1 call; a group call's media goes to the
-        // service and needs no peer either.
-        if wait(instance.send_call_signal(&account, call, "", &signal))
+        // An empty peer is the call's own session (or the one other side of a 1:1 call).
+        if wait(instance.send_call_signal(&account, call, peer, &signal))
             .await
             .is_err()
         {
@@ -715,6 +809,8 @@ impl Actor {
                 .await;
             return false;
         };
+        self.ice
+            .insert((key.to_string(), call.clone()), ice.clone());
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
         let policy = MediaPolicy {
@@ -728,8 +824,8 @@ impl Actor {
             policy,
         };
         let ck = (key.to_string(), call.clone());
-        self.routes.insert(ck.clone(), session);
-        self.back.insert(session, ck);
+        self.routes.insert((ck.clone(), MAIN.to_string()), session);
+        self.back.insert(session, (ck, MAIN.to_string()));
         if client
             .send(MediaCommand::Open { session, config })
             .await
@@ -740,6 +836,59 @@ impl Actor {
             return false;
         }
         true
+    }
+
+    /// Opens the session that receives one participant of a call through a media server (the
+    /// server's offer for it arrives as a signal with this `peer`).
+    async fn open_peer(&mut self, inner: &Arc<Inner>, key: &str, call: &CallId, peer: &str) {
+        let ck = (key.to_string(), call.clone());
+        if peer.is_empty()
+            || !self.media_servers.contains(&ck)
+            || self.routes.contains_key(&(ck.clone(), peer.to_string()))
+            || self.routes.keys().filter(|(c, _)| *c == ck).count() > MAX_PEER_SESSIONS
+        {
+            return;
+        }
+        let Some(client) = self.client().await else {
+            return;
+        };
+        let kind = lock(&inner.calls.book)
+            .get(key, call)
+            .map_or(CallKind::Audio, |r| r.info.kind);
+        let ice = self.ice.get(&ck).cloned().unwrap_or_default();
+        let session = SessionId(self.next_session);
+        self.next_session = self.next_session.wrapping_add(1).max(1);
+        let policy = MediaPolicy {
+            relay_only: false,
+            allow_video: inner.policy.call_video_allowed(),
+            allow_screen: inner.policy.screen_share_allowed(),
+        };
+        let config = SessionConfig {
+            kind,
+            ice_servers: ice,
+            policy,
+        };
+        self.routes.insert((ck.clone(), peer.to_string()), session);
+        self.back.insert(session, (ck, peer.to_string()));
+        if client
+            .send(MediaCommand::Open { session, config })
+            .await
+            .is_err()
+        {
+            tracing::warn!(target: "whinchat::calls", "the media process does not answer");
+        }
+    }
+
+    /// Closes the session of a participant that left.
+    async fn close_peer(&mut self, ck: &CallKey, peer: &str) {
+        if peer.is_empty() {
+            return;
+        }
+        if let Some(session) = self.routes.remove(&(ck.clone(), peer.to_string())) {
+            self.back.remove(&session);
+            self.offered.remove(&session);
+            self.send_media(MediaCommand::Close { session }).await;
+        }
     }
 
     // ---- the state machine ----
@@ -785,8 +934,18 @@ impl Actor {
         let ck = (key.to_string(), call.clone());
         self.epochs.remove(&ck);
         self.pending.remove(&ck);
-        if let Some(session) = self.routes.remove(&ck) {
+        self.media_servers.remove(&ck);
+        self.ice.remove(&ck);
+        let sessions: Vec<(String, SessionId)> = self
+            .routes
+            .iter()
+            .filter(|((c, _), _)| *c == ck)
+            .map(|((_, peer), s)| (peer.clone(), *s))
+            .collect();
+        for (peer, session) in sessions {
+            self.routes.remove(&(ck.clone(), peer));
             self.back.remove(&session);
+            self.offered.remove(&session);
             self.send_media(MediaCommand::Close { session }).await;
         }
         if tell_backend && let (Some(i), Some(a)) = (inner.instance(key), account_of(inner, key)) {

@@ -58,6 +58,10 @@ pub struct TalkCaps {
     features: HashSet<String>,
     /// The emojis the server takes as reactions (empty: it did not say).
     pub reactions: Vec<String>,
+    /// `config.call.enabled` is `false`: the administrator switched calls off.
+    pub calls_disabled: bool,
+    /// `config.signaling.mode` is `external`: the server has a signaling server.
+    pub external_signaling: bool,
 }
 
 impl TalkCaps {
@@ -98,6 +102,14 @@ pub fn parse_caps(body: &[u8]) -> Result<TalkCaps> {
             .into_iter()
             .collect(),
         reactions: strings("/ocs/data/capabilities/spreed/config/call/supported-reactions"),
+        calls_disabled: v
+            .pointer("/ocs/data/capabilities/spreed/config/call/enabled")
+            .and_then(Value::as_bool)
+            == Some(false),
+        external_signaling: v
+            .pointer("/ocs/data/capabilities/spreed/config/signaling/mode")
+            .and_then(Value::as_str)
+            == Some("external"),
     })
 }
 

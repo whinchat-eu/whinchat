@@ -383,6 +383,7 @@ feature-calendar = Calendrier
 calendar-mirror-notice = La mise en miroir crée dans l'agenda de l'autre compte une entrée « Occupé » (sans titre, lieu ni personnes) pour les événements de ce compte. L'autre service et toute personne qui voit cet agenda peuvent savoir quand tu es occupé.
 calendar-sync-warning = La mise en miroir automatique crée, modifie et supprime d'elle-même des entrées « Occupé » dans l'agenda de l'autre compte, et l'autre service et toute personne qui voit cet agenda peuvent savoir quand tu es occupé. Seules les entrées créées par cette application sont touchées. Ne l'active que si tu le souhaites.
 feature-calendar-sync = Mise en miroir de l'agenda
+feature-calls = Appels (signalisation et serveurs STUN/TURN annoncés par le serveur)
 feature-link-previews = Aperçus de liens
 feature-gifs = GIF
 feature-external-images = Images externes

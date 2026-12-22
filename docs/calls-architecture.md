@@ -319,9 +319,11 @@ through a server must never be drawn like an end-to-end chat.
   `call_screen_share` as the server supports them and `call_security` to `TransportOnly`. Group
   calls through the high-performance backend need **several media sessions per call** (one
   that publishes, one per remote participant that is received): the pipe already allows 32
-  sessions, but the hub maps one session to one call today and has to key its routes by
-  `(call, peer)` for that. `CallInfo::group` and `CallEvent::PeerJoined`/`PeerLeft` are
-  there for it.
+  sessions. The hub keys its routes by `(call, peer)` for that (done with the Talk backend:
+  `CallEvent::MediaServer` marks a call whose media goes through a media server; the `peer` of
+  a signal then names the participant's session, an empty peer is the call's own published
+  session). `CallInfo::group` and `CallEvent::PeerJoined`/`PeerLeft` carry the roster. See
+  `docs/talk.md`.
 * **Matrix backend**: `m.call.*` events for 1:1 through the same methods; MatrixRTC with a
   LiveKit server for groups is a further engine concern (a SFU session), advertised only when it
   works. Matrix end-to-end calls (`m.call.encryption_keys`) set `call_security` to `EndToEnd`

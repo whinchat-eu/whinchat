@@ -1200,6 +1200,16 @@ fn call_messages_are_bounded_on_the_wire() {
     };
     assert!(accepted(&event(MAX_CALL_TEXT)));
     assert!(refused(&event(MAX_CALL_TEXT + 1)));
+    // The marker of a call through a media server is the last variant of `CallEvent` and travels
+    // like the others.
+    let marker = |len: usize| Frame::Data {
+        id: 1,
+        data: Data::Event(WireEvent::Event(Event::Call(CallEvent::MediaServer {
+            call: CallId("k".repeat(len)),
+        }))),
+    };
+    assert!(accepted(&marker(MAX_CALL_TEXT)));
+    assert!(refused(&marker(MAX_CALL_TEXT + 1)));
     let servers = |n: usize| Frame::Response {
         id: 1,
         response: Response::IceServers(vec![

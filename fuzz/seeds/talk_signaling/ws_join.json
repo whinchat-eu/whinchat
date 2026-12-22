@@ -1,0 +1,1 @@
+{"type": "event", "event": {"target": "room", "type": "join", "join": [{"sessionid": "sig-bob", "userid": "bob", "roomsessionid": "nc-bob", "user": {"displayname": "Bob"}}]}}
