@@ -74,6 +74,8 @@ struct Sess {
     pending: Option<SdpPendingOffer>,
     remote_offer: Option<SdpOffer>,
     negotiated: bool,
+    /// Our own `msid` ids for the ones of the offer ([`own_msids`]).
+    msids: BTreeMap<String, String>,
     sockets: BTreeMap<SocketId, Sock>,
     by_source: BTreeMap<SocketAddr, SocketId>,
     /// The candidates of the sockets, to take back when a socket goes.
@@ -165,6 +167,52 @@ fn anonymous(sdp: &str) -> String {
                 None => l.to_string(),
             },
         )
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+/// A new `msid` id: 32 hex digits.
+fn random_id() -> String {
+    let mut b = [0u8; 16];
+    // Without the system's randomness the zeros still differ from a browser's ids.
+    let _ = getrandom::fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The answer of the engine names its own streams and tracks with the offer's ids (str0m takes
+/// the remote `msid` of a line for the local media of that line). A browser then takes what we send
+/// for one of its own streams and does not play it (Element Web: "ignoring stream because we
+/// already have a feed for it"). Every id is replaced by one of our own, the same in every answer of
+/// the session (`ids`); the "no stream" id `-` stays.
+fn own_msids(sdp: &str, ids: &mut BTreeMap<String, String>) -> String {
+    let mut own = |id: &str| -> String {
+        if id == "-" {
+            return id.to_string();
+        }
+        ids.entry(id.to_string()).or_insert_with(random_id).clone()
+    };
+    let mut map = |prefix: &str, rest: &str| -> String {
+        let named: Vec<String> = rest.split_whitespace().map(&mut own).collect();
+        format!("{prefix}{}", named.join(" "))
+    };
+    sdp.split("\r\n")
+        .map(|l| {
+            if let Some(r) = l.strip_prefix("a=msid-semantic:") {
+                match r.trim_start().strip_prefix("WMS") {
+                    Some(ids) => map("a=msid-semantic: WMS ", ids),
+                    None => l.to_string(),
+                }
+            } else if let Some(r) = l.strip_prefix("a=msid:") {
+                map("a=msid:", r)
+            } else if let Some((ssrc, r)) = l
+                .strip_prefix("a=ssrc:")
+                .and_then(|r| r.split_once(" msid:"))
+            {
+                map(&format!("a=ssrc:{ssrc} msid:"), r)
+            } else {
+                l.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\r\n")
 }
@@ -454,10 +502,24 @@ impl WebRtcEngine {
                 if s.pending.is_some() || s.mid.is_some() || s.remote_offer.is_some() {
                     return Err(MediaError::BadState);
                 }
+                // Sound and pictures are one stream (a browser plays them as one feed).
+                let stream = random_id();
                 let mut api = s.rtc.sdp_api();
-                let mid = api.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+                let mid = api.add_media(
+                    MediaKind::Audio,
+                    Direction::SendRecv,
+                    Some(stream.clone()),
+                    None,
+                    None,
+                );
                 let video = s.video.then(|| {
-                    api.add_media(MediaKind::Video, Direction::SendRecv, None, None, None)
+                    api.add_media(
+                        MediaKind::Video,
+                        Direction::SendRecv,
+                        Some(stream),
+                        None,
+                        None,
+                    )
                 });
                 let (offer, pending) = api.apply().ok_or(MediaError::Engine)?;
                 s.mid = Some(mid);
@@ -475,7 +537,7 @@ impl WebRtcEngine {
                 let offer = s.remote_offer.take().ok_or(MediaError::BadState)?;
                 let answer = s.rtc.sdp_api().accept_offer(offer).map_err(rtc_error)?;
                 s.negotiated = true;
-                let sdp = anonymous(&answer.to_sdp_string());
+                let sdp = own_msids(&anonymous(&answer.to_sdp_string()), &mut s.msids);
                 debug_assert!(crate::sdp::validate_sdp(&sdp).is_ok());
                 out.push_back(Event::Sdp {
                     session,
@@ -876,6 +938,7 @@ impl MediaEngine for WebRtcEngine {
             pending: None,
             remote_offer: None,
             negotiated: false,
+            msids: BTreeMap::new(),
             sockets: BTreeMap::new(),
             by_source: BTreeMap::new(),
             candidates: Vec::new(),

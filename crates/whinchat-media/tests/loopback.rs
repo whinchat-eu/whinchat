@@ -1667,3 +1667,59 @@ fn an_offered_data_channel_is_rejected_and_the_audio_goes_on() {
         "{answer}"
     );
 }
+
+/// The `msid` stream and track ids an SDP names (`a=msid`, `a=ssrc:… msid:`, `msid-semantic`).
+fn msid_ids(sdp: &str) -> std::collections::BTreeSet<String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for l in sdp.lines() {
+        let rest = if let Some(r) = l.strip_prefix("a=msid-semantic:") {
+            r.trim_start().strip_prefix("WMS").unwrap_or("")
+        } else if let Some(r) = l.strip_prefix("a=msid:") {
+            r
+        } else if let Some((_, r)) = l
+            .strip_prefix("a=ssrc:")
+            .and_then(|r| r.split_once(" msid:"))
+        {
+            r
+        } else {
+            continue;
+        };
+        ids.extend(rest.split_whitespace().map(str::to_string));
+    }
+    ids
+}
+
+/// A browser takes a stream of the answer that has the id of one of its own streams for its own
+/// and does not play it (Element Web ignores it: "we already have a feed for it"). The answer of
+/// a video call names its streams and tracks with ids of its own, the same in every line.
+#[test]
+fn an_answer_names_its_own_streams_not_those_of_the_offer() {
+    let mut h = Harness::new(54);
+    h.call(&video_config());
+    let offer = h.sides[0].sdps[0].1.clone();
+    let answer = h.sides[1].sdps[0].1.clone();
+    let (theirs, ours) = (msid_ids(&offer), msid_ids(&answer));
+    assert!(!theirs.is_empty() && !ours.is_empty(), "{offer}\n{answer}");
+    assert!(theirs.is_disjoint(&ours), "{offer}\n{answer}");
+    // Sound and pictures are one stream in the offer, and so in the answer; each track's id is the
+    // same in `a=msid` and `a=ssrc`.
+    for sdp in [&offer, &answer] {
+        let streams: std::collections::BTreeSet<&str> = sdp
+            .lines()
+            .filter_map(|l| l.strip_prefix("a=msid:"))
+            .filter_map(|r| r.split_whitespace().next())
+            .collect();
+        assert_eq!(streams.len(), 1, "{sdp}");
+    }
+    for l in answer.lines().filter_map(|l| l.strip_prefix("a=ssrc:")) {
+        if let Some((_, m)) = l.split_once(" msid:") {
+            assert!(
+                answer.contains(&format!("a=msid:{m}\r\n")),
+                "{m} in {answer}"
+            );
+        }
+    }
+    assert!(whinchat_media::sdp::validate_sdp(&answer).is_ok());
+    // The call still connects.
+    h.run_until_connected(Duration::from_secs(10));
+}
