@@ -271,7 +271,8 @@ impl Inner {
     pub(super) fn calls_end_all(&self, why: Block) {
         // First in the queue: the end of the stopped process must not end the calls as failed.
         self.calls.send(Work::EndAll(why));
-        if let Some(media) = lock(&self.calls.media).take() {
+        // (The handle stays: the actor's next start replaces it.)
+        if let Some(media) = lock(&self.calls.media).as_ref() {
             media.stop();
         }
     }
@@ -451,7 +452,6 @@ impl Actor {
                 }
                 // Also a process that a call started while the lock came (`calls_end_all`
                 // stopped the one before).
-                lock(&inner.calls.media).take();
                 if let Some(media) = self.media.take() {
                     media.stop();
                 }
