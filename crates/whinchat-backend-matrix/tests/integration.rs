@@ -1562,16 +1562,29 @@ fn remote_is(call: &CallId, want: RemoteEvent) -> impl FnMut(&Event) -> bool {
 }
 
 /// A new private room of two (a call invitation is refused in a public room): `a`'s second
-/// session creates it, the second person joins.
-async fn room_of_two(i: &Instance, a: &str, b: &MatrixBackend, bme: &AccountId) -> ConversationId {
+/// session creates it, the second person joins. An encrypted room starts with encryption on.
+async fn room_of_two(
+    i: &Instance,
+    a: &str,
+    b: &MatrixBackend,
+    bme: &AccountId,
+    encrypted: bool,
+) -> ConversationId {
     let http = raw_http(i);
     let token = raw_login(i, &http, a).await;
+    let mut body = serde_json::json!({
+        "name": unique("Call room"), "preset": "private_chat", "invite": [bme.0],
+    });
+    if encrypted {
+        body["initial_state"] = serde_json::json!([{
+            "type": "m.room.encryption", "state_key": "",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+        }]);
+    }
     let made: serde_json::Value = http
         .post(format!("{}/_matrix/client/v3/createRoom", i.url))
         .bearer_auth(&token)
-        .json(&serde_json::json!({
-            "name": unique("Call room"), "preset": "private_chat", "invite": [bme.0],
-        }))
+        .json(&body)
         .send()
         .await
         .unwrap()
@@ -1693,7 +1706,7 @@ async fn a_call_is_set_up_and_ended_through_the_homeserver() {
     let i = instance!();
     let (a, ame) = i.alice().await;
     let (b, bme) = i.bob().await;
-    let conv = room_of_two(&i, "alice", &b, &bme).await;
+    let conv = room_of_two(&i, "alice", &b, &bme, false).await;
     call_exchange(&a, &ame, &b, &bme, &conv).await;
 }
 
@@ -1701,9 +1714,9 @@ async fn a_call_is_set_up_and_ended_through_the_homeserver() {
 #[ignore = "needs the Matrix test instance"]
 async fn a_call_in_an_encrypted_room_signals_through_encrypted_events() {
     let i = instance!();
-    let (a, ame) = i.login("carol").await;
-    let (b, bme) = i.login("dave").await;
-    let conv = room(&a, &ame, "Demo Secret").await;
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let conv = room_of_two(&i, "alice", &b, &bme, true).await;
     assert!(
         a.security(&ame, Some(&conv))
             .await
@@ -1720,7 +1733,7 @@ async fn two_calls_at_once_are_a_glare_and_the_smaller_user_id_wins() {
     let i = instance!();
     let (a, ame) = i.alice().await;
     let (b, bme) = i.bob().await;
-    let conv = room_of_two(&i, "alice", &b, &bme).await;
+    let conv = room_of_two(&i, "alice", &b, &bme, false).await;
     let mut sa = stream(&a, &ame).await;
     let mut sb = stream(&b, &bme).await;
     let ours = a.start_call(&ame, &conv, CallKind::Audio).await.unwrap();
@@ -1757,14 +1770,14 @@ async fn only_a_chat_of_two_can_be_called() {
     let http = raw_http(&i);
     let (a, ame) = i.alice().await;
     let (b, bme) = i.bob().await;
-    let (c, cme) = i.login("carol").await;
     let token = raw_login(&i, &http, "alice").await;
+    let third = raw_login(&i, &http, "carol").await;
     let made: serde_json::Value = http
         .post(format!("{}/_matrix/client/v3/createRoom", i.url))
         .bearer_auth(&token)
         .json(&serde_json::json!({
             "name": unique("Call room of three"), "preset": "private_chat",
-            "invite": [bme.0, cme.0],
+            "invite": [bme.0, i.id("carol").0],
         }))
         .send()
         .await
@@ -1773,9 +1786,21 @@ async fn only_a_chat_of_two_can_be_called() {
         .await
         .unwrap();
     let conv = ConversationId(made["room_id"].as_str().expect("a room").to_string());
-    let via = ["localhost".to_string()];
-    b.join_space_room(&bme, &conv, &via).await.unwrap();
-    c.join_space_room(&cme, &conv, &via).await.unwrap();
+    b.join_space_room(&bme, &conv, &["localhost".to_string()])
+        .await
+        .unwrap();
+    let joined = http
+        .post(format!(
+            "{}/_matrix/client/v3/join/{}",
+            i.url,
+            conv.0.replace('!', "%21")
+        ))
+        .bearer_auth(&third)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(joined.status().is_success());
     assert_eq!(
         a.start_call(&ame, &conv, CallKind::Audio)
             .await

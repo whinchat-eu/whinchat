@@ -68,8 +68,10 @@ that cancels both sides, edit / redact / react, the encrypted room with emoji ve
 unread counts and read receipts, typing, attachments up and down (plain and
 encrypted), the staging folder rules, the plain-http policy, the transport
 report, presence and people search, and a restart that finds the stored
-sign-in. Every sign-in creates a new device on the seed users; `down` removes
-them all.
+sign-in, and calls between two people (invitation, answer, candidates, hangup, decline,
+a glare, the encrypted room, a room of three refused; the tests make private rooms because
+Synapse refuses call invitations in public rooms). Every sign-in creates a new device on the
+seed users; `down` removes them all.
 
 ## Quirks
 
@@ -82,7 +84,9 @@ them all.
   tests rely on. Only the first device of an account holds the private
   cross-signing keys, so the verification tests use the second pair (carol and
   dave) and need a fresh instance (`down`, `up`) for every run; the integration
-  script does that.
+  script does that. The call tests use the first pair and rooms of two made for each test
+  (the encrypted one starts with encryption on), so they do not depend on the verification
+  tests.
 - Verifying another person needs a direct chat with them (the request travels
   as a message of that room); that is why each pair has "Demo direct".
 - Synapse counts a user that syncs as online and flips a state set through the
