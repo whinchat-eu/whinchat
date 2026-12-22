@@ -81,6 +81,7 @@ QtObject {
     }
     function enableCameraOffWhenHidden(on) { note("enableCameraOffWhenHidden", [on]); cameraOffWhenHidden = on }
     function setWindowHidden(hidden) { note("setWindowHidden", [hidden]) }
+    function setCallWindowHidden(hidden) { note("setCallWindowHidden", [hidden]) }
     function testStart(microphone, camera) {
         note("testStart", [microphone, camera])
         testing = microphone || camera

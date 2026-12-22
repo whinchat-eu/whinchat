@@ -958,6 +958,9 @@ struct Fake {
     people: Mutex<Vec<Person>>,
     /// Held by the first search until opened.
     people_gate: Gate<()>,
+    /// Held by the first `start_call` / `hangup` until opened (a slow or hanging server).
+    start_gate: Gate<()>,
+    hangup_gate: Gate<()>,
     /// The bytes of the attachments by id; every chunk of a download waits `chunk_wait`.
     files: Mutex<HashMap<String, Vec<u8>>>,
     chunk_wait: Mutex<Duration>,
@@ -1047,6 +1050,8 @@ impl Fake {
             action_error: Mutex::new(None),
             people: Mutex::new(Vec::new()),
             people_gate: Mutex::new(None),
+            start_gate: Mutex::new(None),
+            hangup_gate: Mutex::new(None),
             files: Mutex::new(HashMap::new()),
             chunk_wait: Mutex::new(Duration::ZERO),
             uploads: Mutex::new(Vec::new()),
@@ -1880,6 +1885,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<whinchat_protocol::CallInfo>> {
         Box::pin(async move {
             self.log(format!("start_call {conversation} {kind:?}"));
+            self.wait_at(&self.start_gate).await;
             if let Some(k) = *self.call_error.lock().unwrap() {
                 return Err(Error::new(k, "x"));
             }
@@ -1930,6 +1936,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("hangup {call}"));
+            self.wait_at(&self.hangup_gate).await;
             Ok(())
         })
     }

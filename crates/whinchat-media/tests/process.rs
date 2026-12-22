@@ -335,6 +335,37 @@ async fn the_same_call_runs_in_process_over_the_same_framing() {
     client.shutdown().await;
 }
 
+/// `stop` (the lock) ends the engine from a plain reference, without waiting for room in the
+/// command channel: the real program and the in-process one end on the closed pipe, not by the
+/// kill that follows a while later.
+#[tokio::test]
+async fn stop_ends_the_engine_at_once_and_not_by_the_kill() {
+    let (real, real_rx) = spawn_process(EXE, &env())
+        .await
+        .expect("the process starts");
+    let (synthetic, mut synthetic_rx) = spawn_synthetic().await;
+    call(&synthetic, &mut synthetic_rx).await;
+    for (client, mut rx) in [(real, real_rx), (synthetic, synthetic_rx)] {
+        let started = std::time::Instant::now();
+        client.stop();
+        client.stop();
+        // The events end when the engine has ended and its side of the pipe is gone.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await
+        .expect("the engine ends");
+        assert!(client.is_closed());
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(1500),
+            "ended by the kill: {took:?}"
+        );
+        // Nothing reaches an engine that was stopped.
+        assert!(client.send(Command::GetStats { session: S }).await.is_err());
+    }
+}
+
 fn spawn_raw() -> std::process::Child {
     let mut cmd = Proc::new(EXE);
     cmd.env_clear()

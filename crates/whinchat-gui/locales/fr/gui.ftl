@@ -2116,7 +2116,7 @@ voice-loading = Chargement…
 voice-speed = Vitesse { $speed }, appuie pour changer
 composer-record = Enregistrer un message vocal
 record-consent-title = Enregistrer un message vocal ?
-record-consent-body = Whinchat va activer ton microphone et enregistrer jusqu'à ce que tu envoies ou annules, au plus { $minutes } minutes. L'enregistrement reste uniquement en mémoire. Si tu l'envoies, il part dans cette conversation sous forme de fichier audio. Si tu annules, il est supprimé. Un point rouge s'affiche tant que le microphone est activé.
+record-consent-body = Whinchat va activer ton microphone et enregistrer jusqu'à ce que tu envoies ou annules, au plus { $minutes } minutes. L'enregistrement reste uniquement en mémoire. Il se met en pause quand tu réduis ou masques la fenêtre ou quand l'écran se verrouille, et ne reprend que si tu le relances. Si tu l'envoies, il part dans cette conversation sous forme de fichier audio. Si tu annules, il est supprimé. Un point rouge s'affiche tant que le microphone est activé.
 record-consent-yes = Démarrer l'enregistrement
 record-time = { $time } sur { $max }
 record-active = Enregistrement en cours, le microphone est activé
@@ -2124,6 +2124,11 @@ record-note = Le microphone est activé.
 record-limit = Limite de durée atteinte. Envoie ou annule.
 record-cancel = Annuler
 record-send = Envoyer
+record-paused = En pause, micro coupé.
+record-paused-active = Enregistrement en pause, le microphone est coupé
+record-resume = Reprendre
+record-elsewhere = Un message vocal en pause t'attend dans une autre conversation.
+record-discard = Supprimer
 
 # --- Conversations : « @ moi », épingles, fils, sondages (docs/conversations.md) ---
 mentions-title = Mentions de toi

@@ -2115,7 +2115,7 @@ voice-loading = Wird geladen …
 voice-speed = Geschwindigkeit { $speed }, zum Ändern drücken
 composer-record = Sprachnachricht aufnehmen
 record-consent-title = Sprachnachricht aufnehmen?
-record-consent-body = Whinchat schaltet jetzt dein Mikrofon ein und nimmt auf, bis du sendest oder abbrichst, höchstens { $minutes } Minuten. Die Aufnahme bleibt nur im Arbeitsspeicher. Wenn du sie sendest, geht sie als Audiodatei an diese Unterhaltung. Wenn du abbrichst, wird sie verworfen. Ein roter Punkt zeigt, solange das Mikrofon an ist.
+record-consent-body = Whinchat schaltet jetzt dein Mikrofon ein und nimmt auf, bis du sendest oder abbrichst, höchstens { $minutes } Minuten. Die Aufnahme bleibt nur im Arbeitsspeicher. Sie pausiert, wenn du das Fenster minimierst oder ausblendest oder der Bildschirm gesperrt wird, und geht erst weiter, wenn du sie fortsetzt. Wenn du sie sendest, geht sie als Audiodatei an diese Unterhaltung. Wenn du abbrichst, wird sie verworfen. Ein roter Punkt zeigt, solange das Mikrofon an ist.
 record-consent-yes = Aufnahme starten
 record-time = { $time } von { $max }
 record-active = Aufnahme läuft, das Mikrofon ist an
@@ -2123,6 +2123,11 @@ record-note = Das Mikrofon ist an.
 record-limit = Zeitgrenze erreicht. Senden oder abbrechen.
 record-cancel = Abbrechen
 record-send = Senden
+record-paused = Pausiert, Mikrofon aus.
+record-paused-active = Aufnahme pausiert, das Mikrofon ist aus
+record-resume = Fortsetzen
+record-elsewhere = Eine pausierte Sprachnachricht wartet in einer anderen Unterhaltung.
+record-discard = Verwerfen
 
 # --- Unterhaltungen: „@ mich“, Anpinnen, Threads, Umfragen (docs/conversations.md) ---
 mentions-title = Erwähnungen von dir

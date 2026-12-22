@@ -373,6 +373,9 @@ pub struct RecorderView {
     pub level: f32,
     /// The longest length was reached; the microphone is closed, the recording can be sent.
     pub at_limit: bool,
+    /// Paused (window minimised or hidden, lock): the microphone is closed, what was recorded is
+    /// kept until the person resumes, sends or cancels.
+    pub paused: bool,
 }
 
 /// Why a recording cannot be sent.
@@ -387,6 +390,7 @@ pub struct Recorder {
     pcm: Vec<i16>,
     recording: bool,
     at_limit: bool,
+    paused: bool,
     level: f32,
 }
 
@@ -398,6 +402,7 @@ impl Recorder {
             pcm: Vec::new(),
             recording: false,
             at_limit: false,
+            paused: false,
             level: 0.0,
         }
     }
@@ -421,12 +426,44 @@ impl Recorder {
         self.pcm.clear();
         self.pcm.shrink_to_fit();
         self.at_limit = false;
+        self.paused = false;
         self.level = 0.0;
+    }
+
+    /// Takes the last piece the microphone gave (up to the longest length).
+    fn take_rest(&mut self) {
+        let chunk = self.source.drain();
+        let room = MAX_RECORD_SAMPLES - self.pcm.len();
+        self.pcm.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    }
+
+    /// Closes the microphone and keeps what was recorded (a window that nobody sees, the lock).
+    pub fn pause(&mut self) {
+        if !self.recording || self.paused || self.at_limit {
+            return;
+        }
+        self.take_rest();
+        self.source.stop();
+        self.paused = true;
+        self.level = 0.0;
+    }
+
+    /// Opens the microphone again after [`Recorder::pause`]. Only a click of the person.
+    ///
+    /// # Errors
+    /// [`AudioError`] when the microphone cannot start; the recording stays paused.
+    pub fn resume(&mut self) -> Result<(), AudioError> {
+        if !self.paused {
+            return Ok(());
+        }
+        self.source.start()?;
+        self.paused = false;
+        Ok(())
     }
 
     /// Takes what the microphone gave; closes it at the longest length.
     pub fn poll(&mut self) -> RecorderView {
-        if self.recording && !self.at_limit {
+        if self.recording && !self.at_limit && !self.paused {
             let chunk = self.source.drain();
             self.level = level_of(&chunk);
             let room = MAX_RECORD_SAMPLES - self.pcm.len();
@@ -442,6 +479,7 @@ impl Recorder {
                 .unwrap_or(u32::MAX),
             level: if self.at_limit { 0.0 } else { self.level },
             at_limit: self.at_limit,
+            paused: self.paused,
         }
     }
 
@@ -454,11 +492,8 @@ impl Recorder {
         if !self.recording {
             return Err(RecordingError::NotRecording);
         }
-        if !self.at_limit {
-            // The last piece.
-            let chunk = self.source.drain();
-            let room = MAX_RECORD_SAMPLES - self.pcm.len();
-            self.pcm.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if !self.at_limit && !self.paused {
+            self.take_rest();
         }
         self.source.stop();
         self.recording = false;

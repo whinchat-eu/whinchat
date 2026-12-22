@@ -267,6 +267,68 @@ async fn the_panic_lock_closes_every_device_before_it_returns() {
     assert!(!p.any_open());
 }
 
+/// F4: the lock stops the microphone, the camera and the media process at once, also while the
+/// actor waits for a backend that does not answer; the hang-up goes to the server afterwards and
+/// a server that never answers it holds up nothing.
+#[tokio::test]
+async fn the_lock_stops_everything_locally_at_once_while_the_backend_hangs() {
+    let (h, f, d) = up("dev-lock-fast", MediaMode::Synthetic).await;
+    let p = d.probe();
+    ring(&h, &f, "in-1", CallKind::Video).await;
+    accept(&h, "in-1", CallKind::Video);
+    until_ok("devices open", || {
+        p.open_now(Slot::Microphone) == 1 && p.open_now(Slot::Camera) == 1
+    })
+    .await;
+    assert!(h.core.calls_media_running());
+    // The actor waits for a server that does not answer a new call; hang-ups never answer.
+    let start = Fake::hold(&f.start_gate);
+    let _hangup = Fake::hold(&f.hangup_gate);
+    cmd(
+        &h,
+        CallCommand::Start {
+            account: KEY.into(),
+            conversation: "c2".into(),
+            kind: CallKind::Audio,
+        },
+    );
+    until_ok("the actor waits", || {
+        f.calls().iter().any(|c| c.starts_with("start_call c2"))
+    })
+    .await;
+    let locked = std::time::Instant::now();
+    h.core.panic_lock();
+    assert!(!p.any_open(), "the devices close before the lock returns");
+    while h.core.calls_media_running() {
+        assert!(
+            locked.elapsed() < Duration::from_millis(200),
+            "the media process still runs"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let took = locked.elapsed();
+    assert!(took < Duration::from_millis(200), "{took:?}");
+    // The server answers the new call; then every call ends without waiting for the hang-ups.
+    drop(start);
+    until_ok("all ended", || {
+        h.core.calls_view().calls.is_empty() && outcomes(&h).len() == 2
+    })
+    .await;
+    assert!(
+        outcomes(&h)
+            .iter()
+            .all(|o| *o == LogOutcome::Ended(EndReason::PrivacyBlocked)),
+        "{:?}",
+        outcomes(&h)
+    );
+    until_ok("both hang-ups asked", || {
+        let c = f.calls();
+        c.iter().any(|c| c == "hangup in-1") && c.iter().any(|c| c.starts_with("hangup out-"))
+    })
+    .await;
+    assert!(!p.any_open() && !h.core.calls_media_running());
+}
+
 #[tokio::test]
 async fn ending_all_calls_for_privacy_closes_the_devices() {
     let (h, f, d) = up("dev-endall", MediaMode::Synthetic).await;

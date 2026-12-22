@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -69,6 +69,10 @@ pub(super) struct CallsHub {
     /// The newest remote picture of each call (the interface draws it; nothing is kept after the
     /// call).
     frames: Mutex<HashMap<(String, String), Picture>>,
+    /// The media process the actor uses, for the lock to stop it without waiting for the actor.
+    media: Mutex<Option<Arc<MediaClient>>>,
+    /// Hang-ups and refusals on their way to a backend (the actor does not wait for them).
+    telling: Arc<AtomicUsize>,
     tx: mpsc::UnboundedSender<Work>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Work>>>,
 }
@@ -87,6 +91,8 @@ impl CallsHub {
             book: Mutex::new(CallBook::default()),
             revision: AtomicI32::new(1),
             frames: Mutex::new(HashMap::new()),
+            media: Mutex::new(None),
+            telling: Arc::new(AtomicUsize::new(0)),
             tx,
             rx: Mutex::new(Some(rx)),
         }
@@ -104,8 +110,8 @@ enum Work {
     /// A call event of the backend of this account key.
     Backend(String, CallEvent),
     Media(MediaEvent),
-    /// The media process or its pipe ended.
-    MediaGone,
+    /// The media process (of this start) or its pipe ended.
+    MediaGone(u64),
     /// A timer: only valid while the call still has this epoch.
     Timeout {
         key: String,
@@ -179,6 +185,8 @@ struct Actor {
     next_epoch: u64,
     /// Set while a ticker task runs for the devices; cleared to stop it.
     ticker: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Counts the starts of the media process: the end of an older one changes nothing.
+    media_gen: u64,
 }
 
 impl Inner {
@@ -207,6 +215,7 @@ impl Inner {
             epochs: HashMap::new(),
             next_epoch: 1,
             ticker: None,
+            media_gen: 0,
         };
         let ticks = self.calls.tx.clone();
         self.spawn(async move {
@@ -255,15 +264,30 @@ impl Inner {
         }
     }
 
-    /// Ends every call at once: the panic lock and the lock screen call this.
     /// Test hook: an event as the media process would send it.
     #[cfg(test)]
     pub(super) fn calls_inject_media(&self, event: MediaEvent) {
         self.calls.send(Work::Media(event));
     }
 
+    /// Ends every call at once: the panic lock and the lock screen call this. The media process
+    /// stops here, without waiting for the actor (which may wait for a slow backend); the calls
+    /// end and the backends are told through the actor, and it does not wait for their answers.
     pub(super) fn calls_end_all(&self, why: Block) {
+        // First in the queue: the end of the stopped process must not end the calls as failed.
         self.calls.send(Work::EndAll(why));
+        // (The handle stays: the actor's next start replaces it.)
+        if let Some(media) = lock(&self.calls.media).as_ref() {
+            media.stop();
+        }
+    }
+
+    /// Test hook: the media process runs and its pipe is open.
+    #[cfg(test)]
+    pub(super) fn calls_media_running(&self) -> bool {
+        lock(&self.calls.media)
+            .as_ref()
+            .is_some_and(|m| !m.is_closed())
     }
 
     /// Hangs up what runs and waits a moment (3 seconds at most) until the backends were told:
@@ -274,6 +298,7 @@ impl Inner {
                 .calls()
                 .iter()
                 .any(|r| r.state != CallState::Ringing)
+                || inner.calls.telling.load(Ordering::SeqCst) > 0
         };
         if !running(self) {
             return;
@@ -390,7 +415,10 @@ impl Actor {
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
             Work::Media(event) => self.media_event(inner, event).await,
             Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
-            Work::MediaGone => {
+            Work::MediaGone(generation) => {
+                if generation != self.media_gen {
+                    return;
+                }
                 self.media = None;
                 self.pump.close_all();
                 self.ice_down.clear();
@@ -426,6 +454,11 @@ impl Actor {
                 for (key, call) in all {
                     self.step(inner, &key, &call, CallInput::Blocked(why), true)
                         .await;
+                }
+                // Also a process that a call started while the lock came (`calls_end_all`
+                // stopped the one before).
+                if let Some(media) = self.media.take() {
+                    media.stop();
                 }
             }
             Work::StatsTick => {
@@ -671,11 +704,8 @@ impl Actor {
                 if state != Some(CallState::Ringing) {
                     return;
                 }
-                if let (Some(i), Some(a)) = (inner.instance(&account), account_of(inner, &account))
-                {
-                    let _ = wait(i.decline_call(&a, &call)).await;
-                }
-                self.step(inner, &account, &call, CallInput::Decline, false)
+                // The backend is told after the call ended here (`end`).
+                self.step(inner, &account, &call, CallInput::Decline, true)
                     .await;
             }
             CallCommand::Hangup { account, call } => {
@@ -683,12 +713,7 @@ impl Actor {
                 match state_of(inner, &account, &call) {
                     None | Some(CallState::Ringing) => {}
                     Some(_) => {
-                        if let (Some(i), Some(a)) =
-                            (inner.instance(&account), account_of(inner, &account))
-                        {
-                            let _ = wait(i.hangup(&a, &call)).await;
-                        }
-                        self.step(inner, &account, &call, CallInput::Hangup, false)
+                        self.step(inner, &account, &call, CallInput::Hangup, true)
                             .await;
                     }
                 }
@@ -1406,7 +1431,8 @@ impl Actor {
 
     /// Starts the process (or the synthetic engine) on first use.
     async fn client(&mut self) -> Option<Arc<MediaClient>> {
-        if let Some(c) = &self.media {
+        // A process the lock stopped is not used again.
+        if let Some(c) = self.media.as_ref().filter(|c| !c.is_closed()) {
             return Some(c.clone());
         }
         let started = match &self.cfg.media {
@@ -1419,16 +1445,21 @@ impl Actor {
             return None;
         };
         let tx = self.tx.clone();
+        self.media_gen += 1;
+        let generation = self.media_gen;
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
                 if tx.send(Work::Media(event)).is_err() {
                     return;
                 }
             }
-            let _ = tx.send(Work::MediaGone);
+            let _ = tx.send(Work::MediaGone(generation));
         });
         let client = Arc::new(client);
         self.media = Some(client.clone());
+        if let Some(inner) = self.inner.upgrade() {
+            *lock(&inner.calls.media) = Some(client.clone());
+        }
         Some(client)
     }
 
@@ -1740,17 +1771,24 @@ impl Actor {
             self.pump.close_session(session);
             self.send_media(MediaCommand::Close { session }).await;
         }
-        if tell_backend && let (Some(i), Some(a)) = (inner.instance(key), account_of(inner, key)) {
-            match before {
+        // The backend is told without waiting for its answer (a slow or hostile server must not
+        // hold up the next call, the lock or the next event); `wait` bounds the task.
+        if tell_backend
+            && let Some(before) = before
+            && let (Some(i), Some(a)) = (inner.instance(key), account_of(inner, key))
+        {
+            let telling = inner.calls.telling.clone();
+            telling.fetch_add(1, Ordering::SeqCst);
+            let call = call.clone();
+            tokio::spawn(async move {
                 // It never rang out loud: the timer of a missed call tells nobody.
-                Some(CallState::Ringing) => {
-                    let _ = wait(i.decline_call(&a, call)).await;
-                }
-                Some(_) => {
-                    let _ = wait(i.hangup(&a, call)).await;
-                }
-                None => {}
-            }
+                let _ = if before == CallState::Ringing {
+                    wait(i.decline_call(&a, &call)).await
+                } else {
+                    wait(i.hangup(&a, &call)).await
+                };
+                telling.fetch_sub(1, Ordering::SeqCst);
+            });
         }
     }
 

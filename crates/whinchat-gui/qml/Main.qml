@@ -81,8 +81,8 @@ ApplicationWindow {
     onClosing: close => {
         if (Notifications.keepInTray) {
             close.accepted = false
-            // A recording does not go on in a window nobody sees.
-            Media.recordCancel()
+            // A recording does not go on in a window nobody sees: it pauses and is kept.
+            Media.recordPause()
             win.hide()
         } else {
             Windows.beginQuit()
@@ -416,9 +416,10 @@ ApplicationWindow {
             if (Privacy.locked) {
                 win.closePopups()
                 win.chatOpen = false
-                // No sound goes on behind the lock screen, and a microphone that is open closes.
+                // No sound goes on behind the lock screen, and a microphone that is open closes
+                // (a recording pauses and is kept for after the unlock).
                 Media.stop()
-                Media.recordCancel()
+                Media.recordPause()
             }
         }
     }

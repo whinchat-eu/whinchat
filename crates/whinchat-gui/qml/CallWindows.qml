@@ -10,12 +10,30 @@ Item {
     readonly property alias instances: windows
     readonly property int count: rows.count
 
+    // The camera of calls follows the windows that show it (docs/device-privacy.md): while no call
+    // window is on screen (all minimised, hidden or gone) it stops, and it comes back when one is
+    // shown again. The main window does not count: it does not show the camera of a call.
+    property int windowsRevision: 0
+    readonly property bool cameraShown: {
+        root.windowsRevision
+        for (let i = 0; i < windows.count; i++) {
+            const w = windows.objectAt(i)
+            if (w && w.visible && w.visibility !== Window.Minimized && w.visibility !== Window.Hidden)
+                return true
+        }
+        return false
+    }
+    onCameraShownChanged: CallDevices.setCallWindowHidden(!cameraShown)
+
     ListModel { id: rows }
     Connections {
         target: Calls
         function onCallsJsonChanged() { root.sync() }
     }
-    Component.onCompleted: sync()
+    Component.onCompleted: {
+        sync()
+        CallDevices.setCallWindowHidden(!cameraShown)
+    }
 
     function has(account, call) {
         for (let i = 0; i < rows.count; i++)
@@ -57,6 +75,8 @@ Item {
     Instantiator {
         id: windows
         model: rows
+        onObjectAdded: root.windowsRevision++
+        onObjectRemoved: root.windowsRevision++
         delegate: CallWindow {
             onFinished: root.drop(account, callId)
         }
