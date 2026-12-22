@@ -554,6 +554,17 @@ impl Drop for Side {
 }
 
 impl Side {
+    /// What this side's speaker plays while `secs` pass (see [`Rig::hear`]).
+    async fn hear(&self, secs: f64) -> Heard {
+        let probe = &self.probe;
+        let before = probe.written();
+        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+        let n = usize::try_from(probe.written() - before).unwrap();
+        let played = probe.played();
+        let take = n.min(played.len());
+        Heard::of(&played[played.len() - take..], secs)
+    }
+
     fn calls(&self, room: &str) -> Vec<CallRow> {
         self.h
             .core
@@ -659,13 +670,7 @@ impl Rig {
     /// What `listener` hears while `secs` pass: the share of the energy that is the 440 Hz tone
     /// (1.0 is a pure tone, 0 is silence or noise), the level, and the samples that came.
     async fn hear(&self, listener: &Side, secs: f64) -> Heard {
-        let probe = &listener.probe;
-        let before = probe.written();
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        let n = usize::try_from(probe.written() - before).unwrap();
-        let played = probe.played();
-        let take = n.min(played.len());
-        Heard::of(&played[played.len() - take..], secs)
+        listener.hear(secs).await
     }
 
     /// Ends the call from `a` and checks that both sides end with a hangup and hold nothing.
@@ -1141,6 +1146,31 @@ async fn a_killed_media_process_ends_the_call_with_a_reason_and_leaks_nothing() 
 
 // ---- Nextcloud Talk ----
 
+/// A core with the real Talk backend (not signed in yet).
+fn talk_side(
+    name: &str,
+    ti: &super::talk::Instance,
+    user: &str,
+    exe: &Path,
+    seed: u64,
+    turn_port: u16,
+) -> Side {
+    let ca = ti.ca.clone();
+    start_side(name, user, exe, seed, turn_port, move |config, dir| {
+        let talk = Arc::new(
+            whinchat_backend_selfhosted::test_support::TestFactory::new(
+                dir.join("talk"),
+                Some(&ca),
+            )
+            .unwrap(),
+        );
+        config.factories = vec![talk.clone()];
+        config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
+            (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
+        }));
+    })
+}
+
 /// Two cores with the real Talk backend, signed in as alice and bob to the local Nextcloud
 /// (`scripts/talk-instance.sh`, with the Talk app installed from the app store),
 /// and the one-to-one conversation of the two. The signalling is Talk's internal one (polling): the
@@ -1154,25 +1184,8 @@ async fn talk_rig(name: &str, ti: &super::talk::Instance) -> Option<Rig> {
         return None;
     };
     let seed = u64::from(std::process::id()) << 20;
-    let ca = ti.ca.clone();
-    let make = |n: &str, user: &str, seed: u64| {
-        let ca = ca.clone();
-        start_side(n, user, &exe, seed, 0, move |config, dir| {
-            let talk = Arc::new(
-                whinchat_backend_selfhosted::test_support::TestFactory::new(
-                    dir.join("talk"),
-                    Some(&ca),
-                )
-                .unwrap(),
-            );
-            config.factories = vec![talk.clone()];
-            config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
-                (backend == "talk" && !profile.is_empty()).then(|| talk.profile_file(profile))
-            }));
-        })
-    };
-    let mut a = make(&format!("{name}-a"), "alice", seed + 1);
-    let mut b = make(&format!("{name}-b"), "bob", seed + 2);
+    let mut a = talk_side(&format!("{name}-a"), ti, "alice", &exe, seed + 1, 0);
+    let mut b = talk_side(&format!("{name}-b"), ti, "bob", &exe, seed + 2, 0);
     a.account = super::talk::sign_in_talk(&a.h, ti, "alice").await;
     // The conversation of the two: the direct one in both lists, with the same token.
     let direct = |s: &Side| {
@@ -1266,3 +1279,6 @@ async fn a_talk_call_carries_a_tone_both_ways_through_internal_signaling() {
     }
     r.hang_up().await;
 }
+
+// After the helpers and the macro above, which it uses.
+mod interop;

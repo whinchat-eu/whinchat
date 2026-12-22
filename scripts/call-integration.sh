@@ -6,6 +6,8 @@
 #   CALL_FILTER=<test name part> sh scripts/call-integration.sh   (one test)
 #   CALL_TALK=1 sh scripts/call-integration.sh   (also the Talk call: Nextcloud and the Talk
 #                                                  app from the app store, a few minutes more)
+#   CALL_INTEROP=1 ...   also Element Web and a headless browser for the interop tests (see
+#                        scripts/interop-integration.sh, which sets it)
 # Starts coturn and Synapse (both on 127.0.0.1, random ports, a random shared secret per run),
 # runs the ignored tests `core::tests::e2e_calls`, and removes everything again, also when a test
 # fails or the script is interrupted. Needs podman (or CONTAINER=docker), the images
@@ -46,6 +48,8 @@ free_port() {
 cleanup() {
   status=$?
   trap - EXIT INT TERM
+  # The browsers and Element Web of the interop tests carry the label.
+  "$CONTAINER" ps -aq --filter "label=$PREFIX=1" | xargs -r "$CONTAINER" rm -f >/dev/null 2>&1 || true
   if [ -n "${CALL_TALK:-}" ]; then
     TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down \
       || echo "warning: the Talk instance could not be removed completely" >&2
@@ -121,6 +125,16 @@ if [ -n "${CALL_TALK:-}" ]; then
   "$SCRIPT_DIR/talk-instance.sh" up
   WHINCHAT_TALK_ENV=$("$SCRIPT_DIR/talk-instance.sh" env)
   export WHINCHAT_TALK_ENV
+  # Talk's default STUN server is a public one: the local coturn instead, as STUN and TURN server
+  # (named like its relays). The secret goes through the environment and stdin, not an argument.
+  TURN_SECRET=$SECRET TURN_AT="$FAKE_IP:$TURN_PORT" jq -n '{apps: {spreed: {
+      stun_servers: ([env.TURN_AT] | tojson),
+      turn_servers: ([{schemes: "turn", server: env.TURN_AT, secret: env.TURN_SECRET, protocols: "udp"}] | tojson)}}}' |
+    "$CONTAINER" exec -i -u 33 "$PREFIX-talk-nc" php occ config:import >/dev/null
+fi
+
+if [ -n "${CALL_INTEROP:-}" ]; then
+  . "$SCRIPT_DIR/interop/setup.sh"
 fi
 
 cd "$REPO_DIR"
