@@ -48,11 +48,12 @@ before `0.1.0`.
    then `cargo update --workspace` and check that only the workspace crates changed in
    `Cargo.lock`.
 2. `CHANGELOG.md`: rename `## [Unreleased]` content into `## [X] - YYYY-MM-DD`, open a new
-   empty `## [Unreleased]`. Also refresh `crates/whinchat-gui/data/whatsnew.md` (the "What's new"
-   of the in-app help; short lines, at most 24) and its German and French versions
-   `whatsnew.de.md`, `whatsnew.fr.md` (the same lines in the same order), by hand. When
-   `docs/manual.md` changed, bring `data/manual.de.md` and `data/manual.fr.md` in step (the same
-   sections; a test checks the count).
+   empty `## [Unreleased]` (`check-release-ready.sh` warns while `[Unreleased]` still has entries,
+   and fails with `--release`). Check `docs/known-limitations.md` against the release. Also refresh
+   `crates/whinchat-gui/data/whatsnew.md` (the "What's new" of the in-app help; short lines, at
+   most 24) and its German and French versions `whatsnew.de.md`, `whatsnew.fr.md` (the same lines
+   in the same order), by hand. When `docs/manual.md` changed, bring `data/manual.de.md` and
+   `data/manual.fr.md` in step (the same sections; a test checks the count).
 3. AppStream: add `<release version="X" date="YYYY-MM-DD" type="development">` (alpha and
    beta) or `type="stable"` to the `<releases>` of the metainfo, newest first. **Date
    policy:** the date in the repository is a draft; the owner sets it to the day of the tag

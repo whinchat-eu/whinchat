@@ -48,8 +48,17 @@ if cargo metadata --locked --format-version 1 >/dev/null 2>&1; then ok "Cargo.lo
 else err "cargo metadata --locked failed with dependencies (Cargo.lock out of date, or no registry access)"; fi
 
 # ---- changelog ----
-if grep -qE "^## \[$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\]" CHANGELOG.md; then ok "CHANGELOG.md has a section for $VERSION"
+CL=${WHINCHAT_CHANGELOG:-CHANGELOG.md} # another file only for tools/test-release-scripts.sh
+if grep -qE "^## \[$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\]" "$CL"; then ok "CHANGELOG.md has a section for $VERSION"
 else err "CHANGELOG.md has no '## [$VERSION]' section"; fi
+# Entries still under [Unreleased] are not in the notes of this release (docs/releasing.md, 2.2).
+pending=$(awk '/^## \[Unreleased\]/ {u = 1; next} /^## \[/ {u = 0} u && /^- /' "$CL" | wc -l)
+if [ "$pending" -gt 0 ]; then
+    msg="CHANGELOG.md has $pending entries under [Unreleased]: move them into the section of $VERSION"
+    [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
+else ok "CHANGELOG.md [Unreleased] is empty"; fi
+dups=$(awk -v v="## [$VERSION]" 'index($0, v) == 1 {s = 1; next} /^## \[/ {s = 0} s && /^### /' "$CL" | sort | uniq -d | paste -sd ' ')
+[ -z "$dups" ] && ok "the section of $VERSION has each heading once" || warn "the section of $VERSION repeats the headings: $dups"
 
 # ---- AppStream ----
 MI=packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml

@@ -216,7 +216,7 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+Known limits (the full list is in [docs/known-limitations.md](docs/known-limitations.md)): calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
 typing indicator, reactions or link previews, and its rooms are not
 end-to-end encrypted. Matrix has no link previews and only one-to-one calls. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
