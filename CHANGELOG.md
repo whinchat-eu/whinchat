@@ -429,6 +429,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A PNG whose palette is no whole number of colours made the decoder process crash (a panic in
+  the PNG library, inside the sandbox; the next picture started a new decoder). Such a palette
+  is now refused before the library sees it. Found by the new fuzz target `decoder_qr`.
 - The message input had no room in a narrow window: at 360 px it was 0 px wide (nothing could be
   typed), at 480 px a few letters. Below 600 px the input and the send button now get a line of
   their own and the buttons (attach, record, poll, snippets, later, format, emoji) wrap below.

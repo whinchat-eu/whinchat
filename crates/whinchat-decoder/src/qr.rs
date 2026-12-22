@@ -129,6 +129,13 @@ mod tests {
     }
 
     #[test]
+    fn a_palette_of_a_wrong_length_is_refused_not_a_panic() {
+        // Found by the fuzz target: a PLTE chunk that is no whole number of colours.
+        let bad = include_bytes!("../../../fuzz/seeds/decoder_qr/bad-palette.png");
+        assert_eq!(scan_file(bad), Err(Refusal::Malformed));
+    }
+
+    #[test]
     fn hostile_pictures_and_codes_give_no_text() {
         // Sizes that do not match, are zero or too large.
         assert_eq!(scan_grey(10, 10, &[0; 99]), Err(Refusal::BadRequest));
