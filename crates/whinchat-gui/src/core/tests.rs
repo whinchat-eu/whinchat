@@ -3271,6 +3271,14 @@ async fn busy_is_set_while_a_request_runs() {
     assert!(!h.core.snapshot().busy);
 }
 
+/// A test that forgot to isolate the XDG folders fails instead of using the real profile.
+#[test]
+#[should_panic(expected = "must not use the real profile")]
+fn standard_paths_of_the_real_home_panic_in_test_builds() {
+    let home = std::env::var("HOME").expect("HOME is set");
+    let _ = LocalPaths::standard(&|k: &str| (k == "HOME").then(|| home.clone()));
+}
+
 #[test]
 fn standard_paths_follow_xdg_and_stay_inside_whinchats_directories() {
     let env = |pairs: &'static [(&'static str, &'static str)]| {

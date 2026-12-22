@@ -45,7 +45,68 @@ pub const PROFILE_FILE: &str = "profile.json";
 pub const MAX_PROFILE_LEN: usize = 64;
 
 fn project() -> Option<ProjectDirs> {
-    ProjectDirs::from("", "", APP_DIR)
+    ProjectDirs::from("", "", APP_DIR).inspect(|d| {
+        refuse_real_profile(d.config_dir());
+        refuse_real_profile(d.data_dir());
+    })
+}
+
+/// Test builds never use the real profile: in them a `p` below `$HOME/.config`,
+/// `$HOME/.local` or `$HOME/.cache` (the default XDG folders, whatever the XDG
+/// variables say) panics, so a test that forgot to isolate them fails instead of
+/// touching the user's data. On in this crate's tests and with the `test-guard`
+/// feature, which every crate turns on for its tests (dev-dependencies); a normal
+/// build does nothing here.
+#[track_caller]
+pub fn refuse_real_profile(p: &Path) {
+    #[cfg(any(test, feature = "test-guard"))]
+    assert!(
+        !in_default_dirs(p, std::env::var_os("HOME").as_deref().map(Path::new)),
+        "a test build must not use the real profile: {} (run tests with isolated XDG folders, \
+         see scripts/lib/isolate.sh)",
+        p.display()
+    );
+    #[cfg(not(any(test, feature = "test-guard")))]
+    let _ = p;
+}
+
+/// Removes the test folder or file `path` when the test process exits, also after a failed
+/// test (the test harness ends with `exit`): for paths that a static or a helper returning a
+/// plain path holds, which no `Drop` reaches, and for folders that a task of the code under
+/// test still writes to after their owner dropped them.
+#[cfg(feature = "test-guard")]
+pub fn remove_at_exit(path: PathBuf) -> PathBuf {
+    use std::sync::{Mutex, Once, PoisonError};
+    static PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static HOOK: Once = Once::new();
+    extern "C" fn remove_all() {
+        for p in PATHS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+        {
+            let _ = fs::remove_dir_all(&p).or_else(|_| fs::remove_file(&p));
+        }
+    }
+    // SAFETY: registers a plain function without arguments; it only touches the file system.
+    HOOK.call_once(|| unsafe {
+        libc::atexit(remove_all);
+    });
+    let mut paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
+    if !paths.contains(&path) {
+        paths.push(path.clone());
+    }
+    path
+}
+
+/// Whether `p` lies below the default XDG folders of the absolute `home`.
+#[cfg(any(test, feature = "test-guard"))]
+fn in_default_dirs(p: &Path, home: Option<&Path>) -> bool {
+    home.filter(|h| h.is_absolute()).is_some_and(|h| {
+        [".config", ".local", ".cache"]
+            .iter()
+            .any(|d| p.starts_with(h.join(d)))
+    })
 }
 
 // ---- profile names ----
@@ -228,14 +289,14 @@ fn var(env: Env, name: &str) -> Option<PathBuf> {
 /// The app never falls back to the shared temp folder for its state.
 #[must_use]
 pub fn state_dir() -> Option<PathBuf> {
-    state_dir_from(&|n| std::env::var_os(n))
+    state_dir_from(&|n| std::env::var_os(n)).inspect(|d| refuse_real_profile(d))
 }
 
 /// `$XDG_RUNTIME_DIR/whinchat` (per-user, cleared at logout), else
 /// `state_dir()/run`: never the shared temp folder.
 #[must_use]
 pub fn runtime_dir() -> Option<PathBuf> {
-    runtime_dir_from(&|n| std::env::var_os(n))
+    runtime_dir_from(&|n| std::env::var_os(n)).inspect(|d| refuse_real_profile(d))
 }
 
 /// [`state_dir`] for an environment given as a function.
@@ -278,6 +339,40 @@ mod tests {
             }
         }
         r
+    }
+
+    #[test]
+    fn the_default_folders_below_home_are_the_real_profile() {
+        let h = Some(Path::new("/home/u"));
+        for p in [
+            "/home/u/.config",
+            "/home/u/.config/whinchat",
+            "/home/u/.local/share/whinchat/matrix",
+            "/home/u/.local/state/whinchat",
+            "/home/u/.cache/whinchat",
+        ] {
+            assert!(in_default_dirs(Path::new(p), h), "{p}");
+        }
+        for p in [
+            "/home/u",
+            "/home/u/scratch/c/whinchat",
+            "/home/u/.configx/whinchat",
+            "/tmp/x/.config/whinchat",
+        ] {
+            assert!(!in_default_dirs(Path::new(p), h), "{p}");
+        }
+        assert!(!in_default_dirs(Path::new("/home/u/.config"), None));
+        assert!(!in_default_dirs(
+            Path::new("rel/.config"),
+            Some(Path::new("rel"))
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "must not use the real profile")]
+    fn a_test_build_refuses_the_real_profile() {
+        let home = std::env::var_os("HOME").expect("HOME is set");
+        refuse_real_profile(&Path::new(&home).join(".config").join(APP_DIR));
     }
 
     #[test]

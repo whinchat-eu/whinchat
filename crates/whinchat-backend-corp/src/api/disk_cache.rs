@@ -144,6 +144,7 @@ pub fn base() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .map(|b| b.join("whinchat"))
+        .inspect(|d| whinchat_protocol::paths::refuse_real_profile(d))
 }
 
 /// Whether `path` is a non-empty file written less than `max_age` ago.

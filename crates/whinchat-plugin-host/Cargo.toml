@@ -20,7 +20,8 @@ url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-whinchat-protocol = { path = "../whinchat-protocol" }
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 # Text format for the hostile modules of the security tests (tests only).
 wat = "1"
 tempfile = "3"

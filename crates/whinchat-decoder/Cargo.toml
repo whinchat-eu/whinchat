@@ -19,6 +19,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rusty-opus = "1"
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 libc = "0.2"
 

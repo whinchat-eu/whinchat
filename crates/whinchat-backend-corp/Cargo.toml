@@ -48,6 +48,8 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 tokio-test = "0.4"
 whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
 
