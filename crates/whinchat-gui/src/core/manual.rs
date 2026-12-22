@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(hits("**open `half", "zz").0, "**open `half");
         // A long query is cut, a colour that is no colour is replaced.
         let long = "x".repeat(10_000);
-        assert!(fold_query(&long).unwrap().len() == MAX_QUERY_CHARS);
+        assert_eq!(fold_query(&long).unwrap().len(), MAX_QUERY_CHARS);
         let v: serde_json::Value =
             serde_json::from_str(&json("en", "help", "red;x:<", "#00000\"")).unwrap();
         let all = v.to_string();

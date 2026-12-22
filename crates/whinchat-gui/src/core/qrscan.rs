@@ -102,17 +102,16 @@ impl QrScan {
         }
         st.busy = false;
         match result {
-            Ok(Some(text)) if qr_text_ok(&text) => match kind_of(&text) {
-                Some(kind) => {
+            Ok(Some(text)) if qr_text_ok(&text) => {
+                if let Some(kind) = kind_of(&text) {
                     st.kind = kind.into();
                     st.text = text;
                     st.error.clear();
-                }
-                None => {
+                } else {
                     st.kind = "other".into();
                     st.text.clear();
                 }
-            },
+            }
             // A frame without a code is the normal case: the next frame tries again.
             Ok(_) if !from_file => {}
             Ok(_) => st.error = "qr-error-none".into(),
