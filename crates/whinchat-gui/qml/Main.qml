@@ -17,7 +17,9 @@ ApplicationWindow {
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
         || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+        || sidebar.conversationList.contextMenu.visible
     readonly property alias pane0: view0
+    readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
@@ -525,6 +527,10 @@ ApplicationWindow {
         UpdateNotice {
             Layout.fillWidth: true
         }
+        PanicShortcutNotice {
+            Layout.fillWidth: true
+            onChangeRequested: win.openSettings("security")
+        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -654,6 +660,8 @@ ApplicationWindow {
                 }
                 ThreadPanel {
                     id: threadPanel
+                    // A thread of a chat that has a window of its own shows there.
+                    owns: t => !chatWins.windowOf(t.accountId, t.convId)
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? parent.width : Theme.px(340)
                     Layout.fillWidth: win.narrow

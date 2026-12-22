@@ -564,6 +564,7 @@ Rectangle {
         spacing: Theme.s2
 
         IconButton {
+            objectName: "attachButton"
             visible: root.canAttach && !root.editing
             Layout.alignment: Qt.AlignBottom
             enabled: root.usable

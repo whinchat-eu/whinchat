@@ -58,9 +58,6 @@ Rectangle {
     readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
     // What the backend of this conversation's account offers, and the files in flight here.
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
-    // The thread panel lives in the main window: a chat window of its own offers no thread
-    // chip and no "Reply in thread" (docs/windows.md).
-    readonly property var bubbleCaps: windowInfo !== null && caps.threads === true ? Object.assign({}, caps, { threads: false }) : caps
     readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
     readonly property alias messageList: list
     readonly property alias composerItem: composer
@@ -71,6 +68,7 @@ Rectangle {
     readonly property alias pictureViewer: viewer
     readonly property alias fileGallery: gallery
     readonly property alias pollAsk: pollDialog
+    readonly property alias pinnedBar: pinBar
     readonly property alias transferBar: transfersBar
     // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
     readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
@@ -125,6 +123,10 @@ Rectangle {
     // Pinned messages and threads, where the account offers them (docs/conversations.md).
     readonly property bool canPin: caps.pins === true
     onCanPinChanged: loadPins()
+    // The account and the conversation id change one after the other: each one asks, and the
+    // request is made once both are there.
+    onAccountIdChanged: loadPins()
+    onConvIdChanged: loadPins()
     // A picture or file list belongs to the conversation it was opened in.
     onConvKeyChanged: {
         loadPins()
@@ -132,7 +134,7 @@ Rectangle {
         gallery.close()
     }
     function loadPins() {
-        if (hasConversation && canPin)
+        if (hasConversation && canPin && accountId !== "" && convId !== "")
             Convo.pinsLoad(accountId, convId)
     }
     function isPinned(id) {
@@ -653,6 +655,7 @@ Rectangle {
             onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
         PinnedBar {
+            id: pinBar
             Layout.fillWidth: true
             accountId: root.hasConversation ? root.accountId : ""
             convId: root.convId
@@ -818,7 +821,7 @@ Rectangle {
                     convId: root.convId
                     linkPreviews: root.linkPreviews
                     highlighted: root.highlightId !== "" && model.id === root.highlightId
-                    caps: root.bubbleCaps
+                    caps: root.caps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
                     translation: root.aiTranslations[root.aiKey(model.id)] || null
