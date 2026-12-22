@@ -37,6 +37,7 @@ mod capsrefresh;
 mod comfort;
 mod convo;
 mod devices;
+mod e2e_calls;
 mod fault;
 mod focus;
 mod keys;

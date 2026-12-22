@@ -17,6 +17,9 @@
 #   MATRIX_STATE_DIR=...      state directory (default: <repo>/target/matrix-instance)
 #   MATRIX_PREFIX=...         name of the container, volume and label (default:
 #                             whinchat-matrix-test), to run a second instance
+#   MATRIX_TURN_URIS, MATRIX_TURN_SECRET   a TURN server for calls: space separated URIs
+#                             (turn:127.0.0.1:3478?transport=udp) and the shared secret
+#                             (both or none; the call tests set them, see call-integration.sh)
 #   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave erin frank grace;
 #   the first two and the next two are pairs that share rooms; the others have
 #   no rooms)
@@ -161,6 +164,15 @@ login_via_existing_session:
 ui_auth:
   session_timeout: "10m"
 YAML
+  if [ -n "${MATRIX_TURN_URIS:-}" ] && [ -n "${MATRIX_TURN_SECRET:-}" ]; then
+    {
+      echo 'turn_uris:'
+      for u in $MATRIX_TURN_URIS; do echo "  - \"$u\""; done
+      echo "turn_shared_secret: \"$MATRIX_TURN_SECRET\""
+      echo 'turn_user_lifetime: 1h'
+      echo 'turn_allow_guests: false'
+    } >>"$CONF_FILE"
+  fi
   chmod 600 "$CONF_FILE"
 }
 

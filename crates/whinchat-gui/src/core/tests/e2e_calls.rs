@@ -1,0 +1,987 @@
+//! Calls end to end: two instances of the program's core (each with its own profile folder, its
+//! own sandboxed `whinchat-media` process, its own synthetic devices and its own network pump)
+//! sign in to a local Synapse as two users, share a private room, and call each other. The
+//! signalling goes through the real Matrix backend and the homeserver, the TURN server comes from
+//! the homeserver's `/voip/turnServer` (a local coturn), and the media goes over real UDP on the
+//! loopback. A synthetic 440 Hz tone is what the microphone of one side makes; what arrives is
+//! measured at the other side's (fake) speaker.
+//!
+//! Ignored by default; they need the instances of `scripts/call-integration.sh`
+//! (`WHINCHAT_MATRIX_ENV`, `WHINCHAT_CALL_TURN_PORT`) and a built `whinchat-media` next to the test
+//! binary (the script builds it). Without the env file they skip. Nothing here opens a real
+//! microphone, speaker, camera or screen; the sign-ins stay in memory and the profile files go to
+//! a temporary folder.
+//!
+//! "Bad networks" are made in the pump's own socket layer: [`Rig`] gives each side a [`Dialer`]
+//! whose datagram sockets drop, delay, reorder or swallow what is sent (no `tc`, no root).
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
+
+use whinchat_backend_matrix::test_support::TestFactory;
+use whinchat_plugin_net::Egress;
+use whinchat_protocol::{CallDirection, CallError, CallKind, CallState, EndReason};
+use whinchat_tls::netconf::{NetConf, ProxyMode};
+
+use super::*;
+use crate::core::CallCommand;
+use crate::core::calls::{CallRoute, CallRow, CallsConfig, LogOutcome, MediaMode, Timeouts};
+use crate::core::devices::synthetic::{Probe, Signal, SyntheticDevices};
+use crate::core::devices::{DevicesConfig, Slot};
+use crate::core::hub::calls_net::NetSetup;
+use crate::core::hub::calls_net::io::{BoxFut, Datagram, Dialer, Stream, SystemDialer};
+
+// ---- the instances ----
+
+struct Instance {
+    url: String,
+    ca: Vec<u8>,
+    users: HashMap<String, (String, String)>,
+    /// The port of the coturn that Synapse hands out (what is not it is "the peer").
+    turn_port: u16,
+}
+
+/// Whether a missing instance fails the test (the script sets this) or skips it.
+fn required() -> bool {
+    std::env::var_os("WHINCHAT_CALL_REQUIRED").is_some()
+}
+
+/// The instances' settings, or `None` (the test skips) without them.
+fn instance() -> Option<Instance> {
+    let found = instance_from_env();
+    assert!(found.is_some() || !required(), "the call test instances are required but not there");
+    found
+}
+
+fn instance_from_env() -> Option<Instance> {
+    let path = std::env::var_os("WHINCHAT_MATRIX_ENV").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/matrix-instance/matrix.env"),
+        Into::into,
+    );
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("skipped: no Matrix test instance env file");
+        return None;
+    };
+    let vars: HashMap<&str, &str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .collect();
+    let users = ["alice", "bob"]
+        .into_iter()
+        .map(|u| {
+            let k = u.to_uppercase();
+            let user = vars.get(format!("WHINCHAT_MATRIX_{k}_USER").as_str())?;
+            let pw = vars.get(format!("WHINCHAT_MATRIX_{k}_PASSWORD").as_str())?;
+            Some((u.to_string(), ((*user).to_string(), (*pw).to_string())))
+        })
+        .collect::<Option<_>>()?;
+    let turn_port = std::env::var("WHINCHAT_CALL_TURN_PORT").ok()?.parse().ok()?;
+    Some(Instance {
+        url: (*vars.get("WHINCHAT_MATRIX_URL")?).to_string(),
+        ca: std::fs::read(vars.get("WHINCHAT_MATRIX_CA")?).ok()?,
+        users,
+        turn_port,
+    })
+}
+
+macro_rules! instance {
+    () => {
+        match instance() {
+            Some(i) => i,
+            None => return,
+        }
+    };
+}
+
+fn path_part(s: &str) -> String {
+    s.replace('!', "%21")
+        .replace('#', "%23")
+        .replace(':', "%3A")
+        .replace('@', "%40")
+}
+
+impl Instance {
+    async fn api(
+        &self,
+        http: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+        token: Option<&str>,
+        body: &serde_json::Value,
+    ) -> serde_json::Value {
+        let mut r = http
+            .request(method, format!("{}{path}", self.url))
+            .header("Content-Type", "application/json")
+            .body(body.to_string());
+        if let Some(t) = token {
+            r = r.bearer_auth(t);
+        }
+        let bytes = r.send().await.unwrap().bytes().await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn login(&self, http: &reqwest::Client, name: &str) -> String {
+        let (user, pw) = &self.users[name];
+        let v = self
+            .api(
+                http,
+                reqwest::Method::POST,
+                "/_matrix/client/v3/login",
+                None,
+                &serde_json::json!({"type": "m.login.password",
+                    "identifier": {"type": "m.id.user", "user": user}, "password": pw}),
+            )
+            .await;
+        v["access_token"].as_str().expect("a login").to_string()
+    }
+
+    /// A new private room of two (Synapse refuses a call invitation in a public room): alice
+    /// creates it and invites bob, bob joins. Both people are in it before the cores sign in.
+    async fn room_of_two(&self) -> String {
+        let http = reqwest::Client::builder()
+            .add_root_certificate(reqwest::Certificate::from_pem(&self.ca).unwrap())
+            .no_proxy()
+            .build()
+            .unwrap();
+        let (alice, bob) = (
+            self.login(&http, "alice").await,
+            self.login(&http, "bob").await,
+        );
+        let made = self
+            .api(
+                &http,
+                reqwest::Method::POST,
+                "/_matrix/client/v3/createRoom",
+                Some(&alice),
+                &serde_json::json!({"name": unique("Call room"), "preset": "private_chat",
+                    "invite": [format!("@{}:localhost", self.users["bob"].0)]}),
+            )
+            .await;
+        let room = made["room_id"].as_str().expect("a room").to_string();
+        let joined = self
+            .api(
+                &http,
+                reqwest::Method::POST,
+                &format!("/_matrix/client/v3/join/{}", path_part(&room)),
+                Some(&bob),
+                &serde_json::json!({}),
+            )
+            .await;
+        assert_eq!(joined["room_id"], room.as_str(), "{joined}");
+        room
+    }
+}
+
+fn unique(what: &str) -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    format!("{what} {}-{}", std::process::id(), t.as_nanos())
+}
+
+/// Polls `done` for `secs` seconds.
+async fn within(secs: u64, what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        assert!(Instant::now() < end, "timeout waiting for: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// ---- the bad network ----
+
+/// What the network between the two sides does to a datagram that leaves one of them. The same
+/// knobs for both sides; the counters are per side.
+struct Wire {
+    /// Per mille of datagrams dropped.
+    loss: AtomicU32,
+    /// Per mille of datagrams held back 30 to 90 ms (so that later ones overtake them).
+    reorder: AtomicU32,
+    /// Every datagram is delayed this long (milliseconds).
+    delay_ms: AtomicU32,
+    /// Everything is dropped (a path that went away without a word).
+    black: AtomicBool,
+    rng: AtomicU64,
+    turn_port: u16,
+    /// Datagrams sent to the TURN server, to anything else (the peer), and dropped on purpose.
+    to_turn: AtomicU64,
+    to_peer: AtomicU64,
+    dropped: AtomicU64,
+    /// Datagram sockets that are open now.
+    open: AtomicUsize,
+    opened: AtomicUsize,
+}
+
+impl Wire {
+    fn new(turn_port: u16, seed: u64) -> Arc<Self> {
+        Arc::new(Self {
+            loss: AtomicU32::new(0),
+            reorder: AtomicU32::new(0),
+            delay_ms: AtomicU32::new(0),
+            black: AtomicBool::new(false),
+            rng: AtomicU64::new(seed | 1),
+            turn_port,
+            to_turn: AtomicU64::new(0),
+            to_peer: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            open: AtomicUsize::new(0),
+            opened: AtomicUsize::new(0),
+        })
+    }
+
+    fn roll(&self) -> u32 {
+        // xorshift64: reproducible for one seed, which is all a test needs.
+        let mut x = self.rng.load(Ordering::Relaxed);
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng.store(x, Ordering::Relaxed);
+        u32::try_from((x >> 32) % 1000).unwrap_or(0)
+    }
+
+    /// What happens to a datagram to `to`: `None` it is dropped, else it leaves after this long.
+    fn fate(&self, to: SocketAddr) -> Option<Duration> {
+        if to.port() == self.turn_port {
+            self.to_turn.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.to_peer.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.black.load(Ordering::Relaxed) || self.roll() < self.loss.load(Ordering::Relaxed) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let mut ms = u64::from(self.delay_ms.load(Ordering::Relaxed));
+        if self.roll() < self.reorder.load(Ordering::Relaxed) {
+            ms += 30 + u64::from(self.roll() % 60);
+        }
+        Some(Duration::from_millis(ms))
+    }
+}
+
+/// The address the two sides and the TURN server announce for themselves. The media program
+/// refuses loopback candidates on purpose (a peer must not make it send to its own host), so the
+/// sockets, which really sit on 127.0.0.1, are *called* 192.0.2.10 (TEST-NET-1): the socket layer
+/// below turns that address into 127.0.0.1 on the way out and back on the way in, and coturn does
+/// the same for its relay addresses (`external-ip` in `scripts/call-integration.sh`). Nothing
+/// leaves the machine and no real interface is needed.
+const FAKE_IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+const REAL_IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+/// A datagram socket on the loopback whose sends go through the [`Wire`].
+struct BadUdp {
+    sock: Arc<tokio::net::UdpSocket>,
+    wire: Arc<Wire>,
+}
+
+impl Drop for BadUdp {
+    fn drop(&mut self) {
+        self.wire.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Datagram for BadUdp {
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        Ok(SocketAddr::new(FAKE_IP, self.sock.local_addr()?.port()))
+    }
+
+    fn send_to<'a>(&'a self, data: &'a [u8], named: SocketAddr) -> BoxFut<'a, io::Result<usize>> {
+        Box::pin(async move {
+            let to = if named.ip() == FAKE_IP {
+                SocketAddr::new(REAL_IP, named.port())
+            } else {
+                named
+            };
+            match self.wire.fate(named) {
+                None => Ok(data.len()),
+                Some(d) if d.is_zero() => self.sock.send_to(data, to).await,
+                Some(d) => {
+                    let (sock, wire, bytes) = (self.sock.clone(), self.wire.clone(), data.to_vec());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(d).await;
+                        if !wire.black.load(Ordering::Relaxed) {
+                            let _ = sock.send_to(&bytes, to).await;
+                        }
+                    });
+                    Ok(data.len())
+                }
+            }
+        })
+    }
+
+    fn recv_from<'a>(&'a self, buf: &'a mut [u8]) -> BoxFut<'a, io::Result<(usize, SocketAddr)>> {
+        Box::pin(async move {
+            loop {
+                let (n, from) = self.sock.recv_from(buf).await?;
+                // A path that is black delivers nothing in either direction.
+                if !self.wire.black.load(Ordering::Relaxed) {
+                    let from = if from.ip() == REAL_IP {
+                        SocketAddr::new(FAKE_IP, from.port())
+                    } else {
+                        from
+                    };
+                    return Ok((n, from));
+                }
+            }
+        })
+    }
+}
+
+/// The system's sockets, except that datagram sockets sit on 127.0.0.1 and go through the wire.
+#[derive(Debug)]
+struct BadDialer {
+    wire: Arc<Wire>,
+}
+
+impl std::fmt::Debug for Wire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wire")
+    }
+}
+
+impl Dialer for BadDialer {
+    fn resolve<'a>(&'a self, host: &'a str) -> BoxFut<'a, io::Result<Vec<IpAddr>>> {
+        SystemDialer.resolve(host)
+    }
+
+    fn udp_socket(&self, _toward: IpAddr) -> BoxFut<'_, io::Result<Arc<dyn Datagram>>> {
+        Box::pin(async move {
+            let sock = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
+            self.wire.open.fetch_add(1, Ordering::SeqCst);
+            self.wire.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(BadUdp {
+                sock: Arc::new(sock),
+                wire: self.wire.clone(),
+            }) as Arc<dyn Datagram>)
+        })
+    }
+
+    fn tcp(&self, addr: SocketAddr) -> BoxFut<'_, io::Result<Box<dyn Stream>>> {
+        SystemDialer.tcp(addr)
+    }
+
+    fn tls<'a>(
+        &'a self,
+        host: &'a str,
+        io: Box<dyn Stream>,
+    ) -> BoxFut<'a, io::Result<Box<dyn Stream>>> {
+        SystemDialer.tls(host, io)
+    }
+}
+
+// ---- one side ----
+
+struct Side {
+    h: Harness,
+    wire: Arc<Wire>,
+    probe: Arc<Probe>,
+    /// The copy of the media program this side runs (its own file, so the process can be told
+    /// from the other side's).
+    exe: PathBuf,
+    account: String,
+    user: String,
+}
+
+/// The two sides of a test.
+struct Rig {
+    a: Side,
+    b: Side,
+    room: String,
+}
+
+fn media_exe() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("WHINCHAT_MEDIA_EXE") {
+        return Some(p.into());
+    }
+    // The test binary lies somewhere below `target/debug`, the program in it.
+    std::env::current_exe()
+        .ok()?
+        .ancestors()
+        .skip(1)
+        .take(6)
+        .map(|d| d.join("whinchat-media"))
+        .find(|p| p.is_file())
+}
+
+fn timeouts() -> Timeouts {
+    Timeouts {
+        ring: Duration::from_secs(120),
+        calling: Duration::from_secs(120),
+        connecting: Duration::from_secs(40),
+        reconnecting: Duration::from_secs(40),
+    }
+}
+
+fn open_rules() -> Egress {
+    Egress::new(
+        NetConf {
+            proxy: ProxyMode::Direct,
+            ..NetConf::default()
+        },
+        None,
+        Vec::new(),
+    )
+}
+
+/// A core of its own: its profile folder, its backend factory (the real Matrix backend), its media
+/// program, its devices and its pump with the bad network.
+fn start_side(name: &str, i: &Instance, user: &str, exe: &Path, seed: u64) -> Side {
+    let dir = temp_dir(name);
+    let own_exe = dir.join("media").join("whinchat-media");
+    std::fs::create_dir_all(own_exe.parent().unwrap()).unwrap();
+    std::fs::copy(exe, &own_exe).unwrap();
+    let matrix = Arc::new(TestFactory::new(dir.join("matrix"), Some(&i.ca)).unwrap());
+    let devices = Arc::new(SyntheticDevices::new());
+    let probe = devices.probe();
+    let wire = Wire::new(i.turn_port, seed);
+    let fake = FakeFactory::new(&[]);
+    let h = {
+        let (matrix, wire, run_exe) = (matrix.clone(), wire.clone(), own_exe.clone());
+        start_in(dir, &fake, move |config, _| {
+            config.factories = vec![matrix.clone()];
+            config.paths.profile_dir = Some(Arc::new(move |backend, profile| {
+                (backend == "matrix" && !profile.is_empty()).then(|| matrix.profile_file(profile))
+            }));
+            config.calls = CallsConfig {
+                media: MediaMode::Process(run_exe),
+                timeouts: timeouts(),
+                net: NetSetup {
+                    dialer: Some(Arc::new(BadDialer { wire })),
+                    egress: Some(open_rules()),
+                    gather: true,
+                    // Loopback is not a public address; the tests run on it.
+                    permissive: true,
+                },
+                devices: DevicesConfig { factory: devices },
+            };
+        })
+    };
+    Side {
+        h,
+        wire,
+        probe,
+        exe: own_exe,
+        account: String::new(),
+        user: user.to_string(),
+    }
+}
+
+async fn sign_in(side: &mut Side, i: &Instance) {
+    let (user, pw) = &i.users[&side.user];
+    side.h.send(Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: i.url.clone(),
+        user: user.clone(),
+        password: Password(pw.clone()),
+    });
+    let h = &side.h;
+    within(60, "sign-in", || {
+        let s = h.core.snapshot();
+        s.sign_in_state == "done" || s.sign_in_state == "failed"
+    })
+    .await;
+    let s = h.core.snapshot();
+    assert_eq!(s.sign_in_state, "done", "{}", s.error_text);
+    side.account = s.last_added_account;
+}
+
+async fn rig(name: &str, i: &Instance, hide_ip: bool) -> Option<Rig> {
+    let Some(exe) = media_exe() else {
+        assert!(!required(), "no whinchat-media below the test binary's folder");
+        eprintln!("skipped: no whinchat-media next to the test binary (cargo build -p whinchat-media)");
+        return None;
+    };
+    let room = i.room_of_two().await;
+    let seed = u64::try_from(std::process::id()).unwrap_or(1) << 20;
+    let mut a = start_side(&format!("{name}-a"), i, "alice", &exe, seed + 1);
+    let mut b = start_side(&format!("{name}-b"), i, "bob", &exe, seed + 2);
+    sign_in(&mut a, i).await;
+    sign_in(&mut b, i).await;
+    for s in [&a, &b] {
+        let (h, account, room) = (&s.h, s.account.clone(), room.clone());
+        within(60, "the room", || {
+            h.core
+                .conversation_rows()
+                .iter()
+                .any(|c| c.account_id == account && c.conv_id == room)
+        })
+        .await;
+        if hide_ip {
+            h.send(Command::SetCallsHideIp(true));
+        }
+    }
+    Some(Rig { a, b, room })
+}
+
+impl Side {
+    fn calls(&self, room: &str) -> Vec<CallRow> {
+        self.h
+            .core
+            .calls_view()
+            .calls
+            .into_iter()
+            .filter(|c| c.conversation == room)
+            .collect()
+    }
+
+    fn state(&self, room: &str) -> Option<CallState> {
+        self.calls(room).first().map(|c| c.state)
+    }
+
+    fn outcomes(&self, room: &str) -> Vec<LogOutcome> {
+        self.h
+            .core
+            .calls_view()
+            .log
+            .iter()
+            .filter(|l| l.conversation == room)
+            .map(|l| l.outcome)
+            .collect()
+    }
+
+    fn command(&self, c: CallCommand) {
+        self.h.send(Command::Call(c));
+    }
+
+    /// The pid of this side's media process, if it runs (its program is this side's own copy).
+    fn media_pid(&self) -> Option<u32> {
+        for e in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if std::fs::read_link(e.path().join("exe")).is_ok_and(|p| p == self.exe) {
+                return Some(pid);
+            }
+        }
+        None
+    }
+}
+
+impl Rig {
+    fn both(&self, f: impl Fn(&Wire)) {
+        f(&self.a.wire);
+        f(&self.b.wire);
+    }
+
+    /// `a` calls `b`; `b` accepts; both are `Active` (or the test fails).
+    async fn connect(&self) {
+        self.a.command(CallCommand::Start {
+            account: self.a.account.clone(),
+            conversation: self.room.clone(),
+            kind: CallKind::Audio,
+        });
+        within(30, "b rings", || self.b.state(&self.room) == Some(CallState::Ringing)).await;
+        let ring = self.b.calls(&self.room).remove(0);
+        assert_eq!(ring.direction, CallDirection::Incoming);
+        assert_eq!(ring.kind, CallKind::Audio);
+        // Nothing opened for a call that only rings.
+        assert!(!self.b.probe.any_open(), "no device before the answer");
+        self.b.command(CallCommand::Accept {
+            account: self.b.account.clone(),
+            call: ring.call,
+            kind: CallKind::Audio,
+        });
+        let started = Instant::now();
+        let end = started + Duration::from_secs(40);
+        while !(self.a.state(&self.room) == Some(CallState::Active)
+            && self.b.state(&self.room) == Some(CallState::Active))
+        {
+            assert!(Instant::now() < end, "timeout waiting for both sides to be active:\n{}", self.dump());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        eprintln!(
+            "connected {:?} after the answer; datagrams a: turn {} peer {}, b: turn {} peer {}",
+            started.elapsed(),
+            self.a.wire.to_turn.load(Ordering::Relaxed),
+            self.a.wire.to_peer.load(Ordering::Relaxed),
+            self.b.wire.to_turn.load(Ordering::Relaxed),
+            self.b.wire.to_peer.load(Ordering::Relaxed),
+        );
+    }
+
+    /// What `listener` hears while `secs` pass: the share of the energy that is the 440 Hz tone
+    /// (1.0 is a pure tone, 0 is silence or noise), the level, and the samples that came.
+    async fn hear(&self, listener: &Side, secs: f64) -> Heard {
+        let probe = &listener.probe;
+        let before = probe.written();
+        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+        let n = usize::try_from(probe.written() - before).unwrap();
+        let played = probe.played();
+        let take = n.min(played.len());
+        Heard::of(&played[played.len() - take..], secs)
+    }
+
+    /// Ends the call from `a` and checks that both sides end with a hangup and hold nothing.
+    async fn hang_up(&self) {
+        let call = self.a.calls(&self.room).remove(0);
+        self.a.command(CallCommand::Hangup {
+            account: self.a.account.clone(),
+            call: call.call,
+        });
+        within(30, "both calls are over", || {
+            self.a.calls(&self.room).is_empty() && self.b.calls(&self.room).is_empty()
+        })
+        .await;
+        for side in [&self.a, &self.b] {
+            assert_eq!(
+                side.outcomes(&self.room),
+                vec![LogOutcome::Ended(EndReason::Hangup)],
+                "{}",
+                side.user
+            );
+        }
+        self.assert_clean().await;
+    }
+
+    /// What the two sides know, for the message of a failed test.
+    fn dump(&self) -> String {
+        [&self.a, &self.b]
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}: calls {:?}, log {:?}, datagrams turn {} peer {} dropped {}, sockets open {}",
+                    s.user,
+                    s.calls(&self.room).iter().map(|c| (c.state, c.route)).collect::<Vec<_>>(),
+                    s.outcomes(&self.room),
+                    s.wire.to_turn.load(Ordering::Relaxed),
+                    s.wire.to_peer.load(Ordering::Relaxed),
+                    s.wire.dropped.load(Ordering::Relaxed),
+                    s.wire.open.load(Ordering::SeqCst),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// No device and no socket is left.
+    async fn assert_clean(&self) {
+        for side in [&self.a, &self.b] {
+            within(10, "devices and sockets are closed", || {
+                !side.probe.any_open() && side.wire.open.load(Ordering::SeqCst) == 0
+            })
+            .await;
+            for slot in [Slot::Microphone, Slot::Speaker, Slot::Camera, Slot::Screen] {
+                assert_eq!(side.probe.open_now(slot), 0, "{} {slot:?}", side.user);
+            }
+        }
+    }
+}
+
+// ---- the sound ----
+
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    /// Share of the energy that is the tone.
+    tone: f64,
+    /// Root mean square of the samples (the microphone's tone has about 7071).
+    rms: f64,
+    /// Samples that came, against samples a call of this length carries.
+    arrived: f64,
+}
+
+impl Heard {
+    fn of(x: &[i16], secs: f64) -> Self {
+        // The first 0.3 s of a window are skipped: what the jitter buffer still held from before.
+        let skip = (0.3 * 48_000.0) as usize;
+        let body = if x.len() > 2 * skip { &x[skip..] } else { x };
+        let n = body.len().max(1) as f64;
+        let energy: f64 = body.iter().map(|s| f64::from(*s).powi(2)).sum();
+        let w = 2.0 * std::f64::consts::PI * 440.0 / 48_000.0;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, s) in body.iter().enumerate() {
+            let (sin, cos) = (w * i as f64).sin_cos();
+            re += f64::from(*s) * cos;
+            im += f64::from(*s) * sin;
+        }
+        let tone = if energy > 0.0 {
+            2.0 * (re * re + im * im) / (n * energy)
+        } else {
+            0.0
+        };
+        Self {
+            tone,
+            rms: (energy / n).sqrt(),
+            arrived: x.len() as f64 / (secs * 48_000.0),
+        }
+    }
+}
+
+fn tone_of(side: &Side, signal: Signal) {
+    side.probe.set_signal(signal);
+}
+
+// ---- the tests ----
+
+/// The call log of the hub on stderr (`RUST_LOG`, default: warnings of the calls).
+fn logs() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "whinchat::calls=debug".into()),
+        )
+        .with_test_writer()
+        .try_init();
+}
+
+/// A tone from `a` to `b`, then from `b` to `a`. The side that sends none is silent, so the
+/// direction is proven: the listener of the silent side hears nothing but silence.
+async fn tone_both_ways(r: &Rig) -> [Heard; 4] {
+    tone_of(&r.a, Signal::Tone);
+    tone_of(&r.b, Signal::Silence);
+    let (ab, a_silent) = tokio::join!(r.hear(&r.b, 4.0), r.hear(&r.a, 4.0));
+    eprintln!("a to b: {ab:?}; a hears meanwhile: {a_silent:?}");
+    tone_of(&r.a, Signal::Silence);
+    tone_of(&r.b, Signal::Tone);
+    // The change of direction needs a moment to arrive; the window skips the start anyway.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let (ba, b_silent) = tokio::join!(r.hear(&r.a, 4.0), r.hear(&r.b, 4.0));
+    eprintln!("b to a: {ba:?}; b hears meanwhile: {b_silent:?}");
+    [ab, ba, a_silent, b_silent]
+}
+
+fn assert_tones(h: &[Heard; 4]) {
+    for (what, h) in [("a to b", h[0]), ("b to a", h[1])] {
+        assert!(h.tone > 0.9, "{what}: tone share {h:?}");
+        assert!(h.rms > 3000.0, "{what}: level {h:?}");
+        assert!(h.arrived > 0.8, "{what}: arrived {h:?}");
+    }
+    for (what, h) in [("a hears while only a talks", h[2]), ("b hears while only b talks", h[3])] {
+        assert!(h.rms < 300.0, "{what}: nothing but silence expected {h:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_matrix_call_carries_a_tone_both_ways_over_a_direct_route() {
+    let i = instance!();
+    logs();
+    let Some(r) = rig("e2e-direct", &i, false).await else {
+        return;
+    };
+    r.connect().await;
+    let rows = (r.a.calls(&r.room).remove(0), r.b.calls(&r.room).remove(0));
+    assert_eq!(rows.0.direction, CallDirection::Outgoing);
+    assert_eq!(rows.1.direction, CallDirection::Incoming);
+    assert_tones(&tone_both_ways(&r).await);
+    // Both ends really are direct (the media process's own report), the peer is reached without
+    // the relay, and the TURN server of the homeserver was used (allocations are datagrams to it).
+    for side in [&r.a, &r.b] {
+        let row = side.calls(&r.room).remove(0);
+        assert_eq!(row.route, CallRoute::Direct, "{}", side.user);
+        assert!(!row.hide_ip);
+        assert!(row.security == whinchat_protocol::CallSecurity::TransportOnly);
+        assert!(side.wire.to_peer.load(Ordering::Relaxed) > 200, "{}", side.user);
+        assert!(side.wire.to_turn.load(Ordering::Relaxed) > 0, "{}: no TURN request", side.user);
+    }
+    r.hang_up().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn with_hide_my_address_all_media_goes_through_the_relay() {
+    let i = instance!();
+    let Some(r) = rig("e2e-hidden", &i, true).await else {
+        return;
+    };
+    r.connect().await;
+    assert_tones(&tone_both_ways(&r).await);
+    for side in [&r.a, &r.b] {
+        let row = side.calls(&r.room).remove(0);
+        assert!(row.hide_ip, "{}", side.user);
+        assert_eq!(row.route, CallRoute::Relayed, "{}", side.user);
+        assert!(!row.direct_path);
+        // Not a single datagram left for anything but the TURN server, and the media flowed
+        // through it: this device's address never reached the peer.
+        assert_eq!(side.wire.to_peer.load(Ordering::Relaxed), 0, "{}", side.user);
+        assert!(side.wire.to_turn.load(Ordering::Relaxed) > 400, "{}", side.user);
+    }
+    r.hang_up().await;
+}
+
+/// Measures the tone at `b` for a window and prints it with the number of datagrams dropped.
+async fn window(r: &Rig, what: &str, secs: f64) -> Heard {
+    let dropped = |r: &Rig| {
+        r.a.wire.dropped.load(Ordering::Relaxed) + r.b.wire.dropped.load(Ordering::Relaxed)
+    };
+    let before = dropped(r);
+    let h = r.hear(&r.b, secs).await;
+    eprintln!("{what}: {h:?}, dropped on purpose: {}", dropped(r) - before);
+    h
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_call_survives_loss_reordering_and_a_short_blackhole() {
+    let i = instance!();
+    let Some(r) = rig("e2e-bad", &i, false).await else {
+        return;
+    };
+    r.connect().await;
+    tone_of(&r.a, Signal::Tone);
+    tone_of(&r.b, Signal::Silence);
+    let clean = window(&r, "clean", 4.0).await;
+    assert!(clean.tone > 0.9 && clean.arrived > 0.8, "{clean:?}");
+
+    r.both(|w| w.loss.store(50, Ordering::Relaxed));
+    let five = window(&r, "5 % loss", 8.0).await;
+    r.both(|w| w.loss.store(200, Ordering::Relaxed));
+    let twenty = window(&r, "20 % loss", 8.0).await;
+    r.both(|w| w.loss.store(0, Ordering::Relaxed));
+    r.both(|w| w.reorder.store(300, Ordering::Relaxed));
+    let reordered = window(&r, "30 % of the datagrams held back 30 to 90 ms", 8.0).await;
+    r.both(|w| w.reorder.store(0, Ordering::Relaxed));
+    r.both(|w| w.delay_ms.store(120, Ordering::Relaxed));
+    let delayed = window(&r, "120 ms delay each way", 6.0).await;
+    r.both(|w| w.delay_ms.store(0, Ordering::Relaxed));
+
+    // A blackhole of three seconds: nothing arrives, then the call is as before.
+    r.both(|w| w.black.store(true, Ordering::Relaxed));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let states: Vec<_> = [&r.a, &r.b].iter().map(|s| s.state(&r.room)).collect();
+    r.both(|w| w.black.store(false, Ordering::Relaxed));
+    eprintln!("states at the end of the 3 s blackhole: {states:?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let healed = window(&r, "after the 3 s blackhole", 6.0).await;
+    assert_eq!(r.a.state(&r.room), Some(CallState::Active));
+    assert_eq!(r.b.state(&r.room), Some(CallState::Active));
+
+    assert!(five.tone > 0.85 && five.arrived > 0.7, "{five:?}");
+    assert!(twenty.tone > 0.6 && twenty.arrived > 0.5, "{twenty:?}");
+    assert!(reordered.tone > 0.85 && reordered.arrived > 0.7, "{reordered:?}");
+    assert!(delayed.tone > 0.9 && delayed.arrived > 0.7, "{delayed:?}");
+    assert!(healed.tone > 0.9 && healed.arrived > 0.8, "{healed:?}");
+    r.hang_up().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_blackhole_of_twenty_seconds_is_reconnecting_and_then_heals_or_ends() {
+    let i = instance!();
+    let Some(r) = rig("e2e-black20", &i, false).await else {
+        return;
+    };
+    r.connect().await;
+    tone_of(&r.a, Signal::Tone);
+    tone_of(&r.b, Signal::Silence);
+    r.both(|w| w.black.store(true, Ordering::Relaxed));
+    let start = Instant::now();
+    let mut seen: Vec<(u64, Option<CallState>, Option<CallState>)> = Vec::new();
+    let mut last = (None, None);
+    while start.elapsed() < Duration::from_secs(20) {
+        let now = (r.a.state(&r.room), r.b.state(&r.room));
+        if now != last {
+            seen.push((start.elapsed().as_secs(), now.0, now.1));
+            last = now;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    r.both(|w| w.black.store(false, Ordering::Relaxed));
+    eprintln!("during the 20 s blackhole (second, a, b): {seen:?}");
+    // Then up to 60 s for the call to settle: back to Active with the tone, or over.
+    let settle = Instant::now();
+    let mut after: Vec<(u64, Option<CallState>, Option<CallState>)> = Vec::new();
+    let mut last = (None, None);
+    loop {
+        let now = (r.a.state(&r.room), r.b.state(&r.room));
+        if now != last {
+            after.push((settle.elapsed().as_secs(), now.0, now.1));
+            last = now;
+        }
+        let both_active = now == (Some(CallState::Active), Some(CallState::Active));
+        let over = now.0.is_none() && now.1.is_none();
+        if both_active || over || settle.elapsed() > Duration::from_secs(60) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("after the blackhole (second, a, b): {after:?}");
+    assert!(
+        seen.iter()
+            .any(|(_, a, b)| *a == Some(CallState::Reconnecting) || *b == Some(CallState::Reconnecting)),
+        "a path that is dead for 20 s shows as reconnecting: {seen:?}"
+    );
+    let healed = r.a.state(&r.room) == Some(CallState::Active)
+        && r.b.state(&r.room) == Some(CallState::Active);
+    if healed {
+        let h = window(&r, "after the 20 s blackhole", 6.0).await;
+        eprintln!("RESULT: the call healed by itself: {h:?}");
+        assert!(h.tone > 0.8, "{h:?}");
+        r.hang_up().await;
+    } else {
+        eprintln!(
+            "RESULT: the call did not heal: a {:?} b {:?}; log a {:?} b {:?}",
+            r.a.state(&r.room),
+            r.b.state(&r.room),
+            r.a.outcomes(&r.room),
+            r.b.outcomes(&r.room)
+        );
+        // Whatever it is, it is not a hang: both sides are over, with a reason, devices closed.
+        assert!(r.a.calls(&r.room).is_empty() && r.b.calls(&r.room).is_empty());
+        r.assert_clean().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_killed_media_process_ends_the_call_with_a_reason_and_leaks_nothing() {
+    let i = instance!();
+    let Some(r) = rig("e2e-kill", &i, false).await else {
+        return;
+    };
+    r.connect().await;
+    let pid = r.a.media_pid().expect("a's media process runs");
+    // It is the sandboxed program: seccomp in filter mode and no new privileges.
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    eprintln!(
+        "media process {pid}: {}",
+        status
+            .lines()
+            .filter(|l| l.starts_with("Seccomp:") || l.starts_with("NoNewPrivs:"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(status.contains("Seccomp:\t2"), "{status}");
+    assert!(status.contains("NoNewPrivs:\t1"));
+    assert!(r.a.probe.open_now(Slot::Microphone) == 1 && r.a.probe.open_now(Slot::Speaker) == 1);
+
+    let killed = Instant::now();
+    let ok = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    within(20, "a's call is over", || r.a.calls(&r.room).is_empty()).await;
+    eprintln!("a's call ended {:?} after the kill", killed.elapsed());
+    assert_eq!(
+        r.a.outcomes(&r.room),
+        vec![LogOutcome::Ended(EndReason::Failed(CallError::Media))]
+    );
+    within(30, "b's call is over", || r.b.calls(&r.room).is_empty()).await;
+    eprintln!("b's call ended {:?} after the kill: {:?}", killed.elapsed(), r.b.outcomes(&r.room));
+    assert_eq!(r.b.outcomes(&r.room), vec![LogOutcome::Ended(EndReason::Hangup)]);
+    r.assert_clean().await;
+    assert!(r.a.media_pid().is_none() || r.a.media_pid() != Some(pid));
+
+    // The next call works: a new media process is started for it.
+    r.connect().await;
+    assert_ne!(r.a.media_pid(), Some(pid));
+    tone_of(&r.a, Signal::Tone);
+    tone_of(&r.b, Signal::Silence);
+    let h = window(&r, "the call after the kill", 4.0).await;
+    assert!(h.tone > 0.9 && h.arrived > 0.8, "{h:?}");
+    let call = r.a.calls(&r.room).remove(0);
+    r.a.command(CallCommand::Hangup {
+        account: r.a.account.clone(),
+        call: call.call,
+    });
+    within(30, "the second call is over", || {
+        r.a.calls(&r.room).is_empty() && r.b.calls(&r.room).is_empty()
+    })
+    .await;
+    r.assert_clean().await;
+}

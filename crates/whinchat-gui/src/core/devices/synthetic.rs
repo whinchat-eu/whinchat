@@ -36,6 +36,8 @@ pub struct Probe {
     fail_open: Mutex<[Option<DeviceError>; 4]>,
     broken: Mutex<[Option<DeviceError>; 4]>,
     played: Mutex<Vec<i16>>,
+    /// Every sample the speaker was ever given (`played` keeps only the last ten seconds).
+    written: AtomicU64,
     signal: Mutex<Option<Signal>>,
 }
 
@@ -85,6 +87,13 @@ impl Probe {
     #[must_use]
     pub fn played(&self) -> Vec<i16> {
         lock(&self.played).clone()
+    }
+
+    /// How many samples the speaker was given in all.
+    #[cfg(test)]
+    #[must_use]
+    pub fn written(&self) -> u64 {
+        self.written.load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -200,6 +209,9 @@ impl AudioPlayback for Speaker {
             return;
         }
         let mut played = lock(&self.probe.played);
+        self.probe
+            .written
+            .fetch_add(pcm.len() as u64, Ordering::SeqCst);
         played.extend_from_slice(pcm);
         let cap = 480_000;
         if played.len() > cap {
