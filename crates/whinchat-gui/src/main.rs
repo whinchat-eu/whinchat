@@ -559,6 +559,8 @@ fn main() {
                         factory: bridge::devices::qt_factory(),
                     }
                 },
+                // A changed network restarts ICE at once (a real run only: the demo has none).
+                net_watch: (!options.demo).then(core::netwatch::system),
                 ..core::calls::CallsConfig::default()
             },
         },

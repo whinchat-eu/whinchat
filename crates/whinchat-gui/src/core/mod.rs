@@ -43,6 +43,7 @@ pub mod markdown;
 pub mod media;
 pub mod mention;
 pub mod netconf;
+pub mod netwatch;
 pub mod notify;
 pub mod options;
 pub mod perfmark;

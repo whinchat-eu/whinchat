@@ -4,6 +4,7 @@
 # through a throw-away local Synapse and a local coturn.
 #   sh scripts/call-integration.sh [extra test arguments, e.g. --nocapture]
 #   CALL_FILTER=<test name part> sh scripts/call-integration.sh   (one test)
+#   CALL_PREFIX=<name> sh scripts/call-integration.sh   (container names of their own, for runs side by side)
 #   CALL_TALK=1 sh scripts/call-integration.sh   (also the Talk call: Nextcloud and the Talk
 #                                                  app from the app store, a few minutes more)
 # Starts coturn and Synapse (both on 127.0.0.1, random ports, a random shared secret per run),
@@ -22,7 +23,7 @@ export ISOLATE_PODMAN=1
 CONTAINER=${CONTAINER:-podman}
 COTURN_IMAGE=${COTURN_IMAGE:-docker.io/coturn/coturn}
 STATE_DIR=${CALL_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/call-instance}
-PREFIX=whinchat-call-test
+PREFIX=${CALL_PREFIX:-whinchat-call-test}
 NAME=$PREFIX-turn-$$
 
 die() { echo "error: $*" >&2; exit 1; }

@@ -129,6 +129,12 @@ enum Work {
     Wipe,
     /// Time to ask the media process for its counters.
     StatsTick,
+    /// The local network changed or the device woke up (`core::netwatch`).
+    NetChanged(crate::core::netwatch::Change),
+    /// A burst of network changes is over: only valid while it is still burst `token`.
+    NetSettled {
+        token: u64,
+    },
 }
 
 /// What the actor loop picked up.
@@ -176,6 +182,10 @@ struct Actor {
     next_epoch: u64,
     /// Set while a ticker task runs for the devices; cleared to stop it.
     ticker: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Set while a call has media: only then does the network watcher look.
+    net_live: Arc<std::sync::atomic::AtomicBool>,
+    /// The burst of network changes that waits to settle, and when it began.
+    net_burst: Option<(u64, std::time::Instant)>,
 }
 
 impl Inner {
@@ -203,7 +213,16 @@ impl Inner {
             epochs: HashMap::new(),
             next_epoch: 1,
             ticker: None,
+            net_live: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            net_burst: None,
         };
+        if let Some(watch) = &self.calls.cfg.net_watch {
+            let tx = self.calls.tx.clone();
+            watch.start(
+                actor.net_live.clone(),
+                Box::new(move |change| tx.send(Work::NetChanged(change)).is_ok()),
+            );
+        }
         let ticks = self.calls.tx.clone();
         self.spawn(async move {
             loop {
@@ -371,6 +390,8 @@ impl Actor {
     async fn handle(&mut self, inner: &Arc<Inner>, work: Work) {
         self.dispatch(inner, work).await;
         self.sync_devices(inner).await;
+        self.net_live
+            .store(!self.routes.is_empty(), Ordering::SeqCst);
     }
 
     async fn dispatch(&mut self, inner: &Arc<Inner>, work: Work) {
@@ -386,6 +407,13 @@ impl Actor {
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
             Work::Media(event) => self.media_event(inner, event).await,
             Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
+            Work::NetChanged(change) => self.net_changed(change),
+            Work::NetSettled { token } => {
+                if self.net_burst.is_some_and(|(t, _)| t == token) {
+                    self.net_burst = None;
+                    self.restart_all(inner).await;
+                }
+            }
             Work::MediaGone => {
                 self.media = None;
                 self.pump.close_all();
@@ -1113,17 +1141,9 @@ impl Actor {
     fn note_route(&mut self, session: SessionId, state: MediaState) {
         match state {
             MediaState::Disconnected => {
-                if self.ice_down.contains_key(&session) {
-                    return;
+                if !self.ice_down.contains_key(&session) {
+                    self.arm_ice_timer(session);
                 }
-                let token = self.next_epoch;
-                self.next_epoch += 1;
-                self.ice_down.insert(session, (token, false));
-                let (tx, after) = (self.tx.clone(), self.cfg.timeouts.ice_restart);
-                tokio::spawn(async move {
-                    tokio::time::sleep(after).await;
-                    let _ = tx.send(Work::IceTimer { session, token });
-                });
             }
             MediaState::Connected | MediaState::Failed | MediaState::Closed => {
                 self.ice_down.remove(&session);
@@ -1132,36 +1152,94 @@ impl Actor {
         }
     }
 
+    /// Starts (or starts again) the outage clock of a session that has no route.
+    fn arm_ice_timer(&mut self, session: SessionId) {
+        let token = self.next_epoch;
+        self.next_epoch += 1;
+        self.ice_down.insert(session, (token, false));
+        let (tx, after) = (self.tx.clone(), self.cfg.timeouts.ice_restart);
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let _ = tx.send(Work::IceTimer { session, token });
+        });
+    }
+
+    /// A change of the local network: the restart waits until a burst of them is over.
+    fn net_changed(&mut self, change: crate::core::netwatch::Change) {
+        let Some(watch) = self.cfg.net_watch.clone() else {
+            return;
+        };
+        tracing::debug!(target: "whinchat::calls", ?change, "local network changed");
+        let token = self.next_epoch;
+        self.next_epoch += 1;
+        let now = std::time::Instant::now();
+        let first = self.net_burst.map_or(now, |(_, first)| first);
+        self.net_burst = Some((token, first));
+        let wait = crate::core::netwatch::settle_wait(first, now, watch.settle());
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let _ = tx.send(Work::NetSettled { token });
+        });
+    }
+
+    /// After a change of the local network every session whose side offers restarts ICE now:
+    /// its old routes may be gone, and waiting for the outage timer would cost seconds of
+    /// silence. A session that still has no route gets a fresh outage clock, so a restart on a
+    /// network that was not ready yet is tried once more after the ICE timeout.
+    async fn restart_all(&mut self, inner: &Arc<Inner>) {
+        let mut sessions: Vec<SessionId> = self.back.keys().copied().collect();
+        sessions.sort_unstable_by_key(|s| s.0);
+        for session in sessions {
+            if self.restart(inner, session).await {
+                tracing::info!(target: "whinchat::calls", "ICE restart after a change of the local network");
+                if self.ice_down.contains_key(&session) {
+                    self.arm_ice_timer(session);
+                }
+            }
+        }
+    }
+
     /// The route of a session stayed lost for the ICE timeout: the side that offers asks the
-    /// engine for a restart, once per outage. The pump closes its old allocations first and
-    /// gathers again under the rules of the session. When the backend cannot carry a new offer
-    /// nothing is asked: the reconnect timer of the call ends it.
+    /// engine for a restart, once per outage.
     async fn ice_timer(&mut self, inner: &Arc<Inner>, session: SessionId, token: u64) {
         match self.ice_down.get_mut(&session) {
             Some((t, done)) if *t == token && !*done => *done = true,
             _ => return,
         }
+        self.restart(inner, session).await;
+    }
+
+    /// Asks the engine for an ICE restart of a session, if this side offers, the call lives,
+    /// no restart waits for its offer yet and the backend can carry a new offer. The pump closes
+    /// its old allocations first and gathers again under the rules of the session. When the
+    /// backend cannot carry a new offer nothing is asked: the reconnect timer of the call ends
+    /// it. Whether the restart was asked for.
+    async fn restart(&mut self, inner: &Arc<Inner>, session: SessionId) -> bool {
+        if self.restarting.contains(&session) {
+            return false;
+        }
         let Some(((key, call), slot)) = self.back.get(&session).cloned() else {
-            return;
+            return false;
         };
         let ck = (key.clone(), call.clone());
         let Some((direction, state)) = lock(&inner.calls.book)
             .get(&key, &call)
             .map(|r| (r.info.direction, r.state))
         else {
-            return;
+            return false;
         };
         if !matches!(state, CallState::Active | CallState::Reconnecting)
             || !self.we_offer(&ck, &slot, direction)
         {
-            return;
+            return false;
         }
         if !inner
             .read(|s| s.caps_of(&key))
             .is_some_and(|c| c.call_reoffer)
         {
             tracing::info!(target: "whinchat::calls", "no ICE restart: the backend cannot carry a new offer");
-            return;
+            return false;
         }
         for socket in self.pump.regather(session) {
             self.send_media(MediaCommand::NetClosed { session, socket })
@@ -1169,6 +1247,7 @@ impl Actor {
         }
         self.restarting.insert(session);
         self.send_media(MediaCommand::RestartIce { session }).await;
+        true
     }
 
     async fn media_event(&mut self, inner: &Arc<Inner>, event: MediaEvent) {

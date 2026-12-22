@@ -39,6 +39,7 @@ async fn up(name: &str, media: MediaMode) -> (Harness, Arc<Fake>, Arc<SyntheticD
             timeouts: slow(),
             devices: DevicesConfig { factory: d },
             net: crate::core::hub::calls_net::NetSetup::default(),
+            net_watch: None,
         };
     });
     h.ready(&["p1"]).await;

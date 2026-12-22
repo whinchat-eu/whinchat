@@ -136,6 +136,9 @@ it becomes a missed call; the rail badge counts it silently.
   is told; a call that still rings is left alone.
 * **The panic lock and the lock screen end every running call** and release the devices before
   the window is covered. A locked program shows no call content: no name, no conversation.
+* While a call runs, the program looks at this device's address and route tables once a second
+  (`/proc`, nothing else) to notice another network or a wake-up from standby, so that the call
+  finds a new route at once. Nothing of it is kept, logged or sent.
 * There is **no recording**, and none is planned. There is no setting for it.
 * `require_proxy` and `deny_hosts` apply to calls too. When a call would have to leave the
   allowed way (a direct UDP path past a proxy, a host on the deny list), the call is **blocked**
