@@ -103,15 +103,15 @@ SettingsPage {
         }
     }
 
+    MlsSettings {
+        Layout.fillWidth: true
+    }
     Txt {
         text: App.tr("pgp-experimental", App.revision)
         color: Theme.warn
         font.bold: true
         Layout.fillWidth: true
         Accessible.role: Accessible.AlertMessage
-    }
-    MlsSettings {
-        Layout.fillWidth: true
     }
     Txt {
         text: App.tr("pgp-intro", App.revision)

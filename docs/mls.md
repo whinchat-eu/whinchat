@@ -226,3 +226,6 @@ makes it *Broken* instead of plain text). `"forbidden"` wins over `"required"`. 
   and rollback; a round trip through the Talk and Mattermost mock backends.
 - Fuzz target `mls_wire` (`docs/fuzzing.md`): any text as a wire message, and any bytes as MLS
   message and invitation fed into a session.
+- Demo picture: `WHINCHAT_DEMO_MLS=1 whinchat --demo --chat 0:c1` gives the first one-to-one demo
+  chat an active session with an in-process second client, once its history has come, and two
+  encrypted messages from it.

@@ -421,6 +421,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
+
 - Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
 
 - Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or

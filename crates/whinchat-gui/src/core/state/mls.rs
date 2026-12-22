@@ -18,6 +18,12 @@ impl State {
         self.mls = Some(mls);
     }
 
+    /// The demo (`WHINCHAT_DEMO_MLS`): a conversation is open and its history has come, so the
+    /// demo's encrypted messages are not replaced by the history that loads after them.
+    pub fn mls_demo_ready(&self) -> bool {
+        self.selected.is_some() && !self.messages.is_empty()
+    }
+
     /// The row of a wire message: its plaintext or a line about the session, and the badge.
     pub(super) fn mls_shown(&self, conv: &str, m: &Msg) -> Option<(Option<Msg>, String)> {
         let body = self.mls.as_ref()?.row(conv, &m.text, m.from_me)?;

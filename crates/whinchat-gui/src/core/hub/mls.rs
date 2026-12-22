@@ -111,6 +111,11 @@ impl super::Core {
         }
     }
 
+    /// Demo only: whether the open conversation's history has come (`State::mls_demo_ready`).
+    pub fn mls_demo_ready(&self) -> bool {
+        self.inner.read(State::mls_demo_ready)
+    }
+
     /// Demo only (`WHINCHAT_DEMO_MLS=1 whinchat --demo`): the first one-to-one demo chat gets an
     /// active session with an in-process second client, and two messages from it.
     pub fn mls_seed_demo(&self) {

@@ -574,7 +574,13 @@ fn main() {
     if options.demo && env("WHINCHAT_DEMO_MLS").is_some() {
         let core = core.clone();
         rt.spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            // Waits for the open conversation's history, at most ten seconds.
+            for _ in 0..100 {
+                if core.mls_demo_ready() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
             core.mls_seed_demo();
         });
     }
