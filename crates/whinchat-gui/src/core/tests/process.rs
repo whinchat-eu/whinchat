@@ -304,7 +304,7 @@ fn fast(backoff_ms: u64, max_restarts: u32) -> SupervisorConfig {
 struct Pro {
     core: Arc<Core>,
     factory: Arc<ProcessBackendFactory>,
-    dir: PathBuf,
+    dir: crate::core::settings::TempDir,
 }
 
 impl Pro {

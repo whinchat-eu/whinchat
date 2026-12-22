@@ -122,7 +122,8 @@ mod tests {
 
     #[test]
     fn the_root_itself_parent_references_and_relative_paths_are_refused() {
-        let root = temp_dir("wipe-special");
+        let tmp = temp_dir("wipe-special");
+        let root = tmp.to_path_buf();
         let r = std::slice::from_ref(&root);
         assert!(remove_all(r, std::slice::from_ref(&root)).is_err());
         assert!(remove_all(r, &[root.join("..").join("x")]).is_err());

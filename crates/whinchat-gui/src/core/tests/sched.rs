@@ -486,7 +486,10 @@ async fn a_send_that_was_under_way_at_a_crash_is_asked_about_never_repeated() {
     drop(h);
     // What a crash in the middle of a send leaves: the item in the state `sending`.
     {
-        let store = Scheduled::open(Some(dir.clone()), Some(keys.clone() as Arc<dyn KeyStore>));
+        let store = Scheduled::open(
+            Some(dir.to_path_buf()),
+            Some(keys.clone() as Arc<dyn KeyStore>),
+        );
         let item = |id: &str, progress: u32| Item {
             id: id.into(),
             account: ACCT.into(),

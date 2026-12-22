@@ -524,11 +524,8 @@ mod tests {
     use super::super::cache::MemoryKeyStore;
     use super::*;
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("whinchat-vault-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn dir(name: &str) -> crate::core::settings::TempDir {
+        crate::core::settings::temp_dir(&format!("vault-{name}"))
     }
 
     fn draft(text: &str) -> Draft {

@@ -5,11 +5,8 @@ use std::sync::atomic::Ordering;
 use super::super::cache::MemoryKeyStore;
 use super::*;
 
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("whinchat-sched-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn dir(name: &str) -> crate::core::settings::TempDir {
+    crate::core::settings::temp_dir(&format!("sched-{name}"))
 }
 
 fn item(text: &str, due: i64) -> Item {
@@ -637,7 +634,7 @@ fn a_rotation_that_cannot_store_its_key_changes_nothing() {
 /// The state a crash leaves, built from a finished rotation: the files as they were before
 /// (`old_*`) or as they are after.
 struct Crash {
-    d: PathBuf,
+    d: crate::core::settings::TempDir,
     keys: Arc<MemoryKeyStore>,
     f: FileRef,
     plain: Vec<u8>,

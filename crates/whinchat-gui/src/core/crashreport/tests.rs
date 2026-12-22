@@ -8,7 +8,7 @@ use super::*;
 struct Fixture {
     service: Arc<CrashService>,
     uploader: Arc<FakeUploader>,
-    dir: std::path::PathBuf,
+    dir: crate::core::settings::TempDir,
     _rt: tokio::runtime::Runtime,
 }
 

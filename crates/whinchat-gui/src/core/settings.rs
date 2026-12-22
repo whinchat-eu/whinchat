@@ -222,12 +222,48 @@ impl Settings {
     }
 }
 
+/// A fresh, empty test folder `whinchat-gui-test-<pid>-<name>` in the temp folder. It is
+/// removed with what is in it when the last clone is dropped, also when the test fails, and
+/// once more when the test process exits.
 #[cfg(test)]
-pub fn temp_dir(name: &str) -> std::path::PathBuf {
+pub fn temp_dir(name: &str) -> TempDir {
     let d = std::env::temp_dir().join(format!("whinchat-gui-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    // A background write of a core that outlives its test can make the folder again.
+    whinchat_protocol::paths::remove_at_exit(d.clone());
+    TempDir(std::sync::Arc::new(TempDirOwner(d)))
+}
+
+/// See [`temp_dir`]; clones share the folder (a restarted core keeps the files of the first).
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub struct TempDir(std::sync::Arc<TempDirOwner>);
+
+#[cfg(test)]
+#[derive(Debug)]
+pub struct TempDirOwner(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for TempDirOwner {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TempDir {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &Self::Target {
+        &self.0.0
+    }
+}
+
+#[cfg(test)]
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0.0
+    }
 }
 
 #[cfg(test)]

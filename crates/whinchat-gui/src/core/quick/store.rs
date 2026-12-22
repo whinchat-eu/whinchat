@@ -456,11 +456,8 @@ mod tests {
     use super::*;
     use crate::core::cache::{KeyStoreError, MemoryKeyStore};
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("whinchat-quick-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn dir(name: &str) -> crate::core::settings::TempDir {
+        crate::core::settings::temp_dir(&format!("quick-{name}"))
     }
 
     fn put(s: &QuickStore, name: &str) {
