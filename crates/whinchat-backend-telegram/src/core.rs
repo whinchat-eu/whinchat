@@ -30,6 +30,7 @@ use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
 mod attachments;
+mod calls;
 mod pins;
 mod polls;
 #[cfg(test)]
@@ -194,6 +195,8 @@ struct State {
     held: Option<AuthState>,
     /// The chat and message of the polls seen, by TDLib's poll id (bounded).
     polls: HashMap<i64, (i64, i64)>,
+    /// The calls that were shown as a hint (see `calls.rs`).
+    calls: calls::Seen,
 }
 
 /// One account.
@@ -560,12 +563,32 @@ impl Core {
                 };
                 Self::emit(&mut st, &event);
             }
+            // A call is only a hint: this program takes no part in Telegram calls (nothing of
+            // TDLib's call API is used).
+            "updateNewCall" | "updateCall" => {
+                let mut st = self.st();
+                let names = st.users.clone();
+                let name = |u: i64| names.get(&u).cloned().unwrap_or_default();
+                if let Some(n) = calls::from_update(v, &mut st.calls, &name) {
+                    Self::emit(
+                        &mut st,
+                        &Event::Call(whinchat_protocol::CallEvent::Notice(n)),
+                    );
+                }
+            }
             "updateNewMessage" => {
                 // A message that is still being sent shows up when it is sent.
                 if !v["message"]["sending_state"].is_null() {
                     return;
                 }
                 let mut st = self.st();
+                let name = |u: i64| st.users.get(&u).cloned().unwrap_or_default();
+                if let Some(n) = calls::from_message(&v["message"], &name) {
+                    Self::emit(
+                        &mut st,
+                        &Event::Call(whinchat_protocol::CallEvent::Notice(n)),
+                    );
+                }
                 if let Some(m) = Self::convert(&mut st, &v["message"]) {
                     Self::emit(&mut st, &Event::Message(m));
                 }
