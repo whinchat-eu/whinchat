@@ -326,7 +326,16 @@ Item {
             interval = ms
             restart()
         }
-        onTriggered: if (action) action()
+        onTriggered: hook.step(action)
+    }
+    // A delayed step of a view. The picture or report is taken a full `save` interval after the
+    // last step, not at a fixed time after the view opened: a stalled event loop (a loaded
+    // machine) ran the steps late and the report came before them.
+    function step(fn) {
+        if (fn)
+            fn()
+        if (save.running)
+            save.restart()
     }
     // Runs `fn` after `ms` (one at a time: the views need one such step).
     Timer {
@@ -337,7 +346,7 @@ Item {
             interval = ms
             restart()
         }
-        onTriggered: if (action) action()
+        onTriggered: hook.step(action)
     }
     UiReport {
         id: reporter
