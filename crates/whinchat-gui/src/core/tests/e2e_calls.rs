@@ -524,7 +524,7 @@ async fn rig(name: &str, i: &Instance, hide_ip: bool) -> Option<Rig> {
         return None;
     };
     let room = i.room_of_two().await;
-    let seed = u64::try_from(std::process::id()).unwrap_or(1) << 20;
+    let seed = u64::from(std::process::id()) << 20;
     let mut a = matrix_side(&format!("{name}-a"), i, "alice", &exe, seed + 1);
     let mut b = matrix_side(&format!("{name}-b"), i, "bob", &exe, seed + 2);
     sign_in(&mut a, i).await;
@@ -820,7 +820,7 @@ async fn a_matrix_call_carries_a_tone_both_ways_over_a_direct_route() {
         let row = side.calls(&r.room).remove(0);
         assert_eq!(row.route, CallRoute::Direct, "{}", side.user);
         assert!(!row.hide_ip);
-        assert!(row.security == whinchat_protocol::CallSecurity::TransportOnly);
+        assert_eq!(row.security, whinchat_protocol::CallSecurity::TransportOnly);
         assert!(
             side.wire.to_peer.load(Ordering::Relaxed) > 200,
             "{}",
@@ -1096,7 +1096,7 @@ async fn talk_rig(name: &str, ti: &super::talk::Instance) -> Option<Rig> {
         );
         return None;
     };
-    let seed = u64::try_from(std::process::id()).unwrap_or(1) << 20;
+    let seed = u64::from(std::process::id()) << 20;
     let ca = ti.ca.clone();
     let make = |n: &str, user: &str, seed: u64| {
         let ca = ca.clone();
