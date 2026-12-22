@@ -3,6 +3,9 @@
 # all files define the same keys; fr must say it is machine translated. Keys of the core (core.ftl) are skipped.
 cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
+# A key defined twice in one file: the later one silently wins and the earlier text is dead.
+dup=$(for f in locales/*/*.ftl; do grep -oE '^[a-z0-9-]+ =' "$f" | sort | uniq -d | sed "s|^|$f: |"; done)
+[ -z "$dup" ] || { echo "keys defined twice:"; echo "$dup"; exit 1; }
 # Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries);
 # a literal ending in "-" is a prefix of a run-time key and is listed in `family` below.
 {

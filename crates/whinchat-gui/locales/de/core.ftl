@@ -17,7 +17,6 @@ error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde au
 error-stepwise-invalid-input = Diese Eingabe wurde nicht angenommen. Prüfe sie und versuche es noch einmal.
 error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
 error-account-exists = Dieses Konto ist schon hinzugefügt.
-error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Prüfe, ob Platz frei ist und der Ordner beschreibbar ist; die Änderungen bleiben, bis du Whinchat schließt.
 
 presence-available = Verfügbar
 presence-busy = Beschäftigt
