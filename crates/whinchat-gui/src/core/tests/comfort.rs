@@ -318,7 +318,17 @@ async fn mutes_marks_and_emoji_survive_a_restart_and_delete_all_removes_them() {
     })
     .await;
     r.h.idle().await;
-    let again = start_in(r.h.dir.clone(), &FakeFactory::new(&["p1"]), |config, _| {
+    // The second core gets a copy of the folder: a write the first core still has queued would
+    // otherwise land after the wipe (its guard only knows its own wipes).
+    r.h.core.shutdown();
+    let copy = temp_dir("comfort-restart-copy");
+    for entry in std::fs::read_dir(&*r.h.dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+        }
+    }
+    let again = start_in(copy, &FakeFactory::new(&["p1"]), |config, _| {
         config.key_store = Some(Arc::new(MemoryKeyStore::default()));
     });
     again.ready(&["p1"]).await;

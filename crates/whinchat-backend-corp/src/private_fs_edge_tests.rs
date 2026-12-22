@@ -103,7 +103,10 @@ fn the_folders_follow_the_environment() {
     if let Some(s) = state_dir() {
         assert!(s.ends_with("whinchat"), "{}", s.display());
     }
+    // (Below a state folder that a test run put in a scratch folder under /tmp is fine: that
+    // is this run's own folder, not the shared temp folder.)
     if let Some(r) = runtime_dir() {
-        assert!(!r.starts_with("/tmp"), "{}", r.display());
+        let own_state = state_dir().is_some_and(|s| r.starts_with(s));
+        assert!(!r.starts_with("/tmp") || own_state, "{}", r.display());
     }
 }
