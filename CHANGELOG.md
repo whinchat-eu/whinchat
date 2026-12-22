@@ -620,6 +620,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
+  holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
+  "The interface process").
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
