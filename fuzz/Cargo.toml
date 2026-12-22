@@ -37,6 +37,8 @@ whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
 whinchat-decoder = { path = "../crates/whinchat-decoder" }
 # The media process: its pipe protocol and the SDP and candidate validator (no client, no tokio).
 whinchat-media = { path = "../crates/whinchat-media", default-features = false }
+# The STUN and TURN client of the call pump: its parser and state machine.
+whinchat-stun = { path = "../crates/whinchat-stun" }
 whinchat-crashreport = { path = "../crates/whinchat-crashreport" }
 whinchat-ai = { path = "../crates/whinchat-ai" }
 whinchat-translate = { path = "../crates/whinchat-translate" }
@@ -490,6 +492,13 @@ bench = false
 [[bin]]
 name = "media_sdp"
 path = "fuzz_targets/media_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stun_turn_parse"
+path = "fuzz_targets/stun_turn_parse.rs"
 test = false
 doc = false
 bench = false

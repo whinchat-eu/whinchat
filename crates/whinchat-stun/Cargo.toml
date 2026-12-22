@@ -1,0 +1,29 @@
+[package]
+name = "whinchat-stun"
+description = "A small sans-IO STUN and TURN client (RFC 8489, RFC 8656): message parsing and building, the TURN allocation state machine, and the stream framing. It owns no socket and no clock."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MESSAGE-INTEGRITY (HMAC-SHA1) and the long-term key (MD5, as RFC 8489 prescribes for the
+# key derivation; it protects nothing here beyond what the protocol itself does). All three are
+# in the dependency tree already.
+hmac = "0.13"
+sha1 = "0.11"
+md-5 = "0.10"
+crc32fast = "1"
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync"] }
+
+[features]
+# A small sans-IO TURN server for tests of this crate and of the programs that use it (never part
+# of a release build).
+test-server = []
+
+[lints]
+workspace = true
