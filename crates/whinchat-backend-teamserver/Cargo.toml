@@ -1,0 +1,40 @@
+[package]
+name = "whinchat-backend-teamserver"
+description = "Whinchat backend for Mattermost (REST API v4 and its WebSocket)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-tls = { path = "../whinchat-tls" }
+futures = "0.3"
+getrandom = "0.4"
+libc = "0.2"
+reqwest = { version = "0.13", features = ["json", "rustls", "query", "stream"], default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-util", "net"] }
+# The WebSocket runs over our own TLS (whinchat-tls), so no TLS feature of the crate is on.
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+url = "2"
+
+[features]
+# Hooks for the integration tests against a local test instance (no keyring, a
+# trusted test root certificate); never in a release.
+test-support = ["whinchat-tls/test-server"]
+
+[[test]]
+name = "integration"
+required-features = ["test-support"]
+
+[dev-dependencies]
+whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
+
+[lints]
+workspace = true

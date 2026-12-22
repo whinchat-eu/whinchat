@@ -14,6 +14,8 @@
 //! | `talk`     | staging                      | `<config>/whinchat/talk/<p>/staging`          |
 //! | `matrix`   | profile file                 | `<config>/whinchat/matrix/<p>/profile.json`   |
 //! | `matrix`   | store and staging            | `<data>/whinchat/matrix/<p>`, `.../<p>/staging` |
+//! | `teamserver` | profile file               | `<config>/whinchat/teamserver/<p>/profile.json` |
+//! | `teamserver` | staging                    | `<config>/whinchat/teamserver/<p>/staging`    |
 //! | `telegram` | marker                       | `<data>/whinchat/telegram/<p>/profile.json`   |
 //! | `telegram` | database and staging         | `<data>/whinchat/telegram/<p>/db`, `.../staging` |
 //!
@@ -106,6 +108,13 @@ pub fn talk_dir() -> Option<PathBuf> {
     project().map(|d| d.config_dir().join("talk"))
 }
 
+/// The folder where the Mattermost backend (`teamserver`) keeps its profile files:
+/// `<config>/whinchat/teamserver`.
+#[must_use]
+pub fn teamserver_dir() -> Option<PathBuf> {
+    project().map(|d| d.config_dir().join("teamserver"))
+}
+
 /// The folder where the Matrix backend keeps its profile files: `<config>/whinchat/matrix`.
 #[must_use]
 pub fn matrix_dir() -> Option<PathBuf> {
@@ -160,6 +169,13 @@ pub fn talk_staging_in(dir: &Path, profile: &str) -> Option<PathBuf> {
     file_profile_dir_in(dir, profile).map(|d| d.join(STAGING_DIR))
 }
 
+/// The staging folder of a `teamserver` profile below the backend's folder `dir`:
+/// `<dir>/<profile>/staging`. `None` for a name that is not a profile's.
+#[must_use]
+pub fn teamserver_staging_in(dir: &Path, profile: &str) -> Option<PathBuf> {
+    file_profile_dir_in(dir, profile).map(|d| d.join(STAGING_DIR))
+}
+
 /// The staging folder of a Matrix profile below the Matrix data folder `data`:
 /// `<data>/<profile>/staging`. `None` for a name that is not a profile's.
 #[must_use]
@@ -185,7 +201,7 @@ pub fn telegram_staging_in(root: &Path, profile: &str) -> Option<PathBuf> {
 }
 
 /// The staging folder of `profile` of the backend `backend` (`corp`, `talk`,
-/// `matrix`, `telegram`; it need not exist), `None` for a backend without one or a name
+/// `matrix`, `teamserver`, `telegram`; it need not exist), `None` for a backend without one or a name
 /// that is not a profile's. A front end copies a file there before it sends it
 /// by path, where the (sandboxed) host may read it.
 #[must_use]
@@ -194,6 +210,7 @@ pub fn staging_path(backend: &str, profile: &str) -> Option<PathBuf> {
         "corp" => corp_profile_dir_in(&corp_base_dir()?, profile).map(|d| d.join(STAGING_DIR)),
         "talk" => talk_staging_in(&talk_dir()?, profile),
         "matrix" => matrix_staging_in(&matrix_data_dir()?, profile),
+        "teamserver" => teamserver_staging_in(&teamserver_dir()?, profile),
         "telegram" => telegram_staging_in(&telegram_root()?, profile),
         _ => None,
     }
@@ -281,6 +298,12 @@ mod tests {
                 staging_path("talk", "Home_1"),
                 p("/x/config/whinchat/talk/Home_1/staging")
             );
+            // teamserver (Mattermost): like talk, in its own folder.
+            assert_eq!(teamserver_dir(), p("/x/config/whinchat/teamserver"));
+            assert_eq!(
+                staging_path("teamserver", "Home_1"),
+                p("/x/config/whinchat/teamserver/Home_1/staging")
+            );
             // matrix: profile files in the config folder, stores and staging in the data folder.
             assert_eq!(matrix_dir(), p("/x/config/whinchat/matrix"));
             assert_eq!(matrix_data_dir(), p("/x/data/whinchat/matrix"));
@@ -305,6 +328,7 @@ mod tests {
             }
             for bad in ["", "..", "a/b", "a b", "a.b"] {
                 assert_eq!(staging_path("talk", bad), None, "{bad:?}");
+                assert_eq!(staging_path("teamserver", bad), None, "{bad:?}");
                 assert_eq!(staging_path("matrix", bad), None, "{bad:?}");
                 assert_eq!(staging_path("telegram", bad), None, "{bad:?}");
             }
