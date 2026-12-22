@@ -1664,7 +1664,11 @@ impl Actor {
                 from,
                 data,
             } => {
-                self.pump.note_recv(session, from, &data);
+                let private_ok = self
+                    .back
+                    .get(&session)
+                    .is_some_and(|(ck, _)| self.private_peers.contains(ck));
+                self.pump.note_recv(session, from, &data, private_ok);
                 self.send_media(MediaCommand::NetRecv {
                     session,
                     socket,

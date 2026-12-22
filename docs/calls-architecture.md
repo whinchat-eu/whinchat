@@ -256,7 +256,8 @@ The pump lives in `crates/whinchat-gui/src/core/hub/calls_net.rs` (with `gate.rs
   *peer* of its session: an address of a candidate of the other side that the interface accepted
   (from the remote SDP or a trickled candidate, see below; at most 256 per session), or an
   address that sent the session an ICE check (a STUN Binding request; a peer-reflexive candidate,
-  RFC 8445 section 7.3.1.3, which a peer behind a NAT that maps per destination needs). A socket
+  RFC 8445 section 7.3.1.3, which a peer behind a NAT that maps per destination needs; from a
+  private network only under the rule for private candidates below). A socket
   to a call server sends only to that server. Everything else the process asks for is dropped
   and counted (`Pump::dropped`), logged once per session and kind, and as counts when the session
   closes, never with content or address.
