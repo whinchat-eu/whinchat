@@ -6,7 +6,7 @@ import "PanicKeys.js" as PanicKeys
 // Calls: the devices (with a level meter and a camera preview, both only while a button is
 // pressed), echo cancellation, noise suppression and automatic gain, push to talk, "Hide my IP
 // address" and the notification of an incoming call. What the organisation forbids is not
-// offered, and says so. Nothing on this page opens a device until the person asks for the test.
+// The ring tone (on or off, and its volume) is played by the core (`devices/ring.rs`).
 // An incoming call does not ring out loud (no ring tone is built yet); the page says so.
 SettingsPage {
     id: root
@@ -350,17 +350,42 @@ SettingsPage {
         Layout.fillWidth: true
     }
 
-    // ---- the ring (no sound: see `calls-ring-silent`) ----
+    // ---- the ring: its sound (made in the program, docs/calls.md) and the notification ----
     ColumnLayout {
         objectName: "ringSection"
         visible: root.allowed
         Layout.fillWidth: true
         spacing: Theme.s2
-        Txt {
-            objectName: "ringSilent"
-            text: App.tr("calls-ring-silent", App.revision)
-            color: Theme.muted
+        SwitchRow {
+            objectName: "ringSoundSwitch"
             Layout.fillWidth: true
+            label: App.tr("calls-ring-sound", App.revision)
+            hint: App.tr("calls-ring-sound-hint", App.revision)
+            value: root.prefs.ringSound !== false
+            onToggledTo: on => Calls.setPref("ringSound", String(on))
+        }
+        RowLayout {
+            visible: root.prefs.ringSound !== false
+            Layout.fillWidth: true
+            spacing: Theme.s3
+            AppSlider {
+                id: ringVolume
+                objectName: "ringVolumeSlider"
+                from: 0
+                to: 100
+                stepSize: 5
+                value: root.prefs.ringVolume === undefined ? 70 : root.prefs.ringVolume
+                Layout.fillWidth: true
+                Accessible.name: App.tr("calls-ring-volume", App.revision)
+                onCommitted: v => Calls.setPref("ringVolume", String(Math.round(v)))
+            }
+            Txt {
+                text: App.trArgs("calls-ring-volume-value", JSON.stringify({ n: Math.round(ringVolume.value) }), App.revision)
+                font.bold: true
+                wrapMode: Text.NoWrap
+                Layout.preferredWidth: Theme.px(72)
+                horizontalAlignment: Text.AlignRight
+            }
         }
         SwitchRow {
             objectName: "notifySwitch"

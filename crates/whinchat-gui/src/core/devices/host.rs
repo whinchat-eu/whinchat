@@ -23,6 +23,7 @@ use whinchat_media::proto::{FrameData, MediaFrame, Track};
 use super::audioproc::{AudioProcessor, ProcConfig};
 use super::convert::{Framer, level, pcm_from_bytes, pcm_to_bytes};
 use super::prefs::DevicePrefs;
+use super::ring::Ring;
 use super::{
     AudioCapture, AudioPlayback, DeviceError, DeviceFactory, DeviceInfo, DeviceKind, FRAME_SAMPLES,
     ScreenCapture, ScreenState, Slot, VideoCapture, VideoFrame,
@@ -158,6 +159,9 @@ struct State {
     seen_revision: u64,
     local_video: Option<Arc<VideoFrame>>,
     remote_video: Option<Arc<VideoFrame>>,
+    /// The ring or ringback that plays while no call is answered (`ring.rs`), and how far it is.
+    ring: Option<Ring>,
+    ring_n: u64,
 }
 
 fn proc_config(p: &DevicePrefs) -> ProcConfig {
@@ -206,7 +210,13 @@ impl State {
     }
 
     fn want_speaker(&self) -> bool {
-        self.calls_ok && self.in_call()
+        self.calls_ok && (self.in_call() || self.ring.is_some())
+    }
+
+    /// The ring plays only while no call is answered: a running call has the speaker to itself
+    /// (a second call then rings in its window only).
+    fn ringing(&self) -> bool {
+        self.ring.is_some() && !self.in_call()
     }
 
     fn want_camera(&self) -> bool {
@@ -381,6 +391,8 @@ impl DeviceHost {
             seen_revision,
             local_video: None,
             remote_video: None,
+            ring: None,
+            ring_n: 0,
         };
         Arc::new(Self {
             st: Mutex::new(st),
@@ -534,7 +546,7 @@ impl DeviceHost {
                 }
             }
         }
-        // The speaker only breaks; it is written to by `play`.
+        // The speaker only breaks; it is written to by `play`, and here while it rings.
         if st.spk.is_open()
             && let Some(error) = st.spk.failed()
         {
@@ -543,6 +555,14 @@ impl DeviceHost {
                 slot: Slot::Speaker,
                 error,
             });
+        } else if st.spk.is_open()
+            && st.ringing()
+            && let Some(ring) = st.ring
+        {
+            let mut frame = [0_i16; FRAME_SAMPLES];
+            ring.fill(st.ring_n, &mut frame);
+            st.ring_n += FRAME_SAMPLES as u64;
+            st.spk.write(&frame);
         }
         // The camera.
         if st.cam.is_open() {
@@ -668,6 +688,37 @@ impl DeviceHost {
         lock(&self.st).local_video.clone()
     }
 
+    /// Starts, changes or stops the ring tone (`None`: quiet). The speaker opens for it on the
+    /// chosen device and closes when it stops; nothing plays while locked. A ring that stops
+    /// closes the speaker even when a call keeps it, so no ring left in its buffer is heard.
+    /// Returns what failed to open (never fatal: the ring window still shows).
+    pub fn set_ring(&self, ring: Option<Ring>) -> Vec<Failure> {
+        let failures = {
+            let mut st = lock(&self.st);
+            let ring = if st.locked { None } else { ring };
+            if st.ring == ring {
+                return Vec::new();
+            }
+            if st.ring.map(|r| r.tone) != ring.map(|r| r.tone) {
+                st.ring_n = 0;
+                if st.ringing() {
+                    st.spk.close();
+                }
+            }
+            st.ring = ring;
+            st.reconcile()
+        };
+        self.changed();
+        failures
+    }
+
+    /// Whether a ring tone is going to the speaker now.
+    #[must_use]
+    pub fn ring_playing(&self) -> bool {
+        let st = lock(&self.st);
+        st.ringing() && st.spk.is_open() && !st.locked
+    }
+
     // ---- the lock, the panic lock, the window ----
 
     /// Closes every device at once and keeps them closed until [`DeviceHost::unlock`]: the lock
@@ -679,6 +730,7 @@ impl DeviceHost {
             st.locked = true;
             st.calls.clear();
             st.test = None;
+            st.ring = None;
             st.close_all();
         }
         self.changed();
@@ -848,10 +900,14 @@ impl DeviceHost {
         lock(&self.st).test.is_some()
     }
 
-    /// One tick of the test, for the interface's timer: does nothing during a call (the actor
-    /// pumps then) and nothing when no device is open.
+    /// One tick of the test, for the interface's timer: does nothing during a call or a ring
+    /// (the actor pumps then) and nothing when no device is open.
     pub fn pump_idle(&self) -> Vec<Failure> {
-        if lock(&self.st).in_call() {
+        let busy = {
+            let st = lock(&self.st);
+            st.in_call() || st.ring.is_some()
+        };
+        if busy {
             return Vec::new();
         }
         self.pump().failures
@@ -1362,5 +1418,100 @@ mod tests {
             h.pump();
         }
         assert!(h.speech() >= 0.0);
+    }
+
+    fn ring(tone: super::super::ring::Tone) -> Option<Ring> {
+        Some(Ring { tone, volume: 70 })
+    }
+
+    #[test]
+    fn a_ring_plays_its_tone_on_the_chosen_speaker_and_nothing_else_opens() {
+        use super::super::ring::Tone;
+        let (h, f, p) = host();
+        let id = f.list(DeviceKind::Speaker)[1].id.clone();
+        assert!(h.choose(DeviceKind::Speaker, &id).unwrap().is_empty());
+        assert!(h.set_ring(ring(Tone::Ring)).is_empty());
+        assert!(h.ring_playing());
+        let o = h.open_devices();
+        assert!(
+            o.speaker && !o.microphone && !o.camera && !o.screen,
+            "{o:?}"
+        );
+        assert_eq!(p.last_id(Slot::Speaker), id);
+        for _ in 0..25 {
+            h.pump();
+        }
+        // Half a second of the tone, as the generator makes it.
+        let mut want = vec![0_i16; 25 * FRAME_SAMPLES];
+        ring(Tone::Ring).unwrap().fill(0, &mut want);
+        assert_eq!(p.played(), want);
+        assert!(p.played().iter().any(|s| s.abs() > 1_000));
+        // The settings page's timer does not write it a second time.
+        assert!(h.pump_idle().is_empty());
+        assert_eq!(p.written(), want.len() as u64);
+        assert_eq!(p.opened_total(Slot::Microphone), 0);
+        assert!(h.set_ring(None).is_empty());
+        h.assert_closed();
+        h.pump();
+        assert_eq!(p.written(), want.len() as u64);
+    }
+
+    #[test]
+    fn answering_stops_the_ring_and_the_call_gets_a_fresh_speaker() {
+        use super::super::ring::Tone;
+        let (h, _, p) = host();
+        h.set_ring(ring(Tone::Ring));
+        h.pump();
+        assert_eq!(p.opened_total(Slot::Speaker), 1);
+        // The actor's order: the ring goes, then the answered call comes.
+        h.set_ring(None);
+        h.sync_calls(&[call("a", false)]);
+        assert!(!h.ring_playing());
+        assert_eq!(
+            p.opened_total(Slot::Speaker),
+            2,
+            "the ring's buffer is dropped"
+        );
+        let before = p.written();
+        h.pump();
+        assert_eq!(p.written(), before, "no ring during the call");
+        // A second call that rings during the call does not play over it.
+        h.set_ring(ring(Tone::Ring));
+        h.pump();
+        assert_eq!(p.written(), before);
+        assert!(!h.ring_playing());
+    }
+
+    #[test]
+    fn the_lock_stops_the_ring_at_once_and_keeps_it_quiet() {
+        use super::super::ring::Tone;
+        let (h, _, p) = host();
+        h.set_ring(ring(Tone::Ringback));
+        h.pump();
+        h.lock_down();
+        h.assert_closed();
+        assert!(!p.any_open());
+        let before = p.written();
+        // The actor asks again while locked: nothing opens, nothing plays.
+        assert!(h.set_ring(ring(Tone::Ringback)).is_empty());
+        h.pump();
+        h.assert_closed();
+        assert_eq!(p.written(), before);
+        h.unlock();
+        h.set_ring(ring(Tone::Ringback));
+        assert!(h.ring_playing());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_open_leaves_the_ring_silent_and_harms_nothing() {
+        use super::super::ring::Tone;
+        let (h, _, p) = host();
+        p.fail_next_open(Slot::Speaker, DeviceError::NoDevice);
+        let f = h.set_ring(ring(Tone::Ring));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].slot, Slot::Speaker);
+        assert!(!h.ring_playing());
+        h.pump();
+        assert_eq!(p.written(), 0);
     }
 }

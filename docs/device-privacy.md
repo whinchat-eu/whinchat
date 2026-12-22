@@ -6,11 +6,14 @@ not done. It belongs to `docs/calls-architecture.md` (section 6).
 ## The rule
 
 > A microphone, speaker, camera or screen is open **only while an answered call needs it**, or
-> while the person has a **test** running on the settings page.
+> while the person has a **test** running on the settings page. The one exception is the speaker:
+> it also plays the ring tone (see `docs/calls.md`, "The ring tone").
 
-* **Ringing** (incoming) and **calling** (outgoing) open nothing. Devices open when a call is past
-  answering: it is answered on this side, or the other side answered (state *connecting* or later).
-  A declined, missed or unanswered call never opens a device.
+* **Ringing** (incoming) and **calling** (outgoing) open no microphone, camera or screen. Only the
+  speaker opens, for the ring tone or the ringback (if the person did not switch it off, and only
+  when the rules let the call ring out loud); it closes when the tone stops. The other devices open
+  when a call is past answering: it is answered on this side, or the other side answered (state
+  *connecting* or later). A declined, missed or unanswered call never opens a microphone or camera.
 * **Hang-up**, a hang-up of the other side, a timeout, a failure: the call leaves the book and the
   devices close in the same step. No device outlives its call.
 * **Lock and panic lock** (`hub/privlock.rs`): `DeviceHost::lock_down` closes every device
@@ -31,7 +34,7 @@ not done. It belongs to `docs/calls-architecture.md` (section 6).
 
 The rule is tested on the devices themselves (`core/tests/devices.rs`, `Probe`: how many devices of
 each kind are open), at the level of the hub: accept opens, hang-up closes, lock and panic close at
-once, a device error closes, ringing/declined/missed never open.
+once, a device error closes, ringing/declined/missed never open a microphone or camera (`tests/ringtone.rs` checks the speaker of the ring).
 
 ## The settings test
 

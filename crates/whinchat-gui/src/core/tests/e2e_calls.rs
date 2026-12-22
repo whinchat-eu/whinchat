@@ -619,8 +619,11 @@ impl Rig {
         let ring = self.b.calls(&self.room).remove(0);
         assert_eq!(ring.direction, CallDirection::Incoming);
         assert_eq!(ring.kind, CallKind::Audio);
-        // Nothing opened for a call that only rings.
-        assert!(!self.b.probe.any_open(), "no device before the answer");
+        // Nothing that listens or films opens for a call that only rings (the speaker plays the
+        // ring tone).
+        for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
+            assert_eq!(self.b.probe.open_now(slot), 0, "{slot:?} before the answer");
+        }
         self.b.command(CallCommand::Accept {
             account: self.b.account.clone(),
             call: ring.call,

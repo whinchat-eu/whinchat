@@ -54,6 +54,7 @@ QtObject {
     function accept(accountId, callId, kind) { note("accept", [accountId, callId, kind]) }
     function decline(accountId, callId) { note("decline", [accountId, callId]) }
     function hangup(accountId, callId) { note("hangup", [accountId, callId]) }
+    function silence(accountId, callId) { note("silence", [accountId, callId]) }
     function setMute(accountId, callId, muted) { note("setMute", [accountId, callId, muted]) }
     function setVideo(accountId, callId, on) { note("setVideo", [accountId, callId, on]) }
     function setScreenShare(accountId, callId, on) { note("setScreenShare", [accountId, callId, on]) }

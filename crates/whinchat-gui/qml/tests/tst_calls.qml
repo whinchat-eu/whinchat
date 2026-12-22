@@ -129,7 +129,8 @@ Item {
             compare(find(ring.content, "ringAccount").text, "on Demo account")
             verify(!find(ring.content, "acceptAudioButton").visible, "no audio-only button for a voice call")
         }
-        function test_the_ring_has_no_sound_and_opens_no_device() {
+        // The ring tone is the core's (devices/ring.rs, tests/ringtone.rs): the window plays nothing.
+        function test_the_ring_window_asks_the_device_layer_for_nothing() {
             caps()
             Calls.setCalls([ringing()])
             tryVerify(() => ring.visible)
@@ -233,6 +234,7 @@ Item {
             activate(ring)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !ring.visible)
+            compare(last("silence"), ["corp:alpha", "k1"])
             verify(Calls.calls.length === 1 && Calls.calls[0].state === "ringing")
             Calls.setCalls([ringing({ call: "k9" })])
             tryVerify(() => ring.visible)
@@ -246,6 +248,7 @@ Item {
             tryVerify(() => ring.visible)
             ring.close()
             tryVerify(() => !ring.visible)
+            compare(last("silence"), ["corp:alpha", "k1"])
             compare(actions("decline").length, 0)
             verify(Calls.calls.length === 1 && Calls.calls[0].state === "ringing")
         }
@@ -728,11 +731,22 @@ Item {
             verify(!settings.capturing)
             compare(CallDevices.calls.filter(a => a.name === "choosePttKey").length, 0)
         }
-        function test_the_settings_say_honestly_that_an_incoming_call_has_no_ring_sound() {
-            const n = find(settings, "ringSilent")
-            verify(n.visible)
-            verify(n.text.indexOf("does not ring out loud") >= 0)
+        function test_the_ring_sound_can_be_switched_off_and_its_volume_set() {
+            Calls.patchPrefs({ ringSound: true, ringVolume: 70 })
+            const sw = find(settings, "ringSoundSwitch")
+            const vol = find(settings, "ringVolumeSlider")
+            verify(sw.visible && sw.checked)
+            verify(vol.visible)
+            compare(vol.value, 70)
             verify(find(settings, "notifySwitch").visible)
+            vol.value = 35
+            vol.committed(35)
+            compare(last("setPref"), ["ringVolume", "35"])
+            sw.toggledTo(false)
+            compare(last("setPref"), ["ringSound", "false"])
+            tryVerify(() => !vol.visible)
+            verify(!sw.checked)
+            Calls.patchPrefs({ ringSound: true, ringVolume: 70 })
         }
 
         // ---- the main window ----

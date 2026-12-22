@@ -142,7 +142,10 @@ async fn a_ringing_call_opens_nothing_and_an_answered_one_opens_and_the_hangup_c
     let p = d.probe();
     ring(&h, &f, "in-1", CallKind::Audio).await;
     settle().await;
-    assert!(!p.any_open(), "ringing: no device");
+    // Ringing: only the speaker, for the ring tone (`tests/ringtone.rs`); nothing that listens.
+    for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
+        assert_eq!(p.opened_total(slot), 0, "ringing: {slot:?}");
+    }
     accept(&h, "in-1", CallKind::Audio);
     until_ok("active", || state_of(&h) == Some(CallState::Active)).await;
     assert_eq!(p.open_now(Slot::Microphone), 1);
@@ -168,10 +171,10 @@ async fn an_outgoing_call_opens_devices_when_the_other_side_answers_not_while_it
     }));
     until_ok("calling", || state_of(&h) == Some(CallState::Calling)).await;
     settle().await;
-    assert!(
-        !p.any_open(),
-        "calling: nothing is opened for a call nobody answered"
-    );
+    // Calling: only the speaker for the ringback; nothing that listens or films.
+    for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
+        assert_eq!(p.opened_total(slot), 0, "calling: {slot:?}");
+    }
     call_event(
         &f,
         CallEvent::Remote {
@@ -230,9 +233,11 @@ async fn declined_and_missed_calls_never_open_a_device() {
     );
     until_ok("missed", || outcomes(&h).contains(&LogOutcome::Missed)).await;
     settle().await;
-    for slot in [Slot::Microphone, Slot::Speaker, Slot::Camera, Slot::Screen] {
+    // The speaker played the ring only; it is closed again.
+    for slot in [Slot::Microphone, Slot::Camera, Slot::Screen] {
         assert_eq!(p.opened_total(slot), 0, "{slot:?} was opened");
     }
+    assert!(!p.any_open());
 }
 
 #[tokio::test]
