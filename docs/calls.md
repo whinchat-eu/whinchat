@@ -246,10 +246,8 @@ out); the tests are `core::tests::e2e_calls::interop`.
   cannot take").
 * **The Talk web UI** of the local Nextcloud (internal signalling, no signalling server) signs in
   as alice and starts the call in the one-to-one conversation. The script gives Talk the local
-  coturn as its STUN and TURN server (Talk's default STUN server is a public one). Its second call
-  (Whinchat calls the browser) fails most of the time today: both sides offer (`docs/talk.md`,
-  "Glare with a browser"), so the Talk test is red until this backend answers the web client's
-  offer.
+  coturn as its STUN and TURN server (Talk's default STUN server is a public one). In its second
+  call (Whinchat calls the browser) both sides may offer; see `docs/talk.md` ("Glare").
 * The browser is Debian's Chromium, headless, in a container built from
   `scripts/interop/Containerfile`, driven by `scripts/interop/browser.py` (Selenium, Debian's
   ChromeDriver). Media are synthetic only: Chromium's fake camera (a moving test pattern) and a

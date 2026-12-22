@@ -42,6 +42,10 @@ call function off for an account.
 * The caller's offer waits until the other session shows up in the call's participant list; the
   answer and candidates are sent to that session. Messages from or to other sessions, with a
   wrong `sid` or a room type other than `video`, are dropped.
+* Glare: the caller offers, and keeps its `sid`. Talk's web client lets the session with the larger
+  id offer, and offers itself after 10 s without an offer, so it may offer as well when it joins a
+  call that our side placed. Its offer and the messages under its `sid` are dropped then; the web
+  client ends its own connection when our offer comes and answers ours under our `sid`.
 * Timeouts: an unanswered outgoing call ends as `TimedOut` after `Timing.call_ring` (90 s). A POST
   that fails is repeated once, then the call fails with `Signaling`.
 * Declining: Talk has **no API to refuse a call**. `decline_call` only dismisses the ring on this
@@ -107,12 +111,10 @@ that applies nothing is connected); the media transport itself
   another host are not tested.
 * **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
   the Nextcloud app store, which needs internet; the official image does not bundle it.
-* **Glare with a browser.** This backend lets the caller offer. Talk's web client (Talk 24.0.11 in
-  `scripts/interop-integration.sh`) offers too when it joins a call that our side placed: the
-  interface ignores that offer while it has its own outgoing one, the web client then answers our
-  offer, drops its first connection and with it the new one ("Remove disconnected peer"), and the
-  call ends with a timeout. Seen in most runs of the interop test's second call (Whinchat calls the
-  browser); a call the browser places works.
+* **A second offer of the web client.** When the web client does not get our answer within 10 s,
+  it ends that connection and offers again under a new `sid`. The answering side takes that offer
+  as a renegotiation of the session it already has, which does not connect. Not seen since the
+  glare fix; a slow answer under heavy load is the suspected cause of one failed run.
 * **No reconnect.** A broken signaling WebSocket, a `bye` from the server or a dead pull session
   ends the call with `Failed(Signaling)`. There is no `resumeid` and no rejoin. The pull loop
   itself retries with a back-off and gives up after `Timing.call_pull_fails` (8) failures in a
