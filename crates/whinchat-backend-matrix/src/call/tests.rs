@@ -598,8 +598,8 @@ fn events_of_another_version_or_with_odd_fields_do_nothing() {
 }
 
 #[test]
-fn a_second_offer_on_a_running_call_is_refused_and_negotiate_is_ignored() {
-    // `m.call.negotiate` is not built: an ICE restart cannot travel (`call_reoffer` is off).
+fn before_the_answer_a_second_offer_is_refused_and_negotiate_is_ignored() {
+    // A renegotiation needs an answered invitation (and the peer's party).
     let mut c = Calls::default();
     let (id, _) = invited(&mut c);
     let e = c
@@ -1084,4 +1084,191 @@ fn an_event_from_a_sender_longer_than_a_user_id_can_be_is_ignored() {
         &facts(NOW),
     );
     assert!(emits(&a).is_empty());
+}
+
+fn negotiate(id: &str, party: &str, kind: &str, sdp: &str, age: i64) -> Value {
+    event(
+        "negotiate",
+        PEER,
+        with(
+            base(id, party),
+            json!({"lifetime": 10000, "description": {"type": kind, "sdp": sdp}}),
+        ),
+        age,
+    )
+}
+
+/// An outgoing call that the peer's party `peerparty` answered.
+fn answered_outgoing(c: &mut Calls) -> String {
+    let (id, _) = invited(c);
+    let answer = event(
+        "answer",
+        PEER,
+        with(
+            base(&id, "peerparty"),
+            json!({"answer": {"type": "answer", "sdp": "v=0\r\n"}}),
+        ),
+        100,
+    );
+    assert!(!emits(&c.on_event(&answer, &facts(NOW))).is_empty());
+    id
+}
+
+#[test]
+fn an_ice_restart_of_ours_travels_as_negotiate_and_takes_the_answer_once() {
+    let mut c = Calls::default();
+    let id = answered_outgoing(&mut c);
+    let local = c
+        .local_signal(&id, &CallSignal::Offer(OFFER.into()), NOW)
+        .unwrap();
+    let sent = sends(&local.actions);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "m.call.negotiate");
+    let n = sent[0].1;
+    assert_eq!(n["version"], "1");
+    assert_eq!(n["call_id"], id.as_str());
+    assert_eq!(n["lifetime"], NEGOTIATE_LIFETIME_MS);
+    assert_eq!(n["description"]["type"], "offer");
+    assert_eq!(n["description"]["sdp"], OFFER);
+    // The candidates of the new round go out as before.
+    let l = c
+        .local_signal(&id, &CallSignal::EndOfCandidates, NOW)
+        .unwrap();
+    assert_eq!(sends(&l.actions)[0].0, "m.call.candidates");
+    // Another party's answer does nothing; the peer's is handed over, once.
+    assert!(
+        c.on_event(
+            &negotiate(&id, "other", "answer", "v=0\r\n", 10),
+            &facts(NOW)
+        )
+        .is_empty()
+    );
+    let a = c.on_event(
+        &negotiate(&id, "peerparty", "answer", "v=0\r\n", 10),
+        &facts(NOW),
+    );
+    assert!(matches!(
+        emits(&a)[..],
+        [CallEvent::Signal { signal: CallSignal::Answer(s), .. }] if s == "v=0\r\n"
+    ));
+    assert!(
+        c.on_event(
+            &negotiate(&id, "peerparty", "answer", "v=0\r\n", 10),
+            &facts(NOW)
+        )
+        .is_empty(),
+        "no answer is awaited any more"
+    );
+}
+
+#[test]
+fn the_peers_new_offer_is_handed_over_and_answered_with_negotiate() {
+    let mut c = Calls::default();
+    let id = ringing(&mut c);
+    c.accept(&id, NOW).unwrap();
+    let l = c
+        .local_signal(&id, &CallSignal::Answer("v=0\r\n".into()), NOW)
+        .unwrap();
+    assert_eq!(sends(&l.actions)[0].0, "m.call.answer");
+    // No renegotiation from the peer yet: a second answer does not fit.
+    let e = c
+        .local_signal(&id, &CallSignal::Answer("v=0\r\n".into()), NOW)
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
+    let a = c.on_event(&negotiate(&id, "p1", "offer", OFFER, 10), &facts(NOW));
+    assert!(matches!(
+        emits(&a)[..],
+        [CallEvent::Signal { signal: CallSignal::Offer(s), peer, .. }] if s == OFFER && peer == PEER
+    ));
+    let l = c
+        .local_signal(&id, &CallSignal::Answer("v=1\r\n".into()), NOW)
+        .unwrap();
+    let sent = sends(&l.actions);
+    assert_eq!(sent[0].0, "m.call.negotiate");
+    assert_eq!(sent[0].1["description"]["type"], "answer");
+    assert_eq!(sent[0].1["description"]["sdp"], "v=1\r\n");
+    // Answered once; the next answer needs the next offer.
+    assert!(
+        c.local_signal(&id, &CallSignal::Answer("v=1\r\n".into()), NOW)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_hostile_or_stale_negotiate_is_ignored() {
+    let mut c = Calls::default();
+    let id = ringing(&mut c);
+    c.accept(&id, NOW).unwrap();
+    c.local_signal(&id, &CallSignal::Answer("v=0\r\n".into()), NOW)
+        .unwrap();
+    let good = base(&id, "p1");
+    let cases = [
+        // Past its lifetime, without one, with none left.
+        negotiate(&id, "p1", "offer", OFFER, 10_000),
+        event(
+            "negotiate",
+            PEER,
+            with(
+                good.clone(),
+                json!({"description": {"type": "offer", "sdp": OFFER}}),
+            ),
+            10,
+        ),
+        event(
+            "negotiate",
+            PEER,
+            with(
+                good.clone(),
+                json!({"lifetime": 0, "description": {"type": "offer", "sdp": OFFER}}),
+            ),
+            10,
+        ),
+        // Another party, an answer nobody waits for, a type that is not one, no SDP, too much.
+        negotiate(&id, "p2", "offer", OFFER, 10),
+        negotiate(&id, "p1", "answer", OFFER, 10),
+        negotiate(&id, "p1", "pranswer", OFFER, 10),
+        negotiate(&id, "p1", "offer", "", 10),
+        negotiate(&id, "p1", "offer", &"x".repeat(MAX_SDP_BYTES + 1), 10),
+        event(
+            "negotiate",
+            PEER,
+            with(
+                good.clone(),
+                json!({"lifetime": 10000, "description": "v=0"}),
+            ),
+            10,
+        ),
+        event(
+            "negotiate",
+            PEER,
+            with(good, json!({"lifetime": 10000})),
+            10,
+        ),
+    ];
+    for e in cases {
+        assert!(c.on_event(&e, &facts(NOW)).is_empty(), "{e}");
+    }
+    // Somebody else in the room, or an event from another room, does not move the call.
+    let mut other = negotiate(&id, "p1", "offer", OFFER, 10);
+    other["sender"] = json!("@mallory:example.invalid");
+    assert!(c.on_event(&other, &facts(NOW)).is_empty());
+    let elsewhere = Facts {
+        room: "!other:example.invalid",
+        ..facts(NOW)
+    };
+    assert!(
+        c.on_event(&negotiate(&id, "p1", "offer", OFFER, 10), &elsewhere)
+            .is_empty()
+    );
+    // A peer that renegotiates without end is cut off.
+    for _ in 0..MAX_NEGOTIATIONS {
+        assert_eq!(
+            emits(&c.on_event(&negotiate(&id, "p1", "offer", OFFER, 10), &facts(NOW))).len(),
+            1
+        );
+    }
+    assert!(
+        c.on_event(&negotiate(&id, "p1", "offer", OFFER, 10), &facts(NOW))
+            .is_empty()
+    );
 }

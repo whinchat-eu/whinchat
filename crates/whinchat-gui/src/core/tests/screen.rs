@@ -75,6 +75,7 @@ async fn up(name: &str, share_cap: bool) -> Rig {
             timeouts: slow(),
             devices: DevicesConfig { factory: devices },
             net: crate::core::hub::calls_net::NetSetup::default(),
+            net_watch: None,
         };
     });
     h.ready(&["p1"]).await;

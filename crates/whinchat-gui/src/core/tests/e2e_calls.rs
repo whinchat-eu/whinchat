@@ -212,6 +212,9 @@ struct Wire {
     delay_ms: AtomicU32,
     /// Everything is dropped (a path that went away without a word).
     black: AtomicBool,
+    /// Sockets opened before the socket with this number are dead (the address they sat on went
+    /// away); the ones opened later work.
+    dead_below: AtomicUsize,
     rng: AtomicU64,
     turn_port: u16,
     /// Datagrams sent to the TURN server, to anything else (the peer), and dropped on purpose.
@@ -230,6 +233,7 @@ impl Wire {
             reorder: AtomicU32::new(0),
             delay_ms: AtomicU32::new(0),
             black: AtomicBool::new(false),
+            dead_below: AtomicUsize::new(0),
             rng: AtomicU64::new(seed | 1),
             turn_port,
             to_turn: AtomicU64::new(0),
@@ -282,6 +286,14 @@ const REAL_IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 struct BadUdp {
     sock: Arc<tokio::net::UdpSocket>,
     wire: Arc<Wire>,
+    /// The number of this socket on its side (for `Wire::dead_below`).
+    serial: usize,
+}
+
+impl BadUdp {
+    fn dead(&self) -> bool {
+        self.serial < self.wire.dead_below.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for BadUdp {
@@ -302,6 +314,10 @@ impl Datagram for BadUdp {
             } else {
                 named
             };
+            if self.dead() {
+                self.wire.dropped.fetch_add(1, Ordering::Relaxed);
+                return Ok(data.len());
+            }
             match self.wire.fate(named) {
                 None => Ok(data.len()),
                 Some(d) if d.is_zero() => self.sock.send_to(data, to).await,
@@ -324,7 +340,7 @@ impl Datagram for BadUdp {
             loop {
                 let (n, from) = self.sock.recv_from(buf).await?;
                 // A path that is black delivers nothing in either direction.
-                if !self.wire.black.load(Ordering::Relaxed) {
+                if !self.wire.black.load(Ordering::Relaxed) && !self.dead() {
                     let from = if from.ip() == REAL_IP {
                         SocketAddr::new(FAKE_IP, from.port())
                     } else {
@@ -358,10 +374,11 @@ impl Dialer for BadDialer {
         Box::pin(async move {
             let sock = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
             self.wire.open.fetch_add(1, Ordering::SeqCst);
-            self.wire.opened.fetch_add(1, Ordering::SeqCst);
+            let serial = self.wire.opened.fetch_add(1, Ordering::SeqCst);
             Ok(Arc::new(BadUdp {
                 sock: Arc::new(sock),
                 wire: self.wire.clone(),
+                serial,
             }) as Arc<dyn Datagram>)
         })
     }
@@ -385,6 +402,8 @@ struct Side {
     h: Harness,
     wire: Arc<Wire>,
     probe: Arc<Probe>,
+    /// The fake network watcher of this side: the test says when its network changed.
+    watch: Arc<crate::core::netwatch::Fake>,
     /// The link to the media program this side runs (its own path, so the process can be told
     /// from the other side's).
     exe: PathBuf,
@@ -453,9 +472,10 @@ fn start_side(
     let devices = Arc::new(SyntheticDevices::new());
     let probe = devices.probe();
     let wire = Wire::new(turn_port, seed);
+    let watch = crate::core::netwatch::Fake::new(Duration::from_millis(300));
     let fake = FakeFactory::new(&[]);
     let h = {
-        let (wire, run_exe) = (wire.clone(), own_exe.clone());
+        let (wire, run_exe, net_watch) = (wire.clone(), own_exe.clone(), watch.clone());
         start_in(dir, &fake, move |config, dir| {
             backends(config, dir);
             config.calls = CallsConfig {
@@ -469,6 +489,7 @@ fn start_side(
                     permissive: true,
                 },
                 devices: DevicesConfig { factory: devices },
+                net_watch: Some(net_watch),
             };
         })
     };
@@ -476,6 +497,7 @@ fn start_side(
         h,
         wire,
         probe,
+        watch,
         exe: own_exe,
         account: String::new(),
         user: user.to_string(),
@@ -1016,6 +1038,58 @@ async fn a_blackhole_of_ten_seconds_is_reconnecting_and_then_heals_or_ends() {
 #[ignore = "needs the call test instances (scripts/call-integration.sh)"]
 async fn a_blackhole_of_twenty_seconds_is_reconnecting_and_then_heals_or_ends() {
     blackhole("e2e-black20", 20).await;
+}
+
+/// The caller's address goes away (its sockets die) and its network watcher says so: the caller
+/// restarts ICE at once, the new offer travels as `m.call.negotiate`, the callee answers the same
+/// way, and the tone is back long before the outage timer (8 s) would even have asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the call test instances (scripts/call-integration.sh)"]
+async fn a_changed_network_restarts_a_matrix_call_through_negotiate() {
+    let i = instance!();
+    logs();
+    let Some(r) = rig("e2e-netchange", &i, false).await else {
+        return;
+    };
+    r.connect().await;
+    tone_of(&r.a, Signal::Tone);
+    tone_of(&r.b, Signal::Silence);
+    let before = window(&r, "before the change", 3.0).await;
+    assert!(before.tone > 0.8, "{before:?}");
+    let opened = r.a.wire.opened.load(Ordering::SeqCst);
+    r.a.wire.dead_below.store(opened, Ordering::SeqCst);
+    let changed = Instant::now();
+    assert!(r.a.watch.fire(crate::core::netwatch::Change::Network));
+    // New sockets for the new round: the restart was asked for.
+    within(5, "new sockets of the restart", || {
+        r.a.wire.opened.load(Ordering::SeqCst) > opened
+    })
+    .await;
+    // The tone comes back (in windows of a second) well before the ICE timeout.
+    let mut healed = None;
+    while changed.elapsed() < Duration::from_secs(20) {
+        let h = r.hear(&r.b, 1.0).await;
+        // (Most of the second must have come: the rest of the buffer before the change does not.)
+        if h.tone > 0.8 && h.arrived > 0.7 {
+            healed = Some(changed.elapsed());
+            break;
+        }
+    }
+    eprintln!("RESULT: tone back after {healed:?}; {}", r.dump());
+    let healed = healed.unwrap_or_else(|| panic!("the tone did not come back: {}", r.dump()));
+    assert!(healed < Duration::from_secs(8), "{healed:?}");
+    for side in [&r.a, &r.b] {
+        assert_eq!(
+            side.state(&r.room),
+            Some(CallState::Active),
+            "{}",
+            side.user
+        );
+        assert!(side.outcomes(&r.room).is_empty(), "{}", side.user);
+    }
+    let after = window(&r, "after the restart", 3.0).await;
+    assert!(after.tone > 0.8, "{after:?}");
+    r.hang_up().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

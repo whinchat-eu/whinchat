@@ -97,6 +97,9 @@ pub struct CallsConfig {
     /// Which microphones, speakers, cameras and screens calls use (synthetic unless the program's
     /// `main` says otherwise).
     pub devices: super::devices::DevicesConfig,
+    /// Where changes of the local network come from (none: a lost route is only found by its
+    /// timeout; the program's `main` sets the system's watcher for a real run).
+    pub net_watch: Option<std::sync::Arc<dyn super::netwatch::NetWatch>>,
 }
 
 impl Default for CallsConfig {
@@ -110,6 +113,7 @@ impl Default for CallsConfig {
                 ..Default::default()
             },
             devices: super::devices::DevicesConfig::default(),
+            net_watch: None,
         }
     }
 }

@@ -143,6 +143,7 @@ pub mod fuzzing {
         };
         let mut calls = Calls::default();
         let mut now = 1_700_000_000_000_i64;
+        let mut answered = 0_u32;
         let check = |actions: &[Action]| {
             for a in actions {
                 match a {
@@ -193,7 +194,24 @@ a=mid:x
                         }
                     }
                     check(&calls.flush(&i.id.0));
-                    check(&calls.hangup(&i.id.0));
+                    // Every second answered call stays, so that it can be renegotiated.
+                    answered += 1;
+                    if answered % 2 == 1 {
+                        check(&calls.hangup(&i.id.0));
+                    }
+                }
+                // A new offer on a running call (`m.call.negotiate`) is answered.
+                if let Action::Emit(whinchat_protocol::CallEvent::Signal {
+                    call,
+                    signal: CallSignal::Offer(_),
+                    ..
+                }) = a
+                {
+                    if let Ok(l) =
+                        calls.local_signal(&call.0, &CallSignal::Answer("v=0\r\n".into()), now)
+                    {
+                        check(&l.actions);
+                    }
                 }
             }
             if mode & 128 != 0 {

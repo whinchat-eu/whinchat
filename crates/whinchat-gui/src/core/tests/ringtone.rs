@@ -23,6 +23,7 @@ async fn up(name: &str) -> (Harness, Arc<Fake>, Arc<Fake>, Arc<Probe>) {
             timeouts: slow(),
             devices: DevicesConfig { factory: devices },
             net: crate::core::hub::calls_net::NetSetup::default(),
+            net_watch: None,
         };
     });
     h.ready(&["p1", "p2"]).await;

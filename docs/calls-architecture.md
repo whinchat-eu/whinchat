@@ -435,7 +435,7 @@ for a reason the backend does not know (failure, block, timer). A missed call te
 Timers: ringing 45 s, calling 60 s, connecting 30 s, reconnecting 30 s, ICE restart 8 s
 (configurable, `Timeouts`).
 
-### ICE restart after a long outage
+### ICE restart after a long outage or a changed network
 
 The engine heals a short outage itself. When the route of a media session stays lost (the
 engine reports `Disconnected`) for the ICE timeout (8 s, `Timeouts::ice_restart`), the hub
@@ -453,9 +453,9 @@ a new outage is a new episode). Rules:
 * **Only for a living call** (active or reconnecting) and **only when the backend can carry a
   new offer**: `Capabilities::call_reoffer`. Talk on its own signaling has it (the second offer
   goes to the same peer with the same connection id; the hub's own answering path takes it, the
-  interoperation with Talk's web client was not tried); Talk through a signaling server (HPB)
-  does not (nothing was tried there), and **Matrix does not**: `m.call.negotiate` is not built,
-  a second offer on a running call is refused and an incoming `negotiate` is ignored. Without
+  interoperation with Talk's web client was not tried); Matrix has it (the new offer and its
+  answer travel as `m.call.negotiate`, `docs/matrix.md`); Talk through a signaling server (HPB)
+  does not (nothing was tried there). Without
   the capability nothing is sent and the engine is left alone (a restart that cannot finish
   would throw the old routes away for nothing): the call goes on until the reconnect timer
   (30 s) ends it as `Timeout`. If the backend refuses the new offer anyway, the call does not
@@ -466,10 +466,26 @@ a new outage is a new episode). Rules:
   for the first gathering, and a candidate of a released allocation is dropped. The engine
   closes its own sockets itself. The hide-address check on every outgoing SDP and candidate
   applies to the new offer too.
-* **Not built:** a restart on a changed local address. The core has no network-change event
-  (it only knows the backends' connection states), so nothing calls it; the lost route of the
-  old address is found by the same outage timer, which is slower (about 8 s plus the engine's
-  own detection). A platform watcher can feed the same path later.
+* **A changed network restarts at once.** A watcher in the interface process
+  (`core/netwatch.rs`, trait `NetWatch`) reports a changed address or route (another Wi-Fi, a
+  cable, a VPN up or down) and a wake-up from standby. The hub waits until a burst of changes is
+  over (1.5 s after the last one, at most 6 s after the first), then restarts every session that
+  the rules above allow (the side that offers, a living call, `call_reoffer`), without waiting
+  for the outage timer. A session that still has no route gets a fresh outage clock, so a
+  restart on a network that was not ready yet is tried once more after the ICE timeout. The
+  answering side does not restart (no glare); its changed address is healed by the caller's
+  outage timer, as before.
+* **The system's watcher** needs no privilege, no bus and no socket: only while a call has
+  media it reads `/proc/net/route`, `/proc/net/if_inet6` and `/proc/net/fib_trie` once a second
+  and compares a hash of them (an address lifetime that is refreshed does not show in these
+  files, a new or vanished address or route does); a wake-up shows as the boot clock
+  (`/proc/uptime`, which counts the time asleep) running more than 3 s ahead of the monotonic
+  one. Nothing of it is kept, logged or sent. It runs only in a real run on Linux; `--demo` and
+  every test have none or the fake (`netwatch::Fake`). Chosen over netlink and over
+  NetworkManager or logind on D-Bus because it needs no new dependency and no bus, works the
+  same inside a Flatpak, and costs nothing while no call runs; the price is up to a second of
+  delay. A restart when nothing relevant changed (a container's bridge coming up) costs one
+  renegotiation and no media.
 
 Policy keys (`docs/enterprise.md`): `calls`, `call_video`, `screen_share`, each `"allowed"`
 (default) or `"forbidden"`; forbidding calls removes video and screen sharing too, forbidding
@@ -549,9 +565,9 @@ its loopback tests, the two-process test under the real sandbox and a fuzz targe
    `deny_hosts`, a required proxy and relay-only. The engine's side of it is finished
    (`AddLocalCandidate`, `LocalGatheringDone`, `RestartIce`).
 2. Capture and playback behind device traits, portals for screen sharing, release on lock.
-3. Done: the hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout (see
-   "ICE restart after a long outage"). Open: a restart on a changed network, which needs a
-   network-change event in the core.
+3. Done: the hub sends `RestartIce` when `Disconnected` lasts longer than the ICE timeout and
+   at once on a changed network or a wake-up (see "ICE restart after a long outage or a changed
+   network"); Matrix carries it with `m.call.negotiate`.
 4. Video (section 7): the engine parts, then VP8 behind its own Cargo feature with a fuzz
    target and dimension checks against `MAX_VIDEO_*`.
 5. Re-check the licence and maintenance facts of this document.

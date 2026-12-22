@@ -7,7 +7,7 @@ use whinchat_media::proto::{Event as MediaEvent, MediaState, SessionId};
 
 use super::*;
 
-fn timers(ice: Duration, reconnecting: Duration) -> Timeouts {
+pub(super) fn timers(ice: Duration, reconnecting: Duration) -> Timeouts {
     Timeouts {
         ice_restart: ice,
         reconnecting,
@@ -15,7 +15,7 @@ fn timers(ice: Duration, reconnecting: Duration) -> Timeouts {
     }
 }
 
-fn state(h: &Harness, session: u32, state: MediaState) {
+pub(super) fn state(h: &Harness, session: u32, state: MediaState) {
     h.core.calls_inject_media(MediaEvent::State {
         session: SessionId(session),
         state,
@@ -23,7 +23,7 @@ fn state(h: &Harness, session: u32, state: MediaState) {
 }
 
 /// How many offers of the call's own session went to the backend.
-fn offers(f: &Fake) -> usize {
+pub(super) fn offers(f: &Fake) -> usize {
     f.signals_peers
         .lock()
         .unwrap()
@@ -43,7 +43,7 @@ fn offers_to(f: &Fake, peer: &str) -> usize {
 
 /// Lets the actor handle everything that was queued before: the mute switch goes through its
 /// queue, so its effect shows that the earlier work is done.
-async fn settle(h: &Harness) {
+pub(super) async fn settle(h: &Harness) {
     for muted in [true, false] {
         cmd(
             h,
