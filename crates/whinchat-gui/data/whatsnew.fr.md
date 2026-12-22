@@ -14,6 +14,7 @@ plus par ligne. Qui modifie whatsnew.md modifie aussi ce fichier et whatsnew.de.
 - Un appel essaie de se reconnecter après un nouveau réseau ou une mise en veille. Les correspondants du réseau local demandent ton accord.
 - Le verrouillage et le verrou de panique coupent aussitôt micro et caméra ; un enregistrement vocal se met en pause si la fenêtre est cachée.
 - Clés et confiance : regarde les clés OpenPGP de tes contacts et décide à qui tu fais confiance.
+- Une clé se compare en scannant son code avec la caméra ou depuis une image ; l'image est lue dans un bac à sable.
 - Expérimental : des messages OpenPGP sur n'importe quel compte, éteints tant que tu ne les actives pas.
 - Barre de mise en forme, sondages, fils, épingles et une liste « @ moi » pour les conversations.
 - Une visionneuse d'images, une galerie de fichiers par conversation et des messages vocaux.

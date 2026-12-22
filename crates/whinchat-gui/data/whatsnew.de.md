@@ -14,6 +14,7 @@ höchstens 160 Zeichen. Wer whatsnew.md ändert, ändert auch diese Datei und wh
 - Ein Anruf versucht nach einem neuen Netz oder Standby, sich neu zu verbinden. Gegenstellen im lokalen Netz brauchen deine Erlaubnis.
 - Sperre und Panik-Sperre schalten Mikrofon und Kamera sofort aus; eine Sprachaufnahme pausiert, wenn das Fenster versteckt ist.
 - Schlüssel und Vertrauen: die OpenPGP-Schlüssel deiner Kontakte ansehen und entscheiden, wem du traust.
+- Ein Schlüssel lässt sich vergleichen, indem du seinen Code mit der Kamera oder aus einem Bild scannst; gelesen wird abgeschottet.
 - Experimentell: OpenPGP-Nachrichten über jedem Konto, aus, bis du sie einschaltest.
 - Formatierungsleiste, Umfragen, Threads, Pins und eine „@ mich“-Liste für Unterhaltungen.
 - Eine Bildansicht, eine Dateiübersicht je Unterhaltung und Sprachnachrichten.

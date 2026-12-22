@@ -143,7 +143,9 @@ Les messages OpenPGP sont expérimentaux et éteints tant que tu ne les actives 
 OpenPGP**). **Gérer les clés et la confiance** montre tes clés et celles de tes contacts, chacune
 avec un niveau : inconnue, vue, vérifiée ou bloquée. Le niveau est ta propre décision, gardée
 seulement sur cet ordinateur. Compare une empreinte (ou son code QR) avec la personne à qui
-appartient la clé avant de la marquer vérifiée. Une autre clé pour une adresse que tu connais déjà
+appartient la clé avant de la marquer vérifiée. **Scanner avec la caméra** lit le code de la
+personne ; la caméra n'est allumée que tant que la fenêtre de scan est ouverte. **Lire le code dans
+une image** prend plutôt une capture d'écran du code. Une autre clé pour une adresse que tu connais déjà
 n'est jamais utilisée en silence : tu décides de garder l'ancienne, de prendre la nouvelle ou de
 garder les deux, et rien n'est envoyé entre-temps. Sur Matrix, tu vérifies les autres appareils et
 les personnes en comparant des emoji.

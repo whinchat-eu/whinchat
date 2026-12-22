@@ -116,10 +116,28 @@ whinchat-key:1?fp=<40 or 64 hex digits>[&uid=<percent-encoded name and address>]
 - **Making it:** the code is drawn from the text with the `qrcode` crate (pure Rust, no
   dependencies). "Copy the text of the code" puts the text on the clipboard so it can be sent over a
   channel you trust.
-- **Reading it, no camera:** this program has **no camera code** and no QR decoder. A code is read by
-  pasting its text (or opening a text file that holds it) into the field of the dialog and pressing
-  "Check". Reading a code from a picture is not done. A phone app that scans the code gives you the text
-  to paste.
+- **Reading it:** paste its text (or open a text file that holds it) into the field of the dialog
+  and press "Check", or let the program read the code:
+  - **"Scan with the camera…"** opens a scan dialog, and the camera opens with it and only for it:
+    it closes when the dialog closes (Esc, Close, a code was read), when the window is minimised or
+    hidden to the tray, and at once on the lock and the panic lock; while locked it does not open.
+    The policy's `call_video = "forbidden"` keeps it closed. The camera goes through the device
+    layer of calls (`DeviceHost::scan_start`), never to Qt directly, and no microphone opens.
+  - **"Read the code from a picture…"** takes a picture file (PNG, JPEG, GIF, WebP; a screenshot of
+    a code works) instead; no camera opens. The file is opened without following a link, must be a
+    regular file and at most 32 MiB.
+  - **Where the picture is read:** never in the interface process. The grey part of a camera frame
+    (one frame in flight at a time, at most 1920 x 1080) or the file goes to the decoder process
+    (`whinchat-decoder`: no network, no files, Landlock and seccomp, `docs/sandbox.md`), which reads
+    it with `rqrr` (pure Rust) and answers only the text of the first code: at most 512 bytes of
+    UTF-8 without control characters, else nothing. A file is decoded under the bounds of every
+    picture (and made at most 1600 pixels a side). Frames and pictures are not kept.
+  - **What is handed on:** only a code of this program (`whinchat-key:` here; the scan dialog
+    also knows the `whinchat-mls:` safety-number code for later use). Any other code (a web address,
+    say) is reported as "not a key code of Whinchat" and its content is dropped. The text then goes
+    through the same strict parser and check as pasted text.
+  - **Demo and tests:** `--demo` and every test use the synthetic camera, which shows a generated
+    code of a made-up key while a scan runs (`--view keysScan`); no real camera is opened.
 - **What checking does:** it compares only. The dialog says whether the code names *this* key
   (the fingerprint matches), or a different key (a warning). Nothing is imported and nothing is marked
   by checking; "I compared it: mark as verified" is your own click.

@@ -42,6 +42,17 @@ pub trait ImageDecoder: Send + Sync {
     ) -> BoxFuture<'a, Result<EncodedVoice, DecodeError>> {
         Box::pin(async { Err(DecodeError::Unavailable) })
     }
+
+    /// The text of the first QR code in a grey picture (`width * height` bytes) or, with a
+    /// width of 0, in a picture file; `None` when there is no code (docs/keys-and-trust.md).
+    fn scan_qr<'a>(
+        &'a self,
+        _width: u32,
+        _height: u32,
+        _bytes: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<String>, DecodeError>> {
+        Box::pin(async { Err(DecodeError::Unavailable) })
+    }
 }
 
 /// The decoder process.
@@ -84,6 +95,21 @@ impl ImageDecoder for ProcessDecoder {
         pcm: &'a [u8],
     ) -> BoxFuture<'a, Result<EncodedVoice, DecodeError>> {
         Box::pin(async move { Self::note(self.0.encode_voice(pcm).await) })
+    }
+
+    fn scan_qr<'a>(
+        &'a self,
+        width: u32,
+        height: u32,
+        bytes: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<String>, DecodeError>> {
+        Box::pin(async move {
+            Self::note(if width == 0 {
+                self.0.scan_qr_image(bytes).await
+            } else {
+                self.0.scan_qr(width, height, bytes).await
+            })
+        })
     }
 }
 

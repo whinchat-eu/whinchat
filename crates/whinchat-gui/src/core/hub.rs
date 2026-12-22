@@ -3051,6 +3051,11 @@ impl Core {
         self.inner.calls_media_running()
     }
 
+    /// The runtime of the core's work (the QR scan sends its frames to the decoder on it).
+    pub fn runtime(&self) -> Handle {
+        self.inner.rt.clone()
+    }
+
     /// The host of the devices of calls: lists, choices, the settings test, push-to-talk.
     pub fn call_devices(&self) -> std::sync::Arc<super::devices::DeviceHost> {
         self.inner.calls.devices.clone()

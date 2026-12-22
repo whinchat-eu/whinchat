@@ -14,6 +14,7 @@ offline. The full list is CHANGELOG.md. One line per item, at most 160 character
 - A call tries to reconnect after a new network or standby. Peers in your local network need your permission.
 - Lock and panic lock turn the microphone and camera off at once; a voice recording pauses when the window is hidden.
 - Keys and trust: look at the OpenPGP keys of your contacts and decide whom to trust.
+- A key can be compared by scanning its code with the camera or from a picture; the picture is read in a sandbox.
 - Experimental: OpenPGP messages on top of any account, off until you switch them on.
 - Formatting bar, polls, threads, pins and an "@ me" list for conversations.
 - A picture viewer, a file gallery per conversation and voice messages.

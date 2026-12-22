@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   German and French (`crates/whinchat-gui/data/manual.de.md`, `manual.fr.md`), built in: no file or
   network access. The manual now covers the ring tone, the reconnect after a network change, calls
   to the local network, the paused voice recording and the memory warning of an import.
+- Keys and trust: the comparison code of a key can be scanned. "Scan with the camera…" opens a
+  scan dialog; the camera opens with it and only for it, and closes with the dialog, when the window
+  is minimised or hidden and at once on the lock and the panic lock. "Read the code from a picture…"
+  takes a picture file instead. Frames and pictures are read only in the sandboxed decoder process
+  (new requests `ScanQr` and `ScanQrImage` of its pipe, with the pure Rust reader `rqrr`); only the
+  text of a code of this program (at most 512 bytes, no control characters) comes back and goes
+  through the strict check of pasted text; other codes are refused. The demo and the tests use a
+  synthetic camera that shows a generated code (`--view keysScan`). Fuzz target `decoder_qr`.
 - "What's new" in the help lists every user-visible change of this version (21 lines) in English,
   German and French, and marks what is experimental.
 - Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
@@ -421,6 +429,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The paused voice recording in a narrow window (360 px, German, French) pushed "Fortsetzen",
+  "Abbrechen" and "Senden" past the right edge and over the note: below 560 px the buttons show
+  their icons only (with names and tips), and the note gives way.
 - The help in a narrow window (360 px, German) no longer runs past the right edge: the call padlock
   "Bis zum Server verschlüsselt, nicht Ende-zu-Ende" was one line wider than the window and widened
   the whole dialog. The padlock label of the help wraps now.

@@ -121,6 +121,26 @@ Item {
             window.openKeys()
             later2.run(() => window.keysViewItem.showVerify(""), 300)
             break
+        // The comparison of a key, then its scan dialog with the demo's synthetic camera, which
+        // shows a code; it is read in the decoder process (`keysScan`), or the dialog itself
+        // (`keysScanOpen`, which keeps the camera picture on screen).
+        case "keysScan":
+        case "keysScanOpen":
+            Pgp.seedDemo()
+            window.openKeys()
+            later2.run(() => {
+                window.keysViewItem.showVerify("")
+                later2.run(() => {
+                    let dlg = null
+                    reporter.eachObject(window, o => { if (o.objectName === "qrScanDialog") dlg = o })
+                    // The demo code is a key code: a dialog that wants another kind stays open.
+                    if (dlg && name === "keysScanOpen")
+                        dlg.wanted = ["mls"]
+                    if (dlg)
+                        dlg.openCamera()
+                }, 400)
+            }, 300)
+            break
         case "bookmarks": window.openBookmarks(); break
         // Pictures of the website (docs/gui-contract.md): the menu of a message, a reply, the emoji
         // picker, the mention list, the agenda, the end of the call settings.
@@ -397,7 +417,8 @@ Item {
         id: save
         // A picture of a large file or of a call window needs a moment to load.
         interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callSharing" || hook.spec.view === "callRinging") ? 3500
-            : hook.spec && hook.spec.view === "viewer" ? 6000 : hook.spec && hook.spec.view === "voicePaused" ? 2000 : 1200
+            : hook.spec && hook.spec.view === "viewer" ? 6000 : hook.spec && hook.spec.view === "voicePaused" ? 2000
+                : hook.spec && String(hook.spec.view).indexOf("keysScan") === 0 ? 3500 : 1200
         onTriggered: {
             if (hook.spec.report) {
                 reporter.run(!hook.spec.view)

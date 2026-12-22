@@ -167,7 +167,8 @@ What exists today:
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Keys and trust.** One place for your OpenPGP keys and your contacts' keys: origin, dates,
   fingerprint, trust level (unknown, seen, verified, blocked, kept only on your computer), new
-  key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code, and
+  key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code
+  (shown, or scanned with the camera or from a picture, read in the sandboxed decoder), and
   Matrix device verification in its own section. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so

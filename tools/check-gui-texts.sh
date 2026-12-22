@@ -38,6 +38,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-error- unreadable too-big not-ours too-new no-backup write need-passphrase wrong-passphrase weak-passphrase age-format work-factor corrupt resources nothing-selected
   family settings-io-pass-strength- 0 1 2 3
   family settings-io-change- added changed removed
+  family qr-error- none picture open too-large failed unavailable other kind
   family settings-io-group- settings areas accounts
   family cache-retention- off 1h 1d 7d 30d 90d 1y forever
   family lock-pass-result- set removed wrong short wait

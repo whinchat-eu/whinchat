@@ -6,9 +6,10 @@ import eu.whinchat.app
 import "PgpUtil.js" as PgpUtil
 
 // Comparing a key's fingerprint with its owner: the fingerprint in groups of four, a QR code of
-// the fingerprint and name, and the check of what the other side sent as text. There is no
-// camera here: a code is read by pasting its text (or opening a text file). Checking changes
-// nothing; "Mark as verified" is the person's own decision.
+// the fingerprint and name, and the check of what the other side sent. A code is read by
+// pasting its text, opening a text file, or scanning it (QrScanDialog: the camera, or a
+// picture file, read in the decoder process). Checking changes nothing; "Mark as verified" is
+// the person's own decision.
 AppDialog {
     id: root
     // One key of the view (`contacts` or `own`).
@@ -18,6 +19,7 @@ AppDialog {
     readonly property bool checked: notice !== null && String(notice.kind).indexOf("payload-") === 0
     readonly property bool isOwn: key.kind !== undefined
     readonly property alias pasteField: paste
+    readonly property alias scanDialog: scanner
 
     title: App.tr("keys-verify-title", App.revision)
     preferredWidth: Theme.px(560)
@@ -37,6 +39,15 @@ AppDialog {
                 destroy()
             }
             onRejected: destroy()
+        }
+    }
+
+    QrScanDialog {
+        id: scanner
+        wanted: ["key"]
+        onScanned: (kind, text) => {
+            paste.text = text
+            Pgp.checkPayload(text)
         }
     }
 
@@ -146,6 +157,19 @@ AppDialog {
         AppButton {
             text: App.tr("keys-verify-check-file", App.revision)
             onClicked: fileDialog.createObject(root).open()
+        }
+        AppButton {
+            objectName: "keysVerifyScan"
+            glyph: "video-camera"
+            text: App.tr("keys-verify-scan", App.revision)
+            Accessible.description: App.tr("qr-scan-hint", App.revision)
+            onClicked: scanner.openCamera()
+        }
+        AppButton {
+            objectName: "keysVerifyScanFile"
+            text: App.tr("keys-verify-scan-file", App.revision)
+            Accessible.description: App.tr("qr-file-hint", App.revision)
+            onClicked: scanner.openFile()
         }
     }
     Txt {

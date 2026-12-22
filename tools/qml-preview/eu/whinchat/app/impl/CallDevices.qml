@@ -97,6 +97,26 @@ QtObject {
         peak = 0
     }
     function previewUrl(rev) { return cameraOpen ? "data:image/bmp;base64,Qk0=" : "" }
+    // The QR scan (bridge/devices.rs): a test sets `scanResult` (what the decoder read) and
+    // `scanStartError`; `scanning` is the camera of the scan.
+    property bool scanning: false
+    property string scanStartError: ""
+    property var scanResult: ({})
+    function scanStart() {
+        note("scanStart", [])
+        if (scanStartError !== "") return scanStartError
+        scanning = true
+        cameraOpen = true
+        return ""
+    }
+    function scanStop() {
+        note("scanStop", [])
+        scanning = false
+        cameraOpen = testing && cameraOpen
+        scanResult = ({})
+    }
+    function scanPoll() { return JSON.stringify(Object.assign({ busy: false, kind: "", text: "", error: "", frames: 0 }, scanResult, { scanning: scanning })) }
+    function scanFile(path) { note("scanFile", [path]) }
     function videoUrl(which, maxWidth, rev) { return "" }
 
     // For tests.

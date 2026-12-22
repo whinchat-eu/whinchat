@@ -142,7 +142,9 @@ OpenPGP-Nachrichten sind experimentell und aus, bis du sie einschaltest (**Einst
 OpenPGP**). **Schlüssel und Vertrauen verwalten** zeigt deine Schlüssel und die deiner Kontakte,
 jeweils mit einer Stufe: unbekannt, gesehen, bestätigt oder gesperrt. Die Stufe ist deine eigene
 Entscheidung und bleibt nur auf diesem Rechner. Vergleiche einen Fingerabdruck (oder seinen
-QR-Code) mit der Person, der der Schlüssel gehört, bevor du ihn als bestätigt markierst. Ein anderer
+QR-Code) mit der Person, der der Schlüssel gehört, bevor du ihn als bestätigt markierst. **Mit der
+Kamera scannen** liest den Code der Person; die Kamera ist nur an, solange das Scanfenster offen ist.
+**Code aus einem Bild lesen** nimmt stattdessen ein Bildschirmfoto des Codes. Ein anderer
 Schlüssel für eine Adresse, die du schon kennst, wird nie still benutzt: Du entscheidest, ob du den
 alten behältst, den neuen nimmst oder beide behältst, und bis dahin wird nichts gesendet. Bei
 Matrix bestätigst du andere Geräte und Personen durch den Vergleich von Emoji.

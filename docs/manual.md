@@ -130,7 +130,9 @@ synthetic media engine, not against real servers, so expect rough edges.
 OpenPGP messages are experimental and off until you switch them on (**Settings > OpenPGP**).
 **Manage keys and trust** shows your keys and your contacts' keys with a level for each: unknown,
 seen, verified or blocked. The level is your own decision, kept on this computer only. Compare a
-fingerprint (or its QR code) with the owner before you mark a key verified. A different key for an
+fingerprint (or its QR code) with the owner before you mark a key verified. **Scan with the
+camera** reads the owner's code; the camera is on only while the scan window is open. **Read the
+code from a picture** takes a screenshot of the code instead. A different key for an
 address you already know is never used silently: you decide to keep the old key, take the new one or
 keep both, and nothing is sent in the meantime. On Matrix you verify other devices and people by
 comparing emoji. Details: `docs/keys-and-trust.md`, `docs/pgp.md`.

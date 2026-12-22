@@ -145,6 +145,8 @@ struct State {
     video_ok: bool,
     calls: Vec<ActiveCall>,
     test: Option<Test>,
+    /// The scan dialog of a QR code is open: the camera runs for it alone (core/qrscan.rs).
+    scan: bool,
     test_max: Duration,
     mic: Box<dyn AudioCapture>,
     spk: Box<dyn AudioPlayback>,
@@ -229,6 +231,7 @@ impl State {
         let off = self.prefs.camera_off_when_hidden;
         (self.calls.iter().any(|c| c.video) && !(off && self.call_hidden))
             || (self.test.is_some_and(|t| t.camera) && !(off && self.hidden))
+            || (self.scan && !self.hidden)
     }
 
     fn want_screen(&self) -> bool {
@@ -386,6 +389,7 @@ impl DeviceHost {
             video_ok: true,
             calls: Vec::new(),
             test: None,
+            scan: false,
             test_max: TEST_MAX,
             open_ids: [String::new(), String::new(), String::new()],
             framer: Framer::default(),
@@ -738,6 +742,8 @@ impl DeviceHost {
             st.calls.clear();
             st.test = None;
             st.ring = None;
+            st.scan = false;
+            st.factory.scanning(false);
             st.close_all();
         }
         self.changed();
@@ -761,8 +767,11 @@ impl DeviceHost {
             if hidden {
                 st.ptt_held = false;
                 // A test of the settings page is for someone who looks at it: hidden to the
-                // tray or minimised, it ends (the microphone does not listen to nobody).
+                // tray or minimised, it ends (the microphone does not listen to nobody). So
+                // does a scan of a QR code.
                 st.test = None;
+                st.scan = false;
+                st.factory.scanning(false);
             }
             st.reconcile()
         };
@@ -910,6 +919,53 @@ impl DeviceHost {
         Ok(failures)
     }
 
+    /// Opens the camera for the scan dialog of a QR code, and only for it: not while locked, not
+    /// where the policy forbids video, never while the window is hidden. Ends with
+    /// [`DeviceHost::scan_stop`], on lock and when the window is hidden.
+    pub fn scan_start(&self) -> Result<Vec<Failure>, DeviceError> {
+        let failures = {
+            let mut st = lock(&self.st);
+            if st.locked {
+                return Err(DeviceError::Locked);
+            }
+            if !(st.calls_ok && st.video_ok) {
+                return Err(DeviceError::Forbidden);
+            }
+            if st.hidden {
+                return Err(DeviceError::Failed);
+            }
+            st.scan = true;
+            st.factory.scanning(true);
+            let failures = st.reconcile();
+            if !st.cam.is_open() {
+                st.scan = false;
+                st.factory.scanning(false);
+                return Err(failures.first().map_or(DeviceError::NoDevice, |f| f.error));
+            }
+            failures
+        };
+        self.changed();
+        Ok(failures)
+    }
+
+    /// Closes the camera of the scan (the dialog closed).
+    pub fn scan_stop(&self) {
+        {
+            let mut st = lock(&self.st);
+            st.scan = false;
+            st.factory.scanning(false);
+            st.reconcile();
+        }
+        self.changed();
+    }
+
+    /// Whether the camera runs for a scan.
+    #[must_use]
+    pub fn scanning(&self) -> bool {
+        let st = lock(&self.st);
+        st.scan && st.cam.is_open()
+    }
+
     /// Ends the test (leaving the page does this).
     pub fn test_stop(&self) {
         {
@@ -998,6 +1054,56 @@ mod tests {
         let p = f.probe();
         let h = DeviceHost::new(f.clone(), path, Arc::new(|| {}));
         (h, f, p)
+    }
+
+    #[test]
+    fn the_camera_runs_for_a_qr_scan_only_while_the_dialog_is_open_and_shown() {
+        let (h, _, p) = host();
+        assert!(!h.scanning());
+        h.scan_start().unwrap();
+        assert!(h.scanning());
+        assert_eq!(p.open_now(Slot::Camera), 1);
+        assert_eq!(p.open_now(Slot::Microphone), 0, "no microphone for a scan");
+        h.pump_idle();
+        let frame = h.local_video().expect("a picture");
+        assert_eq!(
+            (frame.width, frame.height),
+            (320, 240),
+            "the synthetic code"
+        );
+        h.scan_stop();
+        assert!(!h.scanning());
+        assert_eq!(
+            p.open_now(Slot::Camera),
+            0,
+            "the dialog closed: the camera too"
+        );
+        // Hidden (tray, minimised): the scan ends and does not come back by itself.
+        h.scan_start().unwrap();
+        h.set_window_hidden(true);
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        h.set_window_hidden(false);
+        assert!(!h.scanning());
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        assert_eq!(h.scan_start().map(|_| ()), Ok(()));
+        // The lock (and the panic lock) close it at once; while locked nothing opens.
+        h.lock_down();
+        assert_eq!(p.open_now(Slot::Camera), 0);
+        assert_eq!(h.scan_start().map(|_| ()), Err(DeviceError::Locked));
+        h.unlock();
+        assert_eq!(
+            p.open_now(Slot::Camera),
+            0,
+            "unlock opens nothing by itself"
+        );
+        // A policy without video: no camera, not even for a scan.
+        h.set_policy(true, false);
+        assert_eq!(h.scan_start().map(|_| ()), Err(DeviceError::Forbidden));
+        h.set_policy(true, true);
+        // A camera that fails to open says so, and nothing stays open.
+        p.fail_next_open(Slot::Camera, DeviceError::NoDevice);
+        assert_eq!(h.scan_start().map(|_| ()), Err(DeviceError::NoDevice));
+        assert!(!h.scanning());
     }
 
     fn call(id: &str, video: bool) -> ActiveCall {

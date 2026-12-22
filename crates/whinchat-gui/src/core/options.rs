@@ -137,6 +137,8 @@ pub const VIEWS: &[&str] = &[
     "manualSearch",
     "importCost",
     "accountPrivatePeers",
+    "keysScan",
+    "keysScanOpen",
     "wizard",
     "wizard:language",
     "wizard:look",

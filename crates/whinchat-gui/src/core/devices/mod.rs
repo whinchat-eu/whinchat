@@ -236,6 +236,8 @@ pub trait DeviceFactory: Send + Sync {
     fn revision(&self) -> u64;
     /// Whether the devices are real (a real run) or synthetic.
     fn is_real(&self) -> bool;
+    /// The scan dialog of a QR code opened or closed (the synthetic camera then shows a code).
+    fn scanning(&self, _on: bool) {}
 }
 
 /// Which devices a core uses. The default is synthetic: nothing real is ever opened unless the

@@ -5,7 +5,7 @@
 //! [`Probe`] counts what is open, so a test can state "no device is open" (the privacy rule of
 //! calls) on the devices themselves, not on the bookkeeping of the host.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{
@@ -262,12 +262,48 @@ fn pattern(width: u16, height: u16, n: u64) -> VideoFrame {
     }
 }
 
+/// The code the synthetic camera shows while the scan dialog is open: the comparison code of a
+/// made-up key (it matches no key of the demo, so the dialog shows its warning).
+pub const DEMO_CODE: &str = "whinchat-key:1?fp=0123456789ABCDEF0123456789ABCDEF01234567&uid=Demo%20Bob%20%3Cbob%40example.invalid%3E";
+
+/// A frame with [`DEMO_CODE`] as a QR code, black on white, in the middle.
+fn code_frame() -> VideoFrame {
+    static FRAME: std::sync::OnceLock<VideoFrame> = std::sync::OnceLock::new();
+    FRAME
+        .get_or_init(|| {
+            let (w, h) = (320_usize, 240_usize);
+            let mut i420 = vec![128_u8; w * h * 3 / 2];
+            i420[..w * h].fill(235);
+            let rows = crate::core::pgp::qr::rows(DEMO_CODE).unwrap_or_default();
+            let n = rows.len();
+            let scale = (h / (n + 8).max(1)).max(1);
+            let (x0, y0) = ((w - n * scale) / 2, (h - n * scale) / 2);
+            for (my, row) in rows.iter().enumerate() {
+                for (mx, c) in row.chars().enumerate() {
+                    if c == '1' {
+                        for y in 0..scale {
+                            let at = (y0 + my * scale + y) * w + x0 + mx * scale;
+                            i420[at..at + scale].fill(16);
+                        }
+                    }
+                }
+            }
+            VideoFrame {
+                width: w as u16,
+                height: h as u16,
+                i420,
+            }
+        })
+        .clone()
+}
+
 /// The synthetic camera.
 struct Camera {
     probe: Arc<Probe>,
     lists: Arc<Lists>,
     open: bool,
     n: u64,
+    scanning: Arc<AtomicBool>,
 }
 
 impl VideoCapture for Camera {
@@ -286,6 +322,9 @@ impl VideoCapture for Camera {
             return None;
         }
         self.n += 1;
+        if self.scanning.load(Ordering::SeqCst) {
+            return Some(code_frame());
+        }
         Some(pattern(320, 180, self.n))
     }
 
@@ -405,6 +444,7 @@ fn info(id: &str, name: &str, is_default: bool) -> DeviceInfo {
 pub struct SyntheticDevices {
     probe: Arc<Probe>,
     lists: Arc<Lists>,
+    scanning: Arc<AtomicBool>,
 }
 
 impl Default for SyntheticDevices {
@@ -433,6 +473,7 @@ impl SyntheticDevices {
                 ]),
                 revision: AtomicU64::new(1),
             }),
+            scanning: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -490,6 +531,7 @@ impl DeviceFactory for SyntheticDevices {
             lists: self.lists.clone(),
             open: false,
             n: 0,
+            scanning: self.scanning.clone(),
         })
     }
 
@@ -511,6 +553,10 @@ impl DeviceFactory for SyntheticDevices {
 
     fn is_real(&self) -> bool {
         false
+    }
+
+    fn scanning(&self, on: bool) {
+        self.scanning.store(on, Ordering::SeqCst);
     }
 }
 

@@ -6,8 +6,10 @@ not done. It belongs to `docs/calls-architecture.md` (section 6).
 ## The rule
 
 > A microphone, speaker, camera or screen is open **only while an answered call needs it**, or
-> while the person has a **test** running on the settings page. The one exception is the speaker:
-> it also plays the ring tone (see `docs/calls.md`, "The ring tone").
+> while the person has a **test** running on the settings page. Two exceptions: the speaker also
+> plays the ring tone (see `docs/calls.md`, "The ring tone"), and the camera (alone) runs while the
+> **scan dialog of a QR code** is open (`docs/keys-and-trust.md`; it closes with the dialog, when
+> the window is hidden and on lock).
 
 * **Ringing** (incoming) and **calling** (outgoing) open no microphone, camera or screen. Only the
   speaker opens, for the ring tone or the ringback (if the person did not switch it off, and only

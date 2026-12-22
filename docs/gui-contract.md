@@ -1331,8 +1331,13 @@ choice) with `microphoneMissing`, `speakerMissing`, `cameraMissing`, the switche
 `setMicrophone`, `setSpeaker`, `setCamera`, `choosePttKey(name)` (a letter, a digit, `Space` or
 `F1` to `F12`; `false` for any other), `pttKeyName(code)`, `pttPressed(held)`,
 `testStart(microphone, camera)` and `testStop()` (the tests of the settings page),
-`previewUrl(revision)`. A device opens only for `testStart` or an answered call. There is no
-ring tone: a call that only rings opens no device, so `Calls` and the ring window play nothing.
+`previewUrl(revision)`, and for the QR scan dialog (`QrScanDialog.qml`, docs/keys-and-trust.md)
+`scanStart()` (opens the camera alone; answers a `calldev-error-*` key or `""`), `scanStop()`,
+`scanPoll()` (sends the newest frame to the decoder process, one at a time, and answers
+`{scanning, busy, kind, text, error, frames}`: `kind` is `key`, `mls` or `other`, `text` only for
+the first two, `error` a `qr-error-*` key) and `scanFile(path)` (a picture file, no camera). A
+device opens only for `testStart`, `scanStart` or an answered call; the scan ends on `scanStop`,
+when the window is hidden and on lock. The speaker also opens for the ring tone (docs/calls.md).
 
 Texts: `call-*`, `calls-*`, `settings-page-calls`, `shortcut-call-*`. Run-time families:
 `call-state-*`, `call-end-*`, `call-quality-*`, `call-security-*`, `call-connection-*`,
@@ -1495,6 +1500,11 @@ Rules for QML:
   goes to the contents, Up/Down pick a section, Enter or Right goes to the text (PageUp/PageDown,
   Home/End), Left back, Ctrl+F to the search, Esc closes. `--view manual`, `manualSearch` (searches
   "VPN").
+- **Demo views of the P11 dialogs.** `importCost` (the passphrase of an import whose key needs
+  512 MiB: the cost warning), `accountPrivatePeers` (the first account's settings at "Calls: allow
+  peers in the local network"), `keysScan` (the key comparison, then the scan dialog with the
+  synthetic camera: the code is read in the decoder process and checked) and `keysScanOpen` (the
+  scan dialog with the camera picture kept on screen).
 
 ## Plain error messages
 

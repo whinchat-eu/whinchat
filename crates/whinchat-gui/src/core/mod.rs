@@ -51,6 +51,7 @@ pub mod pgp;
 pub mod plugins;
 pub mod policy;
 mod privlock;
+pub mod qrscan;
 pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView};
 mod privprefs;
 pub mod process;
