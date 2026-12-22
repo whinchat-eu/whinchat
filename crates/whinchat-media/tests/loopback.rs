@@ -944,8 +944,7 @@ fn flip_fingerprint(sdp: &str) -> String {
 
 /// Both sides must stay away from `Connected` and never claim a protected call.
 fn assert_never_connected(h: &Harness) {
-    for who in 0..2 {
-        let s = &h.sides[who];
+    for (who, s) in h.sides.iter().enumerate() {
         assert!(
             !s.states.contains(&MediaState::Connected),
             "side {who}: {:?}",
