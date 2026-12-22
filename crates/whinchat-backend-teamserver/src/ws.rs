@@ -191,14 +191,13 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
         "multiple_channels_viewed" => d
             .get("channel_times")
             .and_then(Value::as_object)
-            .map(|times| {
+            .map_or_else(Vec::new, |times| {
                 times
                     .keys()
                     .take(MAX_VIEWED)
                     .map(|c| Item::Viewed { channel: c.clone() })
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         "post_unread" => {
             let c = if f.broadcast.channel_id.is_empty() {
                 text(d, "channel_id")
