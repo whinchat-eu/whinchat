@@ -28,6 +28,8 @@ use crate::server::Server;
 
 /// The largest frame accepted: a post is at most 16 383 characters; the rest is metadata.
 const MAX_FRAME: usize = 4 << 20;
+/// The most channels one `multiple_channels_viewed` frame is read for.
+const MAX_VIEWED: usize = 100;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize, Default, Debug)]
@@ -185,6 +187,18 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
                 }]
             }
         }
+        // What the server sends when the account reads channels (one or more) on any device.
+        "multiple_channels_viewed" => d
+            .get("channel_times")
+            .and_then(Value::as_object)
+            .map(|times| {
+                times
+                    .keys()
+                    .take(MAX_VIEWED)
+                    .map(|c| Item::Viewed { channel: c.clone() })
+                    .collect()
+            })
+            .unwrap_or_default(),
         "post_unread" => {
             let c = if f.broadcast.channel_id.is_empty() {
                 text(d, "channel_id")
@@ -458,6 +472,18 @@ mod tests {
             [Item::Viewed {
                 channel: "c1".into()
             }]
+        );
+        // What a server of version 12 sends when a channel is read (seen against a real one).
+        assert_eq!(
+            one(
+                r#"{"event":"multiple_channels_viewed","data":{"channel_times":{"c1":1797904013594}},"broadcast":{"user_id":"u1"}}"#
+            ),
+            [Item::Viewed {
+                channel: "c1".into()
+            }]
+        );
+        assert!(
+            one(r#"{"event":"multiple_channels_viewed","data":{"channel_times":null}}"#).is_empty()
         );
         assert_eq!(
             one(
