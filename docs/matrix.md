@@ -103,7 +103,10 @@ A call between two people uses the Matrix VoIP events of version 1 (`m.call.invi
 `m.call.answer`, `m.call.candidates`, `m.call.hangup`, `m.call.reject`, `m.call.select_answer`).
 The backend carries the signalling only; the media runs in `whinchat-media`
 (`docs/calls-architecture.md`). Capabilities: `call_audio`, nothing else (`call_video`,
-`call_screen_share` and `call_group` are off), `call_security` is `TransportOnly`.
+`call_screen_share`, `call_group` and `call_reoffer` are off), `call_security` is `TransportOnly`.
+`m.call.negotiate` is not built: a second offer on a running call (an ICE restart after a long
+outage) is refused and an incoming `negotiate` is ignored, so a call that lost its route and does
+not get it back ends when its reconnect timer runs out.
 
 What the backend does:
 

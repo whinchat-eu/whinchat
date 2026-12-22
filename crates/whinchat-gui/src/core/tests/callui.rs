@@ -29,6 +29,7 @@ fn slow() -> Timeouts {
         calling: Duration::from_secs(300),
         connecting: Duration::from_secs(300),
         reconnecting: Duration::from_secs(300),
+        ice_restart: Duration::from_secs(300),
     }
 }
 

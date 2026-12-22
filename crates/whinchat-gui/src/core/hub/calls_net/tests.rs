@@ -753,6 +753,38 @@ async fn a_relay_over_udp_allocates_carries_data_and_is_released() {
     wait_for(|| !turn.server.lock().unwrap().is_allocated()).await;
 }
 
+#[tokio::test]
+async fn an_ice_restart_releases_the_old_allocation_and_gathers_anew_under_the_same_rules() {
+    let turn = Turn::udp("u").await;
+    let (mut p, mut rx, _d) = pump_with(direct(), true, true);
+    // "Hide my address": relays only.
+    p.open_session(S, &[ice(&[&turn_url(turn.addr, false)], Some("u"))], true)
+        .unwrap();
+    let (first, _) = candidate_of(&mut rx).await;
+    expect(&mut rx, |m| {
+        matches!(m, NetMsg::GatherDone { .. }).then_some(())
+    })
+    .await;
+    assert!(turn.server.lock().unwrap().is_allocated());
+    // The restart: the old allocation goes (and the process is told which socket), a new one is
+    // asked for with a socket id that was never used.
+    assert_eq!(p.regather(S), vec![first]);
+    assert!(!p.has_socket(S, first));
+    let (second, line) = candidate_of(&mut rx).await;
+    assert!(second.0 > first.0 && second.0 >= OWN_SOCKET_BASE);
+    assert!(line.contains("typ relay"), "{line}");
+    expect(&mut rx, |m| {
+        matches!(m, NetMsg::GatherDone { .. }).then_some(())
+    })
+    .await;
+    assert!(p.has_socket(S, second));
+    assert_eq!(p.socket_count(S), 1);
+    // A session that does not exist has nothing to gather.
+    assert!(p.regather(SessionId(99)).is_empty());
+    p.close_session(S);
+    wait_for(|| !turn.server.lock().unwrap().is_allocated()).await;
+}
+
 async fn wait_for(cond: impl Fn() -> bool) {
     for _ in 0..200 {
         if cond() {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 - Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
   conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
   of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with

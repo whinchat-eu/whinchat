@@ -109,6 +109,7 @@ fn all_caps() -> Capabilities {
         call_audio: true,
         call_video: true,
         call_screen_share: true,
+        call_reoffer: true,
         reactions: true,
         attachments: true,
         read_receipts: true,
@@ -931,6 +932,8 @@ struct Fake {
     signals_out: Mutex<Vec<whinchat_protocol::CallSignal>>,
     /// The same signals with the participant they were sent for.
     signals_peers: Mutex<Vec<(String, whinchat_protocol::CallSignal)>>,
+    /// While set, `send_call_signal` refuses every offer after the first one of the call.
+    refuse_reoffer: std::sync::atomic::AtomicBool,
     /// What `call_ice_servers` answers (default: one STUN server).
     ice: Mutex<Vec<whinchat_protocol::IceServer>>,
     call_error: Mutex<Option<ErrorKind>>,
@@ -1023,6 +1026,7 @@ impl Fake {
             call_seq: Mutex::new(0),
             signals_out: Mutex::new(Vec::new()),
             signals_peers: Mutex::new(Vec::new()),
+            refuse_reoffer: std::sync::atomic::AtomicBool::new(false),
             ice: Mutex::new(vec![whinchat_protocol::IceServer {
                 urls: vec!["stun:stun.example.invalid:3478".into()],
                 username: None,
@@ -1934,6 +1938,17 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("send_call_signal {call} peer={peer:?}"));
+            if self.refuse_reoffer.load(Ordering::SeqCst)
+                && matches!(signal, whinchat_protocol::CallSignal::Offer(_))
+                && self
+                    .signals_out
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|s| matches!(s, whinchat_protocol::CallSignal::Offer(_)))
+            {
+                return Err(Error::new(ErrorKind::InvalidInput, "no second offer"));
+            }
             self.signals_out.lock().unwrap().push(signal.clone());
             self.signals_peers
                 .lock()

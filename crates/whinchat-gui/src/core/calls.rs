@@ -70,6 +70,9 @@ pub struct Timeouts {
     pub connecting: Duration,
     /// A call that lost its route has this long to get it back.
     pub reconnecting: Duration,
+    /// A route that stays lost this long does not come back by itself: the side that made the
+    /// offer asks the media engine for an ICE restart (once per outage).
+    pub ice_restart: Duration,
 }
 
 impl Default for Timeouts {
@@ -79,6 +82,7 @@ impl Default for Timeouts {
             calling: Duration::from_secs(60),
             connecting: Duration::from_secs(30),
             reconnecting: Duration::from_secs(30),
+            ice_restart: Duration::from_secs(8),
         }
     }
 }

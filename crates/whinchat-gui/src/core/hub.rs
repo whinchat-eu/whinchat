@@ -3026,6 +3026,12 @@ impl Core {
         self.inner.calls_view()
     }
 
+    /// Test hook: an event as the media process would send it.
+    #[cfg(test)]
+    pub fn calls_inject_media(&self, event: whinchat_media::proto::Event) {
+        self.inner.calls_inject_media(event);
+    }
+
     /// Fills the call log with a few synthetic lines (the demo's `--view callList`).
     pub fn calls_seed_demo_log(&self) {
         self.inner.calls_seed_demo_log();
