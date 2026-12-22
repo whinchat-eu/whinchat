@@ -478,6 +478,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
+  would have gone out as plain text); like a file, it is refused with a reason.
+- Restoring a key backup or importing a secret key that the key list already holds merges it
+  instead of replacing it, so an older backup can no longer undo a revocation or a later expiry.
+- Mattermost: a post that carries another display name (a webhook or integration) shows the real
+  account in brackets; attachment names and types are made safe like those of the other
+  backends; a user id that is not an id of the server is refused at sign-in.
+- Names in keys and in key-comparison codes lose direction marks and zero-width characters (a
+  name could read as another one); a code with such a name is refused.
 - Importing an encrypted settings file accepts a scrypt work factor of at most 2^20 (1 GiB), not
   2^22 (4 GiB): a hostile `.age` file could make the program allocate gigabytes before the
   passphrase was checked. Export stays at 2^18, as `age` itself writes.
