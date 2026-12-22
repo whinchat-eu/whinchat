@@ -106,6 +106,11 @@ them to the job summary. A skip never passes silently. `WHINCHAT_REQUIRE_SANDBOX
 tests that honour it fail instead of skipping; it is not set here because a container on a
 hosted runner may legitimately have no Landlock.
 
+`--show-output` also prints what passing tests wrote, under `successes:`: the panic of a test
+that checks that a panic is contained ("provider bug", "a send panicked") and the compiler error
+of a `compile_fail` doc test (`PluginHttp::for_tests`) are expected there. The failures are the
+`FAILURE:` lines of the summary at the end.
+
 The runner's kernel has Landlock ABI 8; the developer machine has 9 or more. Tests of the
 sandbox must pass without ABI 9 (`docs/sandbox.md`); the job prints the kernel and the active
 security modules before the tests. A Docker or container-runtime seccomp profile that blocks the
@@ -118,8 +123,13 @@ code). Ubuntu 24.04 ships Qt 6.4.2: the workspace builds there and all Rust test
 the QML tests fail (48 of 166 on the Qt 6.4 engine: `Type ... unavailable`, `Overlay is not
 defined`) and the application would not run. The script therefore skips the QML tests when
 `qmake -query QT_VERSION` is below 6.5, with a `SKIPPED` line, a warning and a line in the
-job summary (`QML_FORCE=1` runs them anyway). On Ubuntu 24.04 use the Flatpak or a newer Qt.
+job summary (`QML_FORCE=1` runs them anyway). The window tests of `whinchat-gui` (the real
+`Main.qml`, `src/ui_tests.rs`) skip the same way, with a `SKIPPED` line, when the Qt the test
+links is older than 6.5. The program itself ends with a message (status 1) when its window
+cannot be built, instead of running on without one. On Ubuntu 24.04 use the Flatpak or a newer Qt.
 This is a finding about the product's minimum, not about the job; the README says Qt 6.5.
+Screen sharing needs `QScreenCapture` (Qt 6.5) as well: with an older Qt, `cpp/call_devices.cpp`
+is built without it and reports screen sharing as unavailable, so the workspace still builds.
 
 ### Container notes
 

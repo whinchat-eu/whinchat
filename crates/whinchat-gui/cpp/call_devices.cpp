@@ -13,7 +13,9 @@
 #include <QtMultimedia/QCameraFormat>
 #include <QtMultimedia/QMediaCaptureSession>
 #include <QtMultimedia/QMediaDevices>
+#if WHINCHAT_SCREEN_CAPTURE
 #include <QtMultimedia/QScreenCapture>
+#endif
 #include <QtMultimedia/QVideoFrame>
 #include <QtMultimedia/QVideoSink>
 
@@ -316,7 +318,11 @@ void CamIn::end()
 
 bool screen_share_supported()
 {
+#if WHINCHAT_SCREEN_CAPTURE
     return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+#else
+    return false;
+#endif
 }
 
 ScreenIn::ScreenIn() = default;
@@ -329,6 +335,7 @@ ScreenIn::~ScreenIn()
 int ScreenIn::begin()
 {
     end();
+#if WHINCHAT_SCREEN_CAPTURE
     if (!screen_share_supported()) {
         return 1;
     }
@@ -365,6 +372,9 @@ int ScreenIn::begin()
     // The portal's dialog opens now; nothing is captured before the person has chosen.
     capture_->start();
     return 0;
+#else
+    return 1;
+#endif
 }
 
 int ScreenIn::state() const
@@ -407,6 +417,7 @@ int ScreenIn::stride() const
 
 void ScreenIn::end()
 {
+#if WHINCHAT_SCREEN_CAPTURE
     if (capture_) {
         capture_->stop();
     }
@@ -414,9 +425,12 @@ void ScreenIn::end()
         session_->setScreenCapture(nullptr);
         session_->setVideoSink(nullptr);
     }
+#endif
     sink_.reset();
     session_.reset();
+#if WHINCHAT_SCREEN_CAPTURE
     capture_.reset();
+#endif
     latest_.reset();
     taken_.reset();
     fresh_ = false;

@@ -597,9 +597,33 @@ fn main() {
     bridge::app::init_web_view();
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
-    if let Some(engine) = engine.as_mut() {
+    // A window that cannot be built (a Qt older than 6.5, a missing QML module) ends the
+    // program with a message; without this it would run on with no window at all.
+    let no_window = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Some(mut engine) = engine.as_mut() {
+        let flag = no_window.clone();
+        engine
+            .as_mut()
+            .on_object_created(move |_, object, _| {
+                if object.is_null() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+            .release();
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
         core::perfmark::mark("qml-loaded", 0);
+    }
+    if no_window.load(std::sync::atomic::Ordering::SeqCst) {
+        eprintln!(
+            "whinchat: the window could not be built (see the QML errors above); \
+             it needs Qt 6.5 or newer, this is Qt {}",
+            core::support::qt_version()
+        );
+        core.shutdown();
+        drop(engine);
+        drop(app);
+        recorder.clean_shutdown();
+        std::process::exit(1);
     }
     let Some(code) = app.as_mut().map(|app| app.exec()) else {
         return;
