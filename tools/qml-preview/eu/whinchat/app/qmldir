@@ -27,3 +27,5 @@ singleton CrashReports 1.0 impl/CrashReports.qml
 singleton Windows 1.0 impl/Windows.qml
 WindowMessagesModel 1.0 impl/WindowMessagesModel.qml
 singleton Convo 1.0 impl/Convo.qml
+singleton Calls 1.0 impl/Calls.qml
+singleton CallDevices 1.0 impl/CallDevices.qml

@@ -16,7 +16,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+, | Open the settings |
 | Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
 | Esc | Close a dialog or the quick switcher; in a narrow window leave the history and go back to the list |
-| Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, F5, F6) are refused as the key |
+| Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, Ctrl+Alt+A/D/H/M/V, F5, F6) are refused as the key |
 | Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
 | Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
 | Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
@@ -47,6 +47,22 @@ of the main window that work with the list (Alt+Up, Ctrl+K, ...) belong to the m
 The buttons beside the composer (attach a file, emoji) and in the message list can be
 reached with Tab (composer) or through the message menu (list); the emoji picker has a
 search field, arrow keys in the grid, Enter inserts, Esc closes.
+
+### Calls
+
+| Key | What it does |
+|---|---|
+| Ctrl+Alt+A | Accept the ringing call (as the kind it is: video stays video) |
+| Ctrl+Alt+D | Decline the ringing call |
+| Ctrl+Alt+H | Hang up the running call |
+| Ctrl+Alt+M | Mute or unmute the microphone of the running call |
+| Ctrl+Alt+V | Turn the camera on or off |
+| Enter, Esc | In the ring window: Enter accepts, Esc silences the ring and leaves the call in the call list |
+| Esc | In the small call window: back to the big one |
+| Push-to-talk key | The key you choose in the settings under Calls; works while a call window has the focus (`docs/calls.md`) |
+
+All buttons of the ring and the call window can be reached with Tab; the call list opens
+from the phone button in the rail or from the command palette ("Calls").
 
 ### Picture viewer and voice messages
 

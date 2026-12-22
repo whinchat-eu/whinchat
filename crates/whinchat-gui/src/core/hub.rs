@@ -1323,6 +1323,7 @@ impl Inner {
                 focus: current.focus.clone(),
                 comfort: current.comfort.clone(),
                 windows: current.windows.clone(),
+                calls: current.calls.clone(),
                 ..backup.settings.clone()
             };
             match inner.commit(settings, target, None).await {
@@ -2970,15 +2971,30 @@ impl Core {
 
     /// Ends every call at once (the lock screen and the panic shortcut use this; `why` is what
     /// the log says).
-    #[allow(dead_code, reason = "hooked up with the privacy rules of calls")]
+    #[cfg(test)]
     pub fn end_all_calls(&self, why: whinchat_protocol::Block) {
         self.inner.calls_end_all(why);
     }
 
     /// What the calls look like now: the calls that exist and the log.
-    #[allow(dead_code, reason = "read by the call interface")]
     pub fn calls_view(&self) -> super::CallsView {
         self.inner.calls_view()
+    }
+
+    /// Fills the call log with a few synthetic lines (the demo's `--view callList`).
+    pub fn calls_seed_demo_log(&self) {
+        self.inner.calls_seed_demo_log();
+    }
+
+    /// `direct`, `group` or `""`: whether a conversation can be called, and as what.
+    pub fn call_conversation_kind(&self, account: &str, conversation: &str) -> &'static str {
+        self.inner
+            .read(|s| s.call_conversation_kind(account, conversation))
+    }
+
+    /// The newest remote picture of a call as a `data:image/bmp` URL (`""` for none).
+    pub fn call_frame_url(&self, account: &str, call: &str) -> String {
+        self.inner.calls_frame_url(account, call)
     }
 
     /// What the `Convo` singleton shows.

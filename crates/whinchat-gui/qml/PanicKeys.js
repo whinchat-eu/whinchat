@@ -37,7 +37,9 @@ const RESERVED = ["Ctrl+K", "Ctrl+F", "Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "C
     "Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y",
     "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9",
     "Ctrl+Shift+C", "Ctrl+Shift+F", "Ctrl+Shift+L", "Ctrl+Shift+B", "Ctrl+Shift+M", "Ctrl+Shift+U",
-    "Ctrl+Shift+N", "Ctrl+Shift+K", "Ctrl+Shift+X", "Ctrl+Shift+Z", "F5", "F6", "Shift+F6"]
+    "Ctrl+Shift+N", "Ctrl+Shift+K", "Ctrl+Shift+X", "Ctrl+Shift+Z", "F5", "F6", "Shift+F6",
+    // Calls: accept, decline, hang up, mute, camera.
+    "Ctrl+Alt+A", "Ctrl+Alt+D", "Ctrl+Alt+H", "Ctrl+Alt+M", "Ctrl+Alt+V"]
 
 function isReserved(seq) {
     return RESERVED.indexOf(seq) >= 0

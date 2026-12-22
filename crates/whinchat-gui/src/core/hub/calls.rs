@@ -20,8 +20,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use whinchat_media::client::{self, MediaClient};
 use whinchat_media::proto::{
-    Command as MediaCommand, Event as MediaEvent, MediaError, MediaPolicy, MediaState, NetFailure,
-    SdpKind, SessionConfig, SessionId,
+    Command as MediaCommand, Event as MediaEvent, FrameData, MediaError, MediaPolicy, MediaState,
+    NetFailure, SdpKind, SessionConfig, SessionId, Track,
 };
 use whinchat_protocol::{
     AccountId, Block, CallDirection, CallError, CallEvent, CallId, CallInput, CallKind, CallSignal,
@@ -30,10 +30,21 @@ use whinchat_protocol::{
 
 use super::{Inner, lock};
 use crate::core::calls::{
-    self, ApplyError, CallBook, CallCommand, CallsConfig, CallsView, LogEntry, LogOutcome,
-    MAX_BUFFERED_SIGNALS, MediaMode, Refusal,
+    self, ApplyError, CallBook, CallCommand, CallsConfig, CallsRules, CallsView, LogEntry,
+    LogOutcome, MAX_BUFFERED_SIGNALS, MediaMode, Refusal,
 };
+use crate::core::notify::Notification;
 use crate::core::state::now_ms;
+
+/// How often the actor asks the media process for its counters while a call runs.
+const STATS_EVERY: Duration = Duration::from_secs(2);
+
+/// The newest decoded picture of a call: planar YUV 4:2:0, `width * height * 3 / 2` bytes.
+pub(super) struct Picture {
+    pub width: u16,
+    pub height: u16,
+    pub i420: Vec<u8>,
+}
 
 /// How long the actor waits for one answer of a backend.
 const BACKEND_WAIT: Duration = Duration::from_secs(20);
@@ -44,6 +55,9 @@ pub(super) struct CallsHub {
     /// The calls that exist and the log; read by the interface.
     book: Mutex<CallBook>,
     revision: AtomicI32,
+    /// The newest remote picture of each call (the interface draws it; nothing is kept after the
+    /// call).
+    frames: Mutex<HashMap<(String, String), Picture>>,
     tx: mpsc::UnboundedSender<Work>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Work>>>,
 }
@@ -55,6 +69,7 @@ impl CallsHub {
             cfg,
             book: Mutex::new(CallBook::default()),
             revision: AtomicI32::new(1),
+            frames: Mutex::new(HashMap::new()),
             tx,
             rx: Mutex::new(Some(rx)),
         }
@@ -83,6 +98,8 @@ enum Work {
     /// Ends every call (lock, panic).
     EndAll(Block),
     ForgetAccount(String),
+    /// Time to ask the media process for its counters.
+    Tick,
 }
 
 type CallKey = (String, CallId);
@@ -120,6 +137,15 @@ impl Inner {
             epochs: HashMap::new(),
             next_epoch: 1,
         };
+        let ticks = self.calls.tx.clone();
+        self.spawn(async move {
+            loop {
+                tokio::time::sleep(STATS_EVERY).await;
+                if ticks.send(Work::Tick).is_err() {
+                    break;
+                }
+            }
+        });
         self.spawn(async move {
             while let Some(work) = rx.recv().await {
                 let Some(inner) = actor.inner.upgrade() else {
@@ -153,12 +179,57 @@ impl Inner {
 
     /// What the interface shows about calls.
     pub(super) fn calls_view(&self) -> CallsView {
+        let locked = self.is_locked();
         let book = lock(&self.calls.book);
+        let mut calls: Vec<calls::CallRow> = book.calls().iter().map(Into::into).collect();
+        let mut log: Vec<LogEntry> = book.log().iter().cloned().collect();
+        let mut keys: Vec<&str> = calls.iter().map(|c| c.account.as_str()).collect();
+        keys.extend(log.iter().map(|e| e.account.as_str()));
+        keys.sort_unstable();
+        keys.dedup();
+        let accounts: Vec<(String, (String, String, String))> = keys
+            .into_iter()
+            .filter_map(|k| Some((k.to_string(), self.read(|s| s.call_account_label(k))?)))
+            .collect();
+        if locked {
+            // Under the lock screen a call has no name and no conversation.
+            for c in &mut calls {
+                c.peer.clear();
+                c.conversation.clear();
+                c.peers.clear();
+            }
+            for e in &mut log {
+                e.peer.clear();
+                e.conversation.clear();
+            }
+        }
         CallsView {
             revision: self.calls.revision.load(Ordering::SeqCst),
-            calls: book.calls().iter().map(Into::into).collect(),
-            log: book.log().iter().cloned().collect(),
+            calls,
+            log,
+            rules: CallsRules {
+                calls_allowed: self.policy.calls_allowed(),
+                video_allowed: self.policy.call_video_allowed(),
+                screen_share_allowed: self.policy.screen_share_allowed(),
+                prefs: lock(&self.saved).calls.clone(),
+            },
+            locked,
+            accounts: accounts.into_iter().collect(),
         }
+    }
+
+    /// The newest remote picture of a call as a `data:image/bmp` URL, at most 640 pixels wide;
+    /// `""` when there is none (or while locked).
+    pub(super) fn calls_frame_url(&self, key: &str, call: &str) -> String {
+        if self.is_locked() {
+            return String::new();
+        }
+        let frames = lock(&self.calls.frames);
+        frames
+            .get(&(key.to_string(), call.to_string()))
+            .map_or_else(String::new, |p| {
+                crate::core::callframe::bmp_data_url(p.width, p.height, &p.i420)
+            })
     }
 
     fn calls_changed(&self) {
@@ -216,6 +287,12 @@ impl Actor {
                         .await;
                 }
             }
+            Work::Tick => {
+                let sessions: Vec<SessionId> = self.routes.values().copied().collect();
+                for session in sessions {
+                    self.send_media(MediaCommand::GetStats { session }).await;
+                }
+            }
             Work::ForgetAccount(key) => {
                 let all = lock(&inner.calls.book).of_account(&key);
                 for call in all {
@@ -269,6 +346,38 @@ impl Actor {
                         self.step(inner, &account, &call, CallInput::Hangup, false)
                             .await;
                     }
+                }
+            }
+            CallCommand::SetScreenShare {
+                account,
+                call,
+                enabled,
+            } => {
+                let call = CallId(call);
+                let allowed = inner
+                    .read(|s| s.caps_of(&account))
+                    .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed());
+                if !allowed && enabled {
+                    return;
+                }
+                // shortcut: the flag follows the request; the screen capture (portal consent) is
+                // another module's job and will set it only when frames really flow.
+                let set = lock(&inner.calls.book).get_mut(&account, &call).map(|r| {
+                    r.sharing = enabled && r.state == CallState::Active;
+                });
+                if set.is_some() {
+                    inner.calls_changed();
+                }
+            }
+            CallCommand::MarkSeen { account } => {
+                lock(&inner.calls.book).mark_seen(&account);
+                inner.calls_changed();
+            }
+            CallCommand::SetPref { key, value } => {
+                let mut ok = false;
+                inner.save_settings(|s| ok = s.calls.set(&key, &value));
+                if ok {
+                    inner.calls_changed();
                 }
             }
             CallCommand::SetMute {
@@ -483,9 +592,19 @@ impl Actor {
             return;
         }
         let call = info.id.clone();
+        let (conversation, peer, kind) =
+            (info.conversation.0.clone(), info.peer.clone(), info.kind);
         let inserted = lock(&inner.calls.book).insert(key, info, now_ms());
         match inserted {
             Ok(()) => {
+                // The rules for notifications decide whether it rings out loud.
+                let ring = inner.calls_ring(key, &conversation, &peer);
+                if let Some(r) = lock(&inner.calls.book).get_mut(key, &call) {
+                    r.silent = ring.is_none();
+                }
+                if let Some(hide) = ring {
+                    inner.calls_notify(key, &call, &conversation, &peer, kind, hide);
+                }
                 inner.calls_changed();
                 self.arm(inner, key, &call, CallState::Ringing);
             }
@@ -599,10 +718,18 @@ impl Actor {
                 }
             }
             MediaEvent::Stats { stats, .. } => {
-                if let Some(r) = lock(&inner.calls.book).get_mut(&key, &call) {
-                    r.path = stats.path;
+                let changed = lock(&inner.calls.book)
+                    .get_mut(&key, &call)
+                    .is_some_and(|r| {
+                        let before = (r.path, r.quality, r.rtt_ms);
+                        r.path = stats.path;
+                        r.quality = calls::quality_of(&stats);
+                        r.rtt_ms = stats.rtt_ms;
+                        before != (r.path, r.quality, r.rtt_ms)
+                    });
+                if changed {
+                    inner.calls_changed();
                 }
-                inner.calls_changed();
             }
             MediaEvent::NetOpen { socket, .. } => {
                 // No socket is opened for the media process until the network pump exists, which
@@ -627,7 +754,27 @@ impl Actor {
                     self.step(inner, &key, &call, input, true).await;
                 }
             }
-            // Frames reach the interface's player later; nothing plays them here.
+            MediaEvent::Frame { frame, .. } => {
+                // Only the newest picture is kept, for the call view; sound is the player's job.
+                if let (
+                    Track::Camera | Track::Screen,
+                    FrameData::Video {
+                        width,
+                        height,
+                        i420,
+                    },
+                ) = (frame.track, frame.data)
+                {
+                    lock(&inner.calls.frames).insert(
+                        (key, call.0),
+                        Picture {
+                            width,
+                            height,
+                            i420,
+                        },
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -718,7 +865,7 @@ impl Actor {
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
         let policy = MediaPolicy {
-            relay_only: false,
+            relay_only: lock(&inner.saved).calls.hide_ip,
             allow_video: inner.policy.call_video_allowed(),
             allow_screen: inner.policy.screen_share_allowed(),
         };
@@ -785,6 +932,8 @@ impl Actor {
         let ck = (key.to_string(), call.clone());
         self.epochs.remove(&ck);
         self.pending.remove(&ck);
+        lock(&inner.calls.frames).remove(&(key.to_string(), call.0.clone()));
+        inner.notify_withdraw(&format!("call-{}", call.0));
         if let Some(session) = self.routes.remove(&ck) {
             self.back.remove(&session);
             self.send_media(MediaCommand::Close { session }).await;
@@ -844,6 +993,7 @@ impl Actor {
             outcome: LogOutcome::Ended(reason),
             started_ms: now_ms(),
             duration_ms: 0,
+            seen: true,
         });
         inner.calls_changed();
     }
@@ -872,4 +1022,129 @@ fn session_of(event: &MediaEvent) -> Option<SessionId> {
         MediaEvent::Error { session, .. } => *session,
         MediaEvent::Ready { .. } => None,
     }
+}
+
+impl Inner {
+    /// Whether an incoming call rings out loud: the rules of the notifications decide as for a
+    /// message of that conversation (mute, block, do not disturb, pause, quiet hours, area, a
+    /// focus profile; an alarm contact breaks through). `Some(hide)` rings, and `hide` says that
+    /// the notification must not name the caller; `None` is silent: no window, no sound, no
+    /// notification, but the call stays in the list and is logged as missed if nobody answers.
+    /// The text rules of messages do not apply: a call has no text.
+    fn calls_ring(&self, key: &str, conversation: &str, peer: &str) -> Option<bool> {
+        let mut incoming = self.read(|s| s.call_incoming_of(key, conversation, peer))?;
+        incoming.alarm = self.alarm_check(&incoming);
+        self.notify_decide(&incoming)
+            .ok()
+            .map(|hide| hide || self.is_locked())
+    }
+
+    /// The desktop notification of a ringing call, when the person chose it.
+    fn calls_notify(
+        &self,
+        key: &str,
+        call: &CallId,
+        conversation: &str,
+        peer: &str,
+        kind: CallKind,
+        hide: bool,
+    ) {
+        if !lock(&self.saved).calls.notify {
+            return;
+        }
+        let (title, body) = self.read(|s| {
+            let name = if hide || peer.is_empty() {
+                String::new()
+            } else {
+                peer.to_string()
+            };
+            let args = serde_json::json!({ "name": name }).to_string();
+            let text = match (name.is_empty(), kind) {
+                (true, _) => s.tr("call-notify-neutral", None),
+                (false, CallKind::Video) => s.tr("call-notify-video", Some(&args)),
+                (false, _) => s.tr("call-notify-audio", Some(&args)),
+            };
+            (s.tr("call-notify-title", None), text)
+        });
+        self.notify_send(&Notification {
+            id: format!("call-{}", call.0),
+            title,
+            body,
+            account: key.to_string(),
+            conversation: conversation.to_string(),
+            urgent: false,
+            sound: false,
+        });
+    }
+}
+
+impl Inner {
+    /// The demo's call history: a few synthetic lines in the log (`--demo --view callList`).
+    /// Never used outside the demo; the names are those of the demo's conversations.
+    pub(super) fn calls_seed_demo_log(&self) {
+        let Some(key) = self
+            .read(super::super::state::State::keys)
+            .into_iter()
+            .next()
+        else {
+            return;
+        };
+        let targets = self.read(|s| s.call_demo_targets(&key, 5));
+        let now = now_ms();
+        let minute = 60_000;
+        let lines = [
+            (CallDirection::Incoming, CallKind::Audio, None, 0, 6),
+            (
+                CallDirection::Incoming,
+                CallKind::Video,
+                Some(EndReasonOrMissed::Missed),
+                0,
+                35,
+            ),
+            (CallDirection::Incoming, CallKind::Video, None, 252_000, 190),
+            (CallDirection::Outgoing, CallKind::Audio, None, 63_000, 420),
+            (
+                CallDirection::Outgoing,
+                CallKind::Video,
+                Some(EndReasonOrMissed::Ended(
+                    whinchat_protocol::EndReason::NetworkBlocked,
+                )),
+                0,
+                1500,
+            ),
+        ];
+        let mut book = lock(&self.calls.book);
+        for ((conversation, peer), (direction, kind, how, duration_ms, ago)) in
+            targets.into_iter().zip(lines)
+        {
+            let outcome = match how {
+                Some(EndReasonOrMissed::Ended(r)) => LogOutcome::Ended(r),
+                Some(EndReasonOrMissed::Missed) => LogOutcome::Missed,
+                None if direction == CallDirection::Incoming && duration_ms == 0 => {
+                    LogOutcome::Missed
+                }
+                None => LogOutcome::Ended(whinchat_protocol::EndReason::Hangup),
+            };
+            book.log_refused(LogEntry {
+                account: key.clone(),
+                call: CallId(format!("demo-{ago}")),
+                conversation,
+                peer,
+                direction,
+                kind,
+                outcome,
+                started_ms: now - ago * minute,
+                duration_ms,
+                seen: outcome != LogOutcome::Missed || ago > 30,
+            });
+        }
+        drop(book);
+        self.calls_changed();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EndReasonOrMissed {
+    Missed,
+    Ended(whinchat_protocol::EndReason),
 }

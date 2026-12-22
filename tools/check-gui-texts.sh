@@ -27,8 +27,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family security-verification- not-applicable unverified verified unknown
   family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance
-  family settings-cat- general accounts notifications privacy appearance ai plugins advanced
+  family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance calls
+  family settings-cat- general accounts notifications privacy appearance ai plugins advanced calls
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows format-bar
   family settings-io-field- new label abbr color area privacy policy sync loosened
   family settings-io-error- unreadable too-big not-ours too-new no-backup write need-passphrase wrong-passphrase weak-passphrase age-format work-factor corrupt resources nothing-selected
@@ -97,6 +97,12 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
   family focus-policy-hint- all alarm none all-dnd
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
+  family call-state- ringing calling connecting active reconnecting ended missed
+  family call-end- missed hangup declined busy timeout policy privacy network failed failed-signaling failed-media failed-ice failed-dtls failed-device
+  family call-quality- unknown good fair poor
+  family call-security- none none-hint transport transport-hint e2e e2e-hint
+  family call-connection- direct relayed unknown
+  family call-notify- title audio video neutral
   # The command palette's titles, the reminder texts and the refusals are used by the core.
   family cmd-settings- general accounts areas notifications focus alarm rules security privacy cache pgp plugins network policy support snippets crash translation summary backup connections appearance
   family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords

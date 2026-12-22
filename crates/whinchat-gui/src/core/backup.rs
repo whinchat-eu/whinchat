@@ -141,6 +141,8 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
         // The recent emoji, the mutes and the unread marks of this computer stay here.
         o.remove("comfort");
         o.remove("windows");
+        // The key chord and the call habits of this computer stay here too.
+        o.remove("calls");
     }
     let v = json!({
         "format": FORMAT, "version": VERSION,
@@ -311,7 +313,10 @@ fn unknown_entries(v: &Value, known_gui: &Value) -> (usize, Vec<String>) {
         // What an export never holds is known but never imported: it counts as ignored too.
         for k in o.keys().filter(|k| {
             !known.contains_key(*k)
-                || matches!(k.as_str(), "alarm" | "focus" | "comfort" | "windows")
+                || matches!(
+                    k.as_str(),
+                    "alarm" | "focus" | "comfort" | "windows" | "calls"
+                )
         }) {
             note("gui", k);
         }
@@ -604,6 +609,7 @@ pub fn plan(
         focus: cur_settings.focus.clone(),
         comfort: cur_settings.comfort.clone(),
         windows: cur_settings.windows.clone(),
+        calls: cur_settings.calls.clone(),
         ..file.settings.clone()
     };
     let (old, new) = (cur_settings.to_value(), file_settings.to_value());

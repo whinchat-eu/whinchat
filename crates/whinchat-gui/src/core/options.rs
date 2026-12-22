@@ -87,6 +87,10 @@ pub const VIEWS: &[&str] = &[
     "chatWindow",
     "gallery",
     "viewer",
+    // Calls (docs/calls.md): the ring of a demo call, a running demo call, the call list.
+    "callRinging",
+    "callActive",
+    "callList",
 ];
 
 impl Options {

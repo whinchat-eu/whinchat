@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use whinchat_media::proto::PathKind;
+use whinchat_media::proto::{MediaStats, PathKind};
 use whinchat_policy::PolicyView;
 use whinchat_protocol::{
     Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallPeer, CallSecurity, CallState,
@@ -101,6 +101,22 @@ pub enum CallCommand {
         call: String,
         enabled: bool,
     },
+    /// Asks to share the screen (or to stop). The hub checks the backend and the policy; the
+    /// capture itself is not part of the call core.
+    SetScreenShare {
+        account: String,
+        call: String,
+        enabled: bool,
+    },
+    /// The missed calls of an account (`""`: all accounts) were looked at.
+    MarkSeen {
+        account: String,
+    },
+    /// One choice of the settings page "Calls" (`CallPrefs::set`).
+    SetPref {
+        key: String,
+        value: String,
+    },
 }
 
 /// Why a call is refused before it exists.
@@ -160,6 +176,57 @@ pub struct LogEntry {
     pub started_ms: i64,
     /// How long it carried media, in milliseconds; 0 for a call that never connected.
     pub duration_ms: i64,
+    /// The person has seen this line (only missed calls start unseen).
+    pub seen: bool,
+}
+
+/// How good the connection of a call is, from the counters of the media process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CallQuality {
+    /// Nothing measured yet.
+    #[default]
+    Unknown,
+    Good,
+    Fair,
+    Poor,
+}
+
+impl CallQuality {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Good => "good",
+            Self::Fair => "fair",
+            Self::Poor => "poor",
+        }
+    }
+}
+
+/// The quality of a call from its counters: the round trip and the share of audio packets that
+/// were lost. Plain numbers; the thresholds are those of common call clients.
+#[must_use]
+pub fn quality_of(stats: &MediaStats) -> CallQuality {
+    let seen = stats
+        .audio_frames_received
+        .saturating_add(stats.packets_lost);
+    if stats.rtt_ms.is_none() && seen == 0 {
+        return CallQuality::Unknown;
+    }
+    // Per mille, so that no float is needed.
+    let loss = stats
+        .packets_lost
+        .saturating_mul(1000)
+        .checked_div(seen)
+        .unwrap_or(0);
+    let rtt = stats.rtt_ms.unwrap_or(0);
+    if rtt >= 400 || loss >= 80 {
+        CallQuality::Poor
+    } else if rtt >= 150 || loss >= 20 {
+        CallQuality::Fair
+    } else {
+        CallQuality::Good
+    }
 }
 
 /// A call that exists.
@@ -179,6 +246,12 @@ pub struct Record {
     pub muted: bool,
     pub video_on: bool,
     pub peers: Vec<CallPeer>,
+    pub quality: CallQuality,
+    pub rtt_ms: Option<u32>,
+    /// The rules for notifications held the ring back: no window, no sound.
+    pub silent: bool,
+    /// The person shares the screen in this call.
+    pub sharing: bool,
 }
 
 impl Record {
@@ -230,6 +303,10 @@ impl CallBook {
             path: None,
             muted: false,
             peers: Vec::new(),
+            quality: CallQuality::Unknown,
+            rtt_ms: None,
+            silent: false,
+            sharing: false,
             info,
         });
         Ok(())
@@ -301,6 +378,7 @@ impl CallBook {
             },
             started_ms: rec.started_ms,
             duration_ms: rec.active_ms.map_or(0, |a| (now_ms - a).max(0)),
+            seen: next != CallState::Missed,
         };
         self.push_log(entry.clone());
         Ok(Applied {
@@ -317,6 +395,15 @@ impl CallBook {
     fn push_log(&mut self, entry: LogEntry) {
         self.log.push_front(entry);
         self.log.truncate(MAX_LOG);
+    }
+
+    /// The missed calls of `account` (`""`: every account) were looked at.
+    pub fn mark_seen(&mut self, account: &str) {
+        for e in &mut self.log {
+            if account.is_empty() || e.account == account {
+                e.seen = true;
+            }
+        }
     }
 
     /// Forgets the log (the panic lock and sign-out do).
@@ -373,10 +460,40 @@ pub struct CallRow {
     pub group: bool,
     /// Whether the media goes straight to the peer (the peer sees this device's address).
     pub direct_path: bool,
+    /// Whether the media goes through a relay (the peer sees the relay, not this device).
+    /// Neither flag is set until a route is made.
+    pub relayed: bool,
     pub muted: bool,
     pub video_on: bool,
     pub peers: Vec<CallPeer>,
     pub started_ms: i64,
+    /// When media first flowed (0 before); the interface counts the time from it.
+    pub active_ms: i64,
+    pub quality: CallQuality,
+    pub rtt_ms: Option<u32>,
+    /// The rules for notifications held the ring back (no window, no sound).
+    pub silent: bool,
+    pub sharing: bool,
+}
+
+/// What the organisation's policy and the person's choices say about calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallsRules {
+    pub calls_allowed: bool,
+    pub video_allowed: bool,
+    pub screen_share_allowed: bool,
+    pub prefs: super::callprefs::CallPrefs,
+}
+
+impl Default for CallsRules {
+    fn default() -> Self {
+        Self {
+            calls_allowed: true,
+            video_allowed: true,
+            screen_share_allowed: true,
+            prefs: super::callprefs::CallPrefs::default(),
+        }
+    }
 }
 
 /// What the interface reads about calls.
@@ -387,6 +504,11 @@ pub struct CallsView {
     pub calls: Vec<CallRow>,
     /// Newest first.
     pub log: Vec<LogEntry>,
+    pub rules: CallsRules,
+    /// The lock screen is on: names and conversations are blanked.
+    pub locked: bool,
+    /// The label, colour and abbreviation of each account that has a call or a log line.
+    pub accounts: std::collections::BTreeMap<String, (String, String, String)>,
 }
 
 impl From<&Record> for CallRow {
@@ -402,10 +524,16 @@ impl From<&Record> for CallRow {
             security: r.security(),
             group: r.info.group,
             direct_path: r.path == Some(PathKind::Direct),
+            relayed: r.path == Some(PathKind::Relay),
             muted: r.muted,
             video_on: r.video_on,
             peers: r.peers.clone(),
             started_ms: r.started_ms,
+            active_ms: r.active_ms.unwrap_or(0),
+            quality: r.quality,
+            rtt_ms: r.rtt_ms,
+            silent: r.silent,
+            sharing: r.sharing,
         }
     }
 }
@@ -602,5 +730,63 @@ mod tests {
         assert_eq!(r.security(), CallSecurity::TransportOnly);
         r.backend = CallSecurity::EndToEnd;
         assert_eq!(CallRow::from(&*r).security, CallSecurity::EndToEnd);
+    }
+
+    fn stats(received: u64, lost: u64, rtt: Option<u32>) -> MediaStats {
+        MediaStats {
+            audio_frames_received: received,
+            packets_lost: lost,
+            rtt_ms: rtt,
+            ..MediaStats::default()
+        }
+    }
+
+    #[test]
+    fn the_quality_follows_the_round_trip_time_and_the_loss() {
+        // Nothing measured says nothing.
+        assert_eq!(quality_of(&stats(0, 0, None)), CallQuality::Unknown);
+        assert_eq!(quality_of(&stats(500, 0, Some(40))), CallQuality::Good);
+        assert_eq!(quality_of(&stats(500, 0, Some(149))), CallQuality::Good);
+        assert_eq!(quality_of(&stats(500, 0, Some(150))), CallQuality::Fair);
+        assert_eq!(quality_of(&stats(500, 0, Some(399))), CallQuality::Fair);
+        assert_eq!(quality_of(&stats(500, 0, Some(400))), CallQuality::Poor);
+        // Loss: 2 % is fair, 8 % is poor (a hundred packets seen in all).
+        assert_eq!(quality_of(&stats(99, 1, Some(20))), CallQuality::Good);
+        assert_eq!(quality_of(&stats(98, 2, Some(20))), CallQuality::Fair);
+        assert_eq!(quality_of(&stats(92, 8, Some(20))), CallQuality::Poor);
+        // Loss without a round trip time still counts; huge numbers do not overflow.
+        assert_eq!(quality_of(&stats(10, 10, None)), CallQuality::Poor);
+        let _ = quality_of(&stats(u64::MAX, u64::MAX, None));
+    }
+
+    #[test]
+    fn marking_as_seen_takes_one_account_or_all() {
+        let entry = |account: &str, call: &str| LogEntry {
+            account: account.into(),
+            call: CallId(call.into()),
+            conversation: "c1".into(),
+            peer: "Demo Bravo".into(),
+            direction: CallDirection::Incoming,
+            kind: CallKind::Audio,
+            outcome: LogOutcome::Missed,
+            started_ms: 0,
+            duration_ms: 0,
+            seen: false,
+        };
+        let mut book = CallBook::default();
+        book.log_refused(entry("corp:a", "1"));
+        book.log_refused(entry("corp:b", "2"));
+        book.mark_seen("corp:b");
+        let seen: Vec<_> = book
+            .log()
+            .iter()
+            .map(|e| (e.call.0.clone(), e.seen))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![("2".to_string(), true), ("1".to_string(), false)]
+        );
+        book.mark_seen("");
+        assert!(book.log().iter().all(|e| e.seen));
     }
 }

@@ -1271,6 +1271,47 @@ file written, without folder).
 A command the policy refuses ends in the usual error text (`error-policy-*`
 keys of `core.ftl`).
 
+## Calls (`Calls` and `CallDevices` singletons)
+
+User level: `docs/calls.md`; the engine and trust model: `docs/calls-architecture.md`. `Main.qml`
+calls `Calls.init()` and `CallDevices.init()` once (a test enforces it). The call buttons and the
+call list are shown only where `Messaging.capsJson[account]` has the capability: `callAudio`,
+`callVideo`, `callScreenShare`, `callGroup` (bools) and `callSecurity` (`"none"`, `"transport"`,
+`"e2e"`, the best the backend can negotiate; the window shows what *was* negotiated, not this).
+
+`Calls` (`bridge/calls.rs`, `core/hub/calls.rs`, `core/callsjson.rs`) mirrors `Core::calls_view`:
+
+| Property | Meaning |
+|---|---|
+| `revision` | Counts every change; pass it to the functions below to make bindings update |
+| `callsJson` | `[{account, call, conversation, peer, direction ("incoming"/"outgoing"), kind ("audio"/"video"), state ("ringing"/"calling"/"connecting"/"active"/"reconnecting"/"ended"), security ("none"/"transport"/"e2e"), group, connection ("direct"/"relayed"/"unknown"), muted, videoOn, sharing, silent, quality ("unknown"/"good"/"fair"/"poor"), rttMs (number or null), startedMs, activeMs, peers [{id, name}]}]`; `silent` is a ring the rules held back |
+| `logJson` | `[{account, call, conversation, peer, direction, kind, outcome ("ended"/"missed"), reason, startedMs, durationMs, seen}]`, newest first, at most 200; `reason` is one of `hangup declined busy timeout policy privacy network failed-signaling failed-media failed-ice failed-dtls failed-device failed` |
+| `rulesJson` | `{locked, callsAllowed, videoAllowed, screenShareAllowed, prefs: {ringSound, ringVolume, notify, echoCancel, noiseSuppress, pttEnabled, pttKey, hideIp}}` (policy and the person's choices) |
+| `accountsJson` | `{accountId: {name, color, abbr}}` for the ring and the list |
+| `ringing`, `heldBack`, `missedUnseen` | Counts for the rail badge: calls that ring loud, calls the rules held back, missed calls not seen |
+
+Invokables: `start(account, conversation, kind)`, `accept(account, call, kind)` (`kind` `audio`
+answers a video call with sound only), `decline`, `hangup`, `setMute(account, call, on)`,
+`setVideo`, `setScreenShare(account, call, on)` (only a request: the banner shows when the core
+reports `sharing`), `markSeen(account)` (`""` for all), `setPref(key, value)` (keys as in `prefs`;
+the value is a string), `kindOf(account, conversation, revision)` (`"direct"`, `"group"` or `""`)
+and `frameUrl(account, call, tick)` (the newest picture of the other side as a `data:image/bmp`
+URL, at most 640 px wide, `""` when none; polled by a timer, no change signal). While the
+program is locked the core blanks names and conversations.
+
+`CallDevices` is the device layer (the devices work): `microphonesJson`, `speakersJson`,
+`camerasJson` (`[{id, name}]`), the chosen ids `microphone`, `speaker`, `camera` (`""` is the
+system choice), `level` (0 to 1), `levelOn`, `previewOn`, `previewUrl`, `lost` (the name of a
+device that went away, else `""`), `pushToTalkOn`, `pttDown`; invokables `selectMicrophone`,
+`selectSpeaker`, `selectCamera`, `startLevel`, `stopLevel`, `startPreview`, `stopPreview`,
+`setPushToTalk(on)`, `pttPressed(down)`, `playRing(volume)`, `stopRing()`. A device opens only
+after `startLevel`, `startPreview` or an accepted call. Until the device layer exists,
+`bridge/calldevices_stub.rs` answers with fixed lists and opens nothing.
+
+Texts: `call-*`, `calls-*`, `settings-page-calls`, `shortcut-call-*`. Run-time families:
+`call-state-*`, `call-end-*`, `call-quality-*`, `call-security-*`, `call-connection-*`,
+`call-notify-*`.
+
 ## Media: viewer, gallery, voice messages (`Media` singleton)
 
 Details and limits: `docs/media.md`. The `Media` singleton owns no message state; the pictures
@@ -1342,7 +1383,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), `callRinging` (the ring window; with `--demo` a demo call rings one second after the start unless `WHINCHAT_DEMO_CALL` is set), `callActive` (starts a demo video call in the open conversation and shows its window), `callList` (the call list with a few synthetic entries), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 

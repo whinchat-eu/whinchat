@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls, interface: the ring window (accept, decline, accept as voice call only), the call window (tiles or speaker, your own picture, mute, camera, share screen, small window, quality indicator, elapsed time), an honest lock of the call (red, encrypted to the server, end-to-end only when negotiated), a direct or relayed notice, a permanent banner while the screen is shared, reasons in words for an ended call, the call list with missed calls and call back, and the settings page Calls (devices with a level meter and a camera preview, echo cancellation, noise suppression, push to talk, "Hide my IP address", ring and notification). Calls ring by the rules of your notifications (mute, do not disturb, pause, quiet hours, focus profiles; alarm contacts break through) and are logged as missed when held back. The panic lock ends every call. Shortcuts Ctrl+Alt+A, D, H, M and V; `docs/calls.md`.
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call

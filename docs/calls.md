@@ -1,0 +1,118 @@
+# Calls
+
+Voice and video calls, in the program itself. This page says what you see, what the program
+never does, and which rules decide whether a call rings. How it is built (processes, WebRTC
+stack, trust) is in `docs/calls-architecture.md`; the interface for the QML code is in
+`docs/gui-contract.md` (singletons `Calls` and `CallDevices`).
+
+A call button appears **only** where the account can place that kind of call. A backend that
+cannot call offers nothing: there is no greyed-out button and no promise. The organisation can
+switch calls, video and screen sharing off (`docs/enterprise.md`); the buttons then stay away
+and the settings page says "set by your organisation".
+
+## What you see
+
+* **Ringing.** A small window on top of the others shows who calls (name, the account, voice or
+  video) with *Accept*, *Decline* and, for a video call, *Accept as voice call only*. Enter
+  accepts, Esc silences the ring and leaves the call in the call list (it can still be answered
+  there until the caller gives up). The microphone and the camera are **not** opened before you
+  accept.
+* **The call.** A window of its own: a tile per person (a grid, or one big speaker with the
+  others small; the button in the bar switches), your own picture small in the corner (only with
+  the camera on), the time, a quality indicator (three bars, with the word as text for screen
+  readers), and the buttons *Mute*, *Camera*, *Share screen*, *Small window* and *Hang up*. Closing
+  the window of a running call makes it small (a bar that stays on top where the desktop lets it);
+  only the red button ends the call.
+* **The lock in the call.** The same words and colours as the lock of a conversation, and it
+  tells the truth:
+
+  | Shown | Meaning |
+  |---|---|
+  | Not protected yet (red) | Nothing is negotiated yet, or the connection is not encrypted |
+  | Encrypted to the server, not end-to-end (blue) | DTLS-SRTP up to the service or the other end of the connection; **the service can listen in**. This is what the first backends offer |
+  | End-to-end encrypted (green) | Shown **only** when the backend really negotiated the keys |
+
+* **Direct or relayed.** A line under the lock says how the media travels. *Direct*: the other
+  side can see your IP address. *Relayed*: through a relay server (TURN), the other side does not
+  see your address. Nothing is shown while that is not yet known.
+* **Sharing your screen.** While you share, a banner "You are sharing your screen" with a *Stop*
+  button stays in the call window, also in the small window. It cannot be hidden. The program
+  asks the desktop what to share; the program never picks a screen on its own.
+* **Why a call ended.** The window says it in words: hung up, declined, busy, not answered, no
+  network path, blocked by the proxy or host rules, blocked by the privacy setting "Hide my IP
+  address", not allowed by your organisation, the device went away, or a failure of signalling,
+  media or encryption.
+* **The call list** (the phone button in the rail, or "Calls" in the command palette). Calls that
+  ring (also the ones the rules held back, see below), calls that run, and the log: missed calls
+  are lit until you have seen them, each row calls back (voice, or video where the account can),
+  *Mark as seen* clears the lit rows, and a button above the list limits it to one account. The
+  rail button shows how many missed calls are not seen. The log lives **in memory only** (at most
+  200 entries): it is gone when the program ends, and it is not part of a settings export.
+
+## Settings: Calls
+
+| Setting | Meaning |
+|---|---|
+| Microphone, speaker, camera | The system choice first, then the devices. A button runs a **level meter** or a **camera preview**; both stop when you leave the page. Nothing opens a device before you press it |
+| Echo cancellation, noise suppression | On by default |
+| Push to talk | Press and hold a key to speak. The key is captured in the settings; keys the program uses (`docs/shortcuts.md`) and your panic key are refused with a message. It works while a call window has the focus, never as a system-wide hook |
+| Hide my IP address | Only relayed connections (TURN); a call that could only go direct is not placed, and the window says why. Off: the notice "the other side can see your IP address when the connection is direct" stays in the settings |
+| Ring sound, volume, test | Whether the ring plays and how loud |
+| Notification for calls | A desktop notification when a call rings |
+
+These settings stay on the device. They are not part of an export (`docs/backup.md`).
+
+## When does a call ring?
+
+An incoming call follows **the same rules as a message of that conversation**; nothing new is
+invented. What the rules say for a call:
+
+| Rule | Call rings (window, sound, notification) | Call still in the list and log |
+|---|---|---|
+| Conversation muted | no | yes, missed if nobody answered |
+| Contact blocked | no | yes |
+| Presence "do not disturb" | no | yes |
+| Notifications paused, or quiet hours | no | yes |
+| Notifications switched off for that area | no | yes |
+| A focus profile that does not let the conversation through | no | yes |
+| Contact marked as an **alarm** contact | **yes**, breaks through pause, quiet hours and a focus profile | yes |
+| Text rules (keywords, regular expressions) | not applied: a call has no text | - |
+| Lock screen on | no window, no names; a neutral notification ("Incoming call", no name) if notifications are allowed, else only the log without names | yes, without names |
+| Calls forbidden by the organisation | the call is refused at once and logged | yes, as "not allowed" |
+
+A call held back this way can be answered from the call list while it lasts. If nobody answers,
+it becomes a missed call; the rail badge counts it silently.
+
+## Privacy
+
+* Microphone and camera are opened **only after you accept** (or after you start a call). They
+  are released at once when you hang up, when the call ends for any reason, when the program is
+  locked and on the panic lock.
+* **The panic lock and the lock screen end every running call** and release the devices before
+  the window is covered. A locked program shows no call content: no name, no conversation.
+* There is **no recording**, and none is planned. There is no setting for it.
+* `require_proxy` and `deny_hosts` apply to calls too. When a call would have to leave the
+  allowed way (a direct UDP path past a proxy, a host on the deny list), the call is **blocked**
+  with a message; it is never sent around the rule. See `docs/calls-architecture.md`.
+* The call buttons and the call list are not shown while an account cannot call. The window of a
+  call never shows a lock that was not negotiated.
+
+## Keyboard and screen readers
+
+Everything is reachable with the keyboard (`docs/shortcuts.md`, section Calls): Tab order follows
+the visual order, Enter and Esc work in the ring, and the shortcuts Ctrl+Alt+A (accept),
+Ctrl+Alt+D (decline), Ctrl+Alt+H (hang up), Ctrl+Alt+M (mute) and Ctrl+Alt+V (camera) work while any
+program window has the focus. They are among the keys the panic shortcut refuses. Buttons carry
+names and roles, the ring and a change of the call state are announced as alerts, the quality is
+a word and not only a colour, and the colours come from the theme (also in the high-contrast
+theme).
+
+## Demo and screenshots
+
+`whinchat --demo` runs calls through a synthetic engine: no network, no device. A test pattern
+stands in for the other side's video.
+
+* `WHINCHAT_DEMO_CALL=audio|video` makes the first demo account ring about four seconds after the start.
+* `--view callRinging`, `--view callActive`, `--view callList`, `--view settings:calls` open the
+  ring window, a running video call, the call list (with a few synthetic entries) and the
+  settings page; see `docs/gui-contract.md`.

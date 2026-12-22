@@ -91,9 +91,11 @@ What exists today:
   engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
-- Planned: voice and video calls. The foundation (call states, a sandboxed media process with a
-  synthetic engine, policy keys) is in place; no backend offers calls yet and no real WebRTC
-  engine is built in. See `docs/calls-architecture.md`.
+- Calls (interface): a ring window, a call window with tiles, an honest lock and a direct or
+  relayed notice, a call list with missed calls, a settings page for devices and "Hide my IP
+  address", and ring rules that follow your notification rules. A button appears only where the
+  account can call; no backend offers calls yet, the demo runs them through a synthetic engine.
+  See `docs/calls.md` and `docs/calls-architecture.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,

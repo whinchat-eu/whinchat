@@ -31,6 +31,7 @@ mod cache;
 mod calendar;
 mod calendar_edit;
 mod calls;
+mod callui;
 mod capsrefresh;
 mod comfort;
 mod convo;

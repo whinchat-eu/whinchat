@@ -59,6 +59,14 @@ AppDialog {
             { keys: "Ctrl+Alt+Right", text: App.tr("shortcut-split-open", App.revision) },
             { keys: "Ctrl+Alt+Left", text: App.tr("shortcut-split-close", App.revision) },
             { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] },
+        { head: App.tr("shortcut-group-calls", App.revision), items: [
+            { keys: "Ctrl+Alt+A", text: App.tr("shortcut-call-accept", App.revision) },
+            { keys: "Ctrl+Alt+D", text: App.tr("shortcut-call-decline", App.revision) },
+            { keys: "Ctrl+Alt+H", text: App.tr("shortcut-call-hangup", App.revision) },
+            { keys: "Ctrl+Alt+M", text: App.tr("shortcut-call-mute", App.revision) },
+            { keys: "Ctrl+Alt+V", text: App.tr("shortcut-call-camera", App.revision) },
+            { keys: "Enter / Esc", text: App.tr("shortcut-call-ring", App.revision) },
+            { keys: "Esc", text: App.tr("shortcut-call-mini", App.revision) } ] },
         { head: App.tr("shortcut-group-window", App.revision), items: [
             { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-open", App.revision) },
             { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-back", App.revision) },
