@@ -30,7 +30,16 @@ impl Captured {
 }
 
 /// Debug logging for [`TARGET`] on this thread, written to the returned sink.
+///
+/// A second dispatcher lives as long as the test binary: while only one is
+/// registered, `tracing` computes the interest of a log line that is hit for
+/// the first time from the default of the thread that hits it, so a parallel
+/// test without a subscriber could switch a line off for every thread.
 fn capture(level: &str) -> (Captured, tracing::subscriber::DefaultGuard) {
+    static SECOND: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+        tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new())
+    });
+    std::sync::LazyLock::force(&SECOND);
     let sink = Captured::default();
     let writer = sink.clone();
     let subscriber = tracing_subscriber::fmt()
