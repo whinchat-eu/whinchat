@@ -56,6 +56,9 @@ WHINCHAT_SIGN_CMD=true refuse "a command that leaves no signature fails" "$MK" 1
 # Real gpg with a throwaway key, when gpg exists.
 if command -v gpg >/dev/null; then
     export GNUPGHOME=$T/gnupg; mkdir -m 700 "$GNUPGHOME"
+    # No smartcard daemon: a plugged-in card (a YubiKey) is never touched, and its key is not
+    # taken as the default signing key.
+    echo disable-scdaemon > "$GNUPGHOME/gpg-agent.conf"
     if gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Test Signer <test@example.invalid>" ed25519 sign never >/dev/null 2>&1; then
         WHINCHAT_SIGN_CMD="gpg --batch --armor --detach-sign" expect "gpg signs" "$MK" 1.2.3 --out "$T/out7"
         expect "gpg signature verifies" gpg --batch --verify "$T/out7/whinchat-1.2.3.tar.gz.asc" "$T/out7/whinchat-1.2.3.tar.gz"

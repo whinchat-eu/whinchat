@@ -37,6 +37,7 @@ cd "$T/clone"
 
 step "throwaway key in $GNUPGHOME"
 mkdir -m 700 "$GNUPGHOME"
+echo disable-scdaemon > "$GNUPGHOME/gpg-agent.conf"   # never touch a plugged-in smartcard
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
     --quick-generate-key "Whinchat dry run <dry-run@example.invalid>" ed25519 sign 1d
 FPR=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')
@@ -55,6 +56,7 @@ ls -l "$DIST"
 step "what a user checks, with a fresh keyring that has only the public key"
 export GNUPGHOME=$T/gnupg-user
 mkdir -m 700 "$GNUPGHOME"
+echo disable-scdaemon > "$GNUPGHOME/gpg-agent.conf"   # never touch a plugged-in smartcard
 gpg --batch --quiet --import "$T/dry-run-key.pub"
 cd "$DIST"
 check "fingerprint of the imported key" bash -c "gpg --batch --with-colons --fingerprint $FPR | grep -q '^fpr:::::::::$FPR:'"

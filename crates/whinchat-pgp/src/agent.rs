@@ -1066,6 +1066,8 @@ mod live {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .unwrap();
+        // No smartcard daemon: a plugged-in token (a YubiKey) is never touched.
+        std::fs::write(dir.join("gpg-agent.conf"), "disable-scdaemon\n").unwrap();
         let home = Home(dir);
         gpg(
             &home.0,
