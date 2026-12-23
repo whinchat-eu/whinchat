@@ -108,7 +108,7 @@ async fn a_start_error_comes_with_a_next_step_and_plain_details() {
     assert_eq!(v["title"], "");
     assert_eq!(
         v["next"],
-        "Check your internet connection and try again. Whinchat connects again by itself when the network is back."
+        "Check your internet connection and try again. Whinchat connects again by itself when the network is back. If it never connects, check the server address; a server with a certificate of your organisation needs its authority under Settings > Network."
     );
     let detail = v["detail"].as_str().unwrap();
     assert!(detail.starts_with("error=network; version="), "{detail}");

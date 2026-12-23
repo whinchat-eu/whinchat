@@ -844,6 +844,9 @@ impl Inner {
                 }
             }
             inner.update(|s| s.set_accounts_state(&k, AccState::Offline));
+            // A backend ends the stream when the service refused the session (or the backend
+            // went): one call tells the person why, else the account would only look offline.
+            inner.reload_conversations(&k).await;
         });
         tasks.events.insert(key.to_string(), handle);
     }

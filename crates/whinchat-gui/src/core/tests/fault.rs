@@ -139,3 +139,22 @@ fn a_draft_that_cannot_be_written_never_replaces_the_good_file_with_a_broken_one
     );
     assert_eq!(drafts.get("a|c").map(|d| d.text), Some("changed".into()));
 }
+
+#[tokio::test]
+async fn an_event_stream_that_ends_on_a_lost_sign_in_says_so() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("fault-stream-end", &factory);
+    h.ready(&["p1"]).await;
+    // The service refused the session: the backend ends the stream (see the backends' event
+    // loops) and every call fails.
+    let fake = factory.fake("p1");
+    *fake.convs_error.lock().unwrap() = Some(ErrorKind::SessionExpired);
+    *fake.events_tx.lock().unwrap() = None;
+    let s = h.until("the banner", |s| !s.error_text.is_empty()).await;
+    assert!(
+        s.error_text.contains("sign-in has expired"),
+        "{}",
+        s.error_text
+    );
+    assert_eq!(h.core.accounts_rows()[0].state, "offline");
+}
