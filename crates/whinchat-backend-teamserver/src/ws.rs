@@ -123,7 +123,7 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
             let Some(mut post) = embedded::<Post>(d, "post") else {
                 return Vec::new();
             };
-            if post.id.is_empty() {
+            if !api::valid_id(&post.id) {
                 return Vec::new();
             }
             post.channel_id = channel(&post);
@@ -132,7 +132,7 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
             vec![Item::Posted { post, mentions_me }]
         }
         "post_edited" => embedded::<Post>(d, "post")
-            .filter(|p| !p.id.is_empty())
+            .filter(|p| api::valid_id(&p.id))
             .map(|mut p| {
                 p.channel_id = channel(&p);
                 Item::Edited(p)
@@ -140,7 +140,7 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
             .into_iter()
             .collect(),
         "post_deleted" => embedded::<Post>(d, "post")
-            .filter(|p| !p.id.is_empty())
+            .filter(|p| api::valid_id(&p.id))
             .map(|p| Item::Deleted {
                 channel: channel(&p),
                 post: p.id,
@@ -148,7 +148,7 @@ pub fn items(f: &Frame, own: &str) -> Vec<Item> {
             .into_iter()
             .collect(),
         "reaction_added" | "reaction_removed" => embedded::<api::PostReaction>(d, "reaction")
-            .filter(|r| !r.post_id.is_empty())
+            .filter(|r| api::valid_id(&r.post_id))
             .map(|r| Item::Reactions {
                 channel: f.broadcast.channel_id.clone(),
                 post: r.post_id,
@@ -417,13 +417,16 @@ mod tests {
 
     #[test]
     fn a_posted_frame_has_the_post_and_the_mention_data() {
-        let post = r#"{\"id\":\"p1\",\"channel_id\":\"c1\",\"user_id\":\"u2\",\"message\":\"hi\",\"create_at\":5}"#;
+        let post = r#"{\"id\":\"p1xxxxxxxxxxxxxxxxxxxxxxxx\",\"channel_id\":\"c1\",\"user_id\":\"u2\",\"message\":\"hi\",\"create_at\":5}"#;
         let f = frame(&format!(
             r#"{{"event":"posted","data":{{"post":"{post}","mentions":"[\"u1\"]","sender_name":"@bob"}},"broadcast":{{"channel_id":"c1"}},"seq":3}}"#
         ));
         match &items(&f, "u1")[..] {
             [Item::Posted { post, mentions_me }] => {
-                assert_eq!((post.id.as_str(), post.channel_id.as_str()), ("p1", "c1"));
+                assert_eq!(
+                    (post.id.as_str(), post.channel_id.as_str()),
+                    ("p1xxxxxxxxxxxxxxxxxxxxxxxx", "c1")
+                );
                 assert!(mentions_me);
             }
             other => panic!("{other:?}"),
@@ -486,22 +489,40 @@ mod tests {
         );
         assert_eq!(
             one(
-                r#"{"event":"reaction_added","data":{"reaction":"{\"user_id\":\"u2\",\"post_id\":\"p1\",\"emoji_name\":\"+1\"}"},"broadcast":{"channel_id":"c1"}}"#
+                r#"{"event":"reaction_added","data":{"reaction":"{\"user_id\":\"u2\",\"post_id\":\"p1xxxxxxxxxxxxxxxxxxxxxxxx\",\"emoji_name\":\"+1\"}"},"broadcast":{"channel_id":"c1"}}"#
             ),
             [Item::Reactions {
                 channel: "c1".into(),
-                post: "p1".into()
+                post: "p1xxxxxxxxxxxxxxxxxxxxxxxx".into()
             }]
         );
         assert_eq!(
             one(
-                r#"{"event":"post_deleted","data":{"post":"{\"id\":\"p1\",\"channel_id\":\"c1\"}"}}"#
+                r#"{"event":"post_deleted","data":{"post":"{\"id\":\"p1xxxxxxxxxxxxxxxxxxxxxxxx\",\"channel_id\":\"c1\"}"}}"#
             ),
             [Item::Deleted {
                 channel: "c1".into(),
-                post: "p1".into()
+                post: "p1xxxxxxxxxxxxxxxxxxxxxxxx".into()
             }]
         );
+    }
+
+    #[test]
+    fn posts_with_an_id_the_server_does_not_make_mean_nothing() {
+        let long = "p".repeat(27);
+        for id in ["p1", "P1XXXXXXXXXXXXXXXXXXXXXXXX", long.as_str()] {
+            let post = format!(r#"{{\"id\":\"{id}\",\"channel_id\":\"c1\"}}"#);
+            for event in ["posted", "post_edited", "post_deleted"] {
+                let f = frame(&format!(
+                    r#"{{"event":"{event}","data":{{"post":"{post}"}},"broadcast":{{"channel_id":"c1"}}}}"#
+                ));
+                assert!(items(&f, "u1").is_empty(), "{event} {id}");
+            }
+            let f = frame(&format!(
+                r#"{{"event":"reaction_added","data":{{"reaction":"{{\"user_id\":\"u2\",\"post_id\":\"{id}\",\"emoji_name\":\"+1\"}}"}},"broadcast":{{"channel_id":"c1"}}}}"#
+            ));
+            assert!(items(&f, "u1").is_empty(), "reaction {id}");
+        }
     }
 
     #[test]

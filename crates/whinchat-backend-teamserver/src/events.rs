@@ -288,7 +288,7 @@ impl Pump {
                 self.pin_check(&post).await?;
             }
             Item::Deleted { channel, post } => {
-                self.emitted.insert(post.clone(), i64::MAX);
+                self.remember(&post, i64::MAX);
                 self.send(Event::MessageDeleted {
                     conversation: ConversationId(channel),
                     message: MessageId(post),
@@ -523,6 +523,9 @@ impl Pump {
                 Err(e) => return Err(e),
             };
             for post in list.oldest_first().into_iter().cloned() {
+                if !api::valid_id(&post.id) {
+                    continue;
+                }
                 let kind = if self.emitted.contains_key(&post.id) || post.create_at <= since {
                     Kind::Edited
                 } else {
@@ -562,5 +565,38 @@ mod tests {
             w = n.min(max);
         }
         assert!(w >= Duration::from_secs(50));
+    }
+
+    #[tokio::test]
+    async fn deletions_without_new_posts_keep_the_reported_ids_bounded() {
+        let m = crate::mock::Mock::http().await;
+        let b = crate::tests::signed_in(&m);
+        let NewStream { tx, rx, stop, .. } = b.inner.start_stream();
+        let mut pump = Pump {
+            inner: b.inner.clone(),
+            session: Session {
+                user_id: crate::tests::me(),
+                display_name: String::new(),
+                token: crate::secret::Secret::new("t"),
+                personal: false,
+            },
+            generation: 0,
+            tx,
+            stop,
+            state: AtomicU8::new(UNKNOWN),
+            based: true,
+            emitted: HashMap::new(),
+            last_seen: 0,
+            typing: Vec::new(),
+        };
+        for i in 0..EMITTED_MAX + 1000 {
+            let item = Item::Deleted {
+                channel: crate::tests::town(),
+                post: format!("{i:026}"),
+            };
+            assert!(pump.handle(item).await.is_ok());
+        }
+        assert!(pump.emitted.len() <= EMITTED_MAX, "{}", pump.emitted.len());
+        drop(rx);
     }
 }

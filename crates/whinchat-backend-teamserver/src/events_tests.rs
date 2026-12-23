@@ -392,16 +392,22 @@ async fn a_channel_whose_missed_posts_cannot_be_read_does_not_stop_the_resync() 
         vec![resp(200, "not json")],
     );
     let p3 = post_json("p3", &dm(), &bob(), "missed", 3000);
+    // A post id the server does not make (27 characters) is not taken.
+    let bad =
+        post_json("p2", &dm(), &bob(), "bad", 2900).replace(&id("p2"), &format!("{}x", id("p2")));
     m.on(
         "GET",
         &format!("/channels/{}/posts", dm()),
-        vec![resp(200, &post_list(&[p3], &["p3"]))],
+        vec![resp(200, &post_list(&[bad, p3], &["p3"]))],
     );
     m.ws_drop();
 
     // (A message or an edit: the first read of the channels may have raced the new list.)
     let missed = until(&mut s, |e| match e {
-        Event::Message(m) | Event::MessageEdited(m) if m.text == "missed" => Some(()),
+        Event::Message(m) | Event::MessageEdited(m) => {
+            assert_ne!(m.text, "bad");
+            (m.text == "missed").then_some(())
+        }
         _ => None,
     });
     tokio::time::timeout(Duration::from_secs(5), missed)
