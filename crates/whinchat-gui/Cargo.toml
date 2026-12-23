@@ -139,6 +139,8 @@ whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", feature
 whinchat-backend-matrix = { path = "../whinchat-backend-matrix", features = ["test-support"] }
 # The in-process TURN server of the pump's tests.
 whinchat-stun = { path = "../whinchat-stun", features = ["test-server"] }
+# A clock that stands still for the send budget test of the pump.
+tokio = { version = "1", features = ["test-util"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"
