@@ -524,6 +524,22 @@ impl Mls {
         self.changed();
     }
 
+    /// An account was removed: the sessions, pins and remembered texts of its conversations
+    /// (`<account>|...`) go.
+    pub fn forget_account(&self, account: &str) {
+        let prefix = format!("{account}|");
+        {
+            let mut g = self.lock();
+            let before = g.convs.len();
+            g.convs.retain(|k, _| !k.starts_with(&prefix));
+            if g.convs.len() == before {
+                return;
+            }
+            g.save();
+        }
+        self.changed();
+    }
+
     /// What a send in `conv` must do. While a session exists (or this side waits for one), the
     /// text is encrypted or not sent at all.
     pub fn plan(&self, conv: &str) -> Plan {

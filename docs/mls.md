@@ -203,7 +203,8 @@ stay unreadable.
   on (its switch was in the file), and no text goes out in a Nextcloud Talk or Mattermost
   conversation until the person presses **Start again** in the bar of a one-to-one chat. Other
   services are not held up; they never carry a session.
-- "Delete all local data" removes the file, the set-aside copy and the keyring entry.
+- "Delete all local data" removes the file, the set-aside copy and the keyring entry. Removing an
+  account removes the sessions, pins and remembered texts of its conversations.
 - No plaintext, key or wire payload is written to the log or the traffic log.
 
 ### Lock level

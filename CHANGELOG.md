@@ -834,6 +834,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Teams: a queued message whose replay was still checking for its server copy when the account
   signed out could go out under the next sign-in's token. The sign-in session is now taken before
   that check (and when Retry is pressed).
+- Removing an account now also removes the MLS sessions (with the remembered texts of its
+  messages) and the OpenPGP settings of its conversations from the sealed files.
 
 ### Packaging
 

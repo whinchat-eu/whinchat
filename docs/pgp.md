@@ -108,7 +108,7 @@ the interface; there is no separate helper process in this stage (see limits).
 - **No keyring, no file.** Without a system keyring (or with `WHINCHAT_NO_KEYRING`, or in the
   demo) the list lives in memory only and is gone when the program ends. Secret keys are never
   written unsealed. "Delete all local data" removes the file, the set-aside copy and the keyring
-  entry.
+  entry. Removing an account removes the settings of its conversations.
 - **Passphrases and PINs** are asked in a dialog of this program, kept in memory for at most ten
   minutes (by key), zeroed when dropped, forgotten by "Remove keys from memory", and never written,
   logged or put in the traffic log. A passphrase that failed is dropped at once.
