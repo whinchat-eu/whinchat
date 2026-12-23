@@ -176,6 +176,19 @@ Item {
             const texts = findAll(view, "pinEntry").map(i => i.text)
             verify(texts[0].indexOf("three") > 0 && texts[2].indexOf("one") > 0)
         }
+        function test_a_pin_entry_shows_foreign_markup_as_text() {
+            caps({ pins: true })
+            // An `<img>` in the label of a Qt menu entry ends the program (Qt 6.12) and loads the
+            // picture from its server; the entry shows the sender's text as plain text.
+            pins([{ id: "a", sender: "<b>Demo</b>", preview: "<img src=\"p.png\">", sentAtMs: 1 },
+                  { id: "b", sender: "Demo Delta", preview: "two", sentAtMs: 2 }])
+            tryVerify(() => find(view, "pinList").visible)
+            find(view, "pinList").clicked()
+            tryVerify(() => findAll(view, "pinEntry").length === 2)
+            const entry = findAll(view, "pinEntry")[1]
+            compare(entry.contentItem.textFormat, Text.PlainText)
+            verify(entry.contentItem.text.indexOf("<img") > 0, entry.contentItem.text)
+        }
 
         // ---- threads ----
         function test_a_root_shows_how_many_replies_and_opens_its_thread() {
