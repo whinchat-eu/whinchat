@@ -87,6 +87,30 @@ pub fn mime_of(name: &str) -> &'static str {
 
 /// Removes staged copies that a crash left behind (a finished or failed upload removes its own).
 /// Only files older than a day go, so an upload that is still running is never touched.
+/// The staging folder, opened without following a link in its place, and a path that names
+/// exactly that open folder (keep the `File` while the path is used). The folder lies in the
+/// host's own folder, where a compromised host can put a link to any folder of the person.
+fn open_staging(dir: &Path) -> Result<(std::fs::File, PathBuf), AttachError> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let d = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(dir)
+            .map_err(|_| AttachError::Save)?;
+        let at = PathBuf::from(format!("/proc/self/fd/{}", d.as_raw_fd()));
+        Ok((d, at))
+    }
+    // Elsewhere the host has no sandbox: it has the person's rights anyway.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let d = std::fs::File::open(dir).map_err(|_| AttachError::Save)?;
+        Ok((d, dir.to_path_buf()))
+    }
+}
+
 fn sweep_stale(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -194,12 +218,11 @@ pub fn prepare_upload(
         });
     }
     let dir = staging.ok_or(AttachError::NoStaging)?;
-    sweep_stale(dir);
-    let target = dir.join(format!(
-        "{}.upload",
-        random_name().ok_or(AttachError::Unreadable)?
-    ));
-    let mut out = private_new(&target).map_err(|_| AttachError::Save)?;
+    let (_open, at) = open_staging(dir)?;
+    sweep_stale(&at);
+    let name_on_disk = format!("{}.upload", random_name().ok_or(AttachError::Unreadable)?);
+    let target = dir.join(&name_on_disk);
+    let mut out = private_new(&at.join(&name_on_disk)).map_err(|_| AttachError::Save)?;
     let staged = Staged(target.clone());
     let mut buf = vec![0u8; 64 * 1024];
     let mut copied = 0u64;
@@ -267,18 +290,15 @@ pub fn prepare_from(
         });
     }
     let dir = staging.ok_or(AttachError::NoStaging)?;
-    sweep_stale(dir);
-    let target = dir.join(format!(
-        "{}.upload",
-        random_name().ok_or(AttachError::Unreadable)?
-    ));
-    let mut out = private_new(&target).map_err(|_| AttachError::Save)?;
+    let (_open, at) = open_staging(dir)?;
+    sweep_stale(&at);
+    let name_on_disk = format!("{}.upload", random_name().ok_or(AttachError::Unreadable)?);
+    let target = dir.join(&name_on_disk);
+    let mut out = private_new(&at.join(&name_on_disk)).map_err(|_| AttachError::Save)?;
     let staged = Staged(target.clone());
     fill(&mut out)?;
     out.sync_all().map_err(|_| AttachError::Save)?;
-    let written = std::fs::metadata(&target)
-        .map_err(|_| AttachError::Save)?
-        .len();
+    let written = out.metadata().map_err(|_| AttachError::Save)?.len();
     if written != size {
         return Err(AttachError::Unreadable);
     }
@@ -559,6 +579,48 @@ mod tests {
         assert!(!copy.contains("data.bin"));
         drop(r);
         assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The staging folder lies in the host's own folder: a compromised host can put a link to
+    /// any folder of the person in its place. The copy never goes there, and the sweep of old
+    /// copies never deletes there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_staging_folder_that_is_a_link_gets_no_copy_and_no_sweep() {
+        let d = dir("stagelink");
+        let elsewhere = d.join("documents");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let old = elsewhere.join("keep.upload");
+        std::fs::write(&old, b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(48))
+            .unwrap();
+        let staging = d.join("staging");
+        std::os::unix::fs::symlink(&elsewhere, &staging).unwrap();
+        let p = d.join("data.bin");
+        std::fs::write(&p, vec![7u8; MAX_INLINE_BYTES + 5]).unwrap();
+        assert_eq!(
+            prepare_upload(&p, u64::MAX, Some(&staging)).unwrap_err(),
+            AttachError::Save
+        );
+        let big = (MAX_INLINE_BYTES + 5) as u64;
+        assert_eq!(
+            prepare_from("n".into(), String::new(), big, Some(&staging), |w| {
+                w.write_all(&vec![1u8; MAX_INLINE_BYTES + 5])
+                    .map_err(|_| AttachError::Save)
+            })
+            .unwrap_err(),
+            AttachError::Save
+        );
+        let left: Vec<_> = std::fs::read_dir(&elsewhere)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["keep.upload"]);
         let _ = std::fs::remove_dir_all(d);
     }
 
