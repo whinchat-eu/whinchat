@@ -30,6 +30,16 @@ const NOT_INTERFACE_FILES: &[&str] = &[
     "voice-message.ogg",
 ];
 
+/// What Qt writes into the app folders by itself (`QStandardPaths::CacheLocation` and
+/// `AppDataLocation` are `<XDG dir>/whinchat`): the QML engine's compiled code, which it loads
+/// again on the next start, the graphics pipeline cache and the web engine's storage.
+const QT_ENTRIES: &[&str] = &[
+    "qmlcache",
+    "qtpipelinecache-x86_64-little_endian-lp64",
+    "qtshadercache-x86_64-little_endian-lp64",
+    "QtWebEngine",
+];
+
 /// The names of entries the interface's code joins to a folder or keeps in a file-name
 /// constant, outside of tests: `.join("name")` and `const X_FILE/X_DIR/MARKER/...: &str`.
 /// shortcut: a name built at run time (`format!`) or kept in a constant of another crate is
@@ -182,6 +192,7 @@ fn the_first_corp_account_gets_no_file_of_the_interface() {
         .chain(crate::core::convo::mentions::seen_file(&p.drafts)),
     );
     names.extend(names_in_the_source());
+    names.extend(QT_ENTRIES.iter().map(|n| (*n).to_string()));
     names.retain(|n| !NOT_INTERFACE_FILES.contains(&n.as_str()));
     names.sort();
     names.dedup();

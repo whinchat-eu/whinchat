@@ -390,8 +390,13 @@ fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     {
         base = rest;
     }
+    // What Qt writes into the app folders by itself (`<cache>/whinchat/qmlcache`, compiled
+    // code the interface loads again; the pipeline and shader caches; `QtWebEngine`).
+    let lower = name.to_ascii_lowercase();
     NOT_THE_FIRST_ACCOUNTS.contains(&base)
         || NOT_THE_FIRST_ACCOUNTS.contains(&name)
+        || lower.starts_with("qt")
+        || lower.starts_with("qml")
         || name.contains(".pre-migration-")
         || name.starts_with(".layout")
 }

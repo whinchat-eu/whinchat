@@ -115,7 +115,9 @@ created but never signed in.
   `NOT_THE_FIRST_ACCOUNTS` in `profile.rs`; the test `core::tests::sandboxlist` of
   `whinchat-gui` checks that list against every file name the interface's code uses), every
   half-written file (`*.tmp`: Landlock ties a rule to the file, and the interface's rename
-  would make it the real one) and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
+  would make it the real one), what Qt writes there by itself (every entry whose name starts
+  with `qt` or `qml`, such as `qmlcache`, the compiled code the interface loads at its next
+  start) and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
   folders the supervisor adds with `--allow-rw <path>`
   (`ProcessBackendFactory::with_allowed_rw`). It cannot read or write
   `profiles/<other>/` or any folder of another backend (test
