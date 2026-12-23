@@ -154,7 +154,10 @@ enforced where it always was: inside the process, in the connector layer of the
 guard, which refuses a host that is not on the sheet before a socket is made.
 What the sandbox adds is the floor under it: a compromised host that bypasses
 the guard can still reach any host on port 443 and the other ports above, but not
-SSH, SMTP, databases, or a service on a loopback port it picked itself.
+SSH, SMTP, databases, or a service on a loopback port it picked itself. One exception: the
+port of the stored server of a Talk, Matrix or Mattermost profile is read from the
+profile's own file, which the host writes; a compromised host can store a port there and
+gets it after its next start.
 
 **Not done: an own network namespace for the host.** A stricter mode (the child
 in `CLONE_NEWUSER|CLONE_NEWNET`, with sockets passed in from the supervisor) was
