@@ -295,16 +295,26 @@ fn is_droppable(e: &Event) -> bool {
 }
 
 impl Ctx {
-    /// Queues a frame. A frame that cannot be encoded is a bug of ours, not
-    /// of the peer, and is dropped.
+    /// Queues a frame. A frame that cannot be encoded, or that the client
+    /// would refuse, is a bug of ours, not of the peer, and is dropped.
     async fn send(&self, frame: &Frame) {
-        if let Ok(bytes) = encode_frame(frame) {
+        if let Ok(bytes) = encode_checked(frame) {
             let _ = self.out.send(bytes).await;
         }
     }
 
     async fn respond(&self, id: u64, response: Response) {
-        self.send(&Frame::Response { id, response }).await;
+        // An answer that cannot go out becomes an error, so the call does not wait forever.
+        let bytes = encode_checked(&Frame::Response { id, response }).or_else(|_| {
+            let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
+            encode_frame(&Frame::Response {
+                id,
+                response: Response::Err(e),
+            })
+        });
+        if let Ok(bytes) = bytes {
+            let _ = self.out.send(bytes).await;
+        }
     }
 
     async fn fail(&self, id: u64, kind: ErrorKind, text: &str) {
@@ -409,7 +419,16 @@ impl Ctx {
                 Response::SignInPrompt,
             ),
             Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
-                v.truncate(MAX_LIST_ITEMS);
+                // One frame holds MAX_NESTED_ITEMS list elements: the spaces first, then
+                // their parents and children as far as they fit.
+                v.truncate(MAX_NESTED_ITEMS);
+                let mut left = MAX_NESTED_ITEMS - v.len();
+                for s in &mut v {
+                    s.parents.truncate(left);
+                    left -= s.parents.len();
+                    s.children.truncate(left);
+                    left -= s.children.len();
+                }
                 Response::Spaces(v)
             }),
             Request::SpaceHierarchy {

@@ -48,7 +48,8 @@ pub struct FakeBackend {
     pub attachment_size: usize,
     /// Whether the optional operations work (else the trait defaults answer).
     pub optional: bool,
-    /// Reactions on each generated message, for the tests of the element limit of a frame.
+    /// Reactions on each generated message, children of the space and `via` servers of the
+    /// space room, for the tests of the element limit of a frame.
     pub nested: usize,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
@@ -828,7 +829,7 @@ impl Backend for FakeBackend {
                     id: ConversationId("!space:example.invalid".into()),
                     name: "Demo Space".into(),
                     parents: Vec::new(),
-                    children: vec![ConversationId("c0".into())],
+                    children: vec![ConversationId("c0".into()); self.nested.max(1)],
                     invited: false,
                 }],
             )
@@ -854,7 +855,7 @@ impl Backend for FakeBackend {
                     joined_members: 2,
                     joined: false,
                     suggested: false,
-                    via: vec!["example.invalid".into()],
+                    via: vec!["example.invalid".into(); self.nested.max(1)],
                 }],
             )
         })

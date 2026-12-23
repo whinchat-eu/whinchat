@@ -525,6 +525,28 @@ async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connec
 }
 
 #[tokio::test]
+async fn an_answer_with_too_many_elements_is_cut_or_refused_and_keeps_the_connection() {
+    let backend = Arc::new(FakeBackend {
+        nested: MAX_NESTED_ITEMS + 5,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    // The spaces answer is cut to what one frame holds.
+    let spaces = r.list_spaces(&acct()).await.unwrap();
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].children.len(), MAX_NESTED_ITEMS - 1);
+    // Another answer above the limit is an error, not silence.
+    let a = acct();
+    let hierarchy = r.space_hierarchy(&a, &spaces[0].id, 10);
+    let err = tokio::time::timeout(Duration::from_secs(5), hierarchy)
+        .await
+        .expect("an answer")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Service);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn attachments_stream_in_bounded_chunks_with_credit() {
     // Many more chunks than the window: stalls forever if credit is broken.
     let size = CHUNK_BYTES_TIMES(ATTACHMENT_WINDOW as usize * 5) + 17;
