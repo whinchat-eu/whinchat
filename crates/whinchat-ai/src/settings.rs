@@ -47,10 +47,12 @@ pub fn parse(bytes: &[u8]) -> Settings {
         return Settings::default();
     };
     let flag = |o: &Value, k: &str| o.get(k).and_then(Value::as_bool) == Some(true);
+    // The limits count characters: the interface cuts what it saves at characters, and what it
+    // saves must read back.
     let text = |o: &Value, k: &str, max: usize| {
         o.get(k)
             .and_then(Value::as_str)
-            .filter(|s| s.len() <= max && !s.chars().any(char::is_control))
+            .filter(|s| s.chars().count() <= max && !s.chars().any(char::is_control))
             .map_or_default(str::to_string)
     };
     let (tr, su) = (v.get("translation"), v.get("summary"));
@@ -153,5 +155,22 @@ mod tests {
                 .join(",")
         );
         assert_eq!(parse(many.as_bytes()).auto.len(), MAX_AUTO);
+    }
+
+    #[test]
+    fn names_with_umlauts_at_the_limit_read_back() {
+        // The interface keeps up to 128 and 512 characters; with umlauts that is more bytes.
+        let s = Settings {
+            summary_url: format!("http://{}", "\u{fc}".repeat(MAX_URL - 7)),
+            summary_model: "\u{e4}".repeat(MAX_MODEL),
+            ..Settings::default()
+        };
+        assert!(s.summary_url.len() > MAX_URL && s.summary_model.len() > MAX_MODEL);
+        assert_eq!(parse(s.to_json().as_bytes()), s);
+        let over = Settings {
+            summary_model: "\u{e4}".repeat(MAX_MODEL + 1),
+            ..Settings::default()
+        };
+        assert_eq!(parse(over.to_json().as_bytes()).summary_model, "");
     }
 }
