@@ -14,7 +14,8 @@
 //!   empty list, so lost pins, trust levels and blocks never pass unnoticed.
 //! - A file that does not open (altered, key lost) or whose write counter is below
 //!   the keyring's (an older copy put back) is not used. It is kept as
-//!   `pgp-keys.bin.unreadable` (one copy), and as with a lost file nothing is written
+//!   `pgp-keys.bin.unreadable` (`.unreadable-2`, ... for later ones; an earlier copy is
+//!   never replaced), and as with a lost file nothing is written
 //!   until the person says to start with an empty list: nothing is silently destroyed,
 //!   an old state is never silently restored, and the loss never passes unnoticed.
 
@@ -282,9 +283,7 @@ impl Store {
 
     fn set_aside(&self) {
         if let Some(p) = &self.path {
-            let mut aside = p.as_os_str().to_owned();
-            aside.push(".unreadable");
-            let _ = std::fs::rename(p, PathBuf::from(aside));
+            crate::core::profilecheck::move_aside(p);
         }
     }
 
@@ -356,9 +355,9 @@ impl Store {
     pub fn destroy(&mut self) {
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
-            let mut aside = p.as_os_str().to_owned();
-            aside.push(".unreadable");
-            let _ = std::fs::remove_file(PathBuf::from(aside));
+            for aside in crate::core::profilecheck::asides_of(p) {
+                let _ = std::fs::remove_file(aside);
+            }
         }
         if let Some(keys) = &self.keys {
             let _ = keys.delete(KEY_NAME);

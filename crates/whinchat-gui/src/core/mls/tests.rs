@@ -640,3 +640,26 @@ impl Mls {
         Some(out)
     }
 }
+
+/// A state set aside keeps its copy when a later state is set aside too.
+#[test]
+fn a_second_state_set_aside_never_replaces_the_first_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let mut copies = Vec::new();
+    for n in 0..2u8 {
+        let bad = [b"WCMLS001".as_slice(), &[n; 64]].concat();
+        std::fs::write(&path, &bad).unwrap();
+        let a = mls(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(a.status(), Status::Unreadable);
+        copies.push(bad);
+    }
+    let kept: Vec<Vec<u8>> = crate::core::profilecheck::asides_of(&path)
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+    for c in &copies {
+        assert!(kept.contains(c), "a copy is gone: {kept:?}");
+    }
+}

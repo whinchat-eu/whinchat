@@ -47,15 +47,13 @@ pub fn path_beside(drafts: &Option<PathBuf>) -> Option<PathBuf> {
         .map(|d| d.join("mls-state.bin"))
 }
 
-fn aside(p: &Path) -> PathBuf {
-    let mut a = p.as_os_str().to_owned();
-    a.push(".unreadable");
-    PathBuf::from(a)
-}
-
 /// The files to remove for "delete all local data".
 pub fn files_of(drafts: &Option<PathBuf>) -> Vec<PathBuf> {
-    path_beside(drafts).map_or_else(Vec::new, |p| vec![aside(&p), p])
+    path_beside(drafts).map_or_else(Vec::new, |p| {
+        let mut v = crate::core::profilecheck::asides_of(&p);
+        v.push(p);
+        v
+    })
 }
 
 pub struct Store {
@@ -126,7 +124,7 @@ impl Store {
             Some((c, body)) if c >= counter => (s, Some(body), Status::Stored),
             Some((_, body)) => (s, Some(body), Status::RolledBack),
             None => {
-                let _ = std::fs::rename(&p, aside(&p));
+                crate::core::profilecheck::move_aside(&p);
                 (s, None, Status::Unreadable)
             }
         }
@@ -189,7 +187,9 @@ impl Store {
     pub fn destroy(&mut self) {
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
-            let _ = std::fs::remove_file(aside(p));
+            for aside in crate::core::profilecheck::asides_of(p) {
+                let _ = std::fs::remove_file(aside);
+            }
         }
         if let Some(k) = &self.keys {
             let _ = k.delete(KEY_NAME);

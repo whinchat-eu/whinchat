@@ -124,9 +124,9 @@ impl Wiring {
 /// The files of the key list (for `delete_all`): the list and the copy set aside.
 pub fn files_of(drafts: &Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
     path_beside(drafts).map_or_else(Vec::new, |p| {
-        let mut aside = p.as_os_str().to_owned();
-        aside.push(".unreadable");
-        vec![p, std::path::PathBuf::from(aside)]
+        let mut v = crate::core::profilecheck::asides_of(&p);
+        v.push(p);
+        v
     })
 }
 

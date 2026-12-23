@@ -144,9 +144,12 @@ pub fn set_aside_unreadable(path: &Path, max: u64) -> bool {
     let ok = super::fsutil::read_bounded(path, max)
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .is_some_and(|v| v.is_object());
-    if ok {
-        return false;
-    }
+    !ok && move_aside(path)
+}
+
+/// Renames `path` to the first free name of `<name>.unreadable`, `<name>.unreadable-2`, ...:
+/// an earlier copy is never replaced. Returns whether it did.
+pub fn move_aside(path: &Path) -> bool {
     let aside = (1..)
         .map(|n| {
             let mut s = path.as_os_str().to_owned();

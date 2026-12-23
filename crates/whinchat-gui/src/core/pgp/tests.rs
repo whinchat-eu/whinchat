@@ -1003,3 +1003,46 @@ fn only_starting_with_an_empty_list_ends_the_block_of_a_lost_one() {
         assert_eq!(r.pgp.plan("a|old"), Plan::Plain, "{how}");
     }
 }
+
+/// A list set aside keeps its copy when a later list is set aside too: the first copy may be
+/// the only one with the person's secret keys (an older copy put back, then a new list begun).
+#[test]
+fn a_second_list_set_aside_never_replaces_the_first_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let alice = generate("alice@example.invalid", None);
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+        r.pgp
+            .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+    }
+    let first = std::fs::read(&path).unwrap();
+    {
+        // A later write, then the first file is put back: set aside, and a new list is begun.
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(false);
+    }
+    std::fs::write(&path, &first).unwrap();
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(r.view("")["status"], "rolled-back");
+        r.pgp.start_empty_list();
+        r.pgp.set_enabled(true);
+        assert_eq!(r.view("")["status"], "stored");
+    }
+    // The new list does not open either.
+    let mut second = std::fs::read(&path).unwrap();
+    let last = second.len() - 1;
+    second[last] ^= 1;
+    std::fs::write(&path, &second).unwrap();
+    let r = rig_with(Some(path.clone()), Some(keys));
+    assert_eq!(r.view("")["status"], "unreadable");
+    let copies: Vec<Vec<u8>> = crate::core::profilecheck::asides_of(&path)
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+    assert!(copies.contains(&first), "the first copy is gone");
+    assert!(copies.contains(&second), "the second copy is gone");
+}
