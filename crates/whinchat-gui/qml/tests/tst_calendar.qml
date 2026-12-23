@@ -30,7 +30,7 @@ Item {
             Calendar.touch()
             dlg.mode = "week"
         }
-        function cleanup() { dlg.editor.close(); dlg.confirmDialog.answered = true; dlg.confirmDialog.close(); dlg.close(); card.confirmDialog.close() }
+        function cleanup() { dlg.preferredWidth = Theme.px(880); dlg.editor.close(); dlg.confirmDialog.answered = true; dlg.confirmDialog.close(); dlg.close(); card.confirmDialog.close() }
 
         // Every item below `root` (including the content of lists) that has this predicate true.
         function all(root, pred) {
@@ -60,6 +60,22 @@ Item {
         }
         function findButton(root, text) { return all(root, it => it instanceof AppButton && it.text === text)[0] }
 
+        // P12: in a small window the toolbar pushed the content past the right edge of the dialog
+        // and squeezed the period to a letter or two.
+        function test_a_narrow_dialog_keeps_the_toolbar_and_the_period_inside() {
+            dlg.preferredWidth = 440
+            open()
+            for (const m of ["week", "agenda"]) {
+                dlg.mode = m
+                wait(50)
+                const inner = dlg.contentItem
+                const refresh = all(inner, it => it.tip === App.tr("calendar-refresh", 0) && it.visible)[0]
+                const right = refresh.mapToItem(inner, refresh.width, 0).x
+                verify(right <= inner.width + 1, m + ": " + right + " > " + inner.width)
+                const period = all(inner, it => it.visible && it.text === dlg.periodText() && it.Accessible.role === Accessible.Heading)[0]
+                verify(period.contentWidth <= period.width + 1, m + ": period cut, " + period.contentWidth + " > " + period.width)
+            }
+        }
         function test_the_agenda_merges_the_accounts_and_marks_overlaps() {
             open()
             dlg.setMode("agenda")
