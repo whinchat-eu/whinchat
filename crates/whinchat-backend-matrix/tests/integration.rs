@@ -1117,6 +1117,42 @@ async fn presence_follows_the_privacy_settings() {
     );
 }
 
+/// A sync that does not say otherwise marks the account online (`set_presence` of `/sync`), so
+/// while presence is off (as it is until the interface's settings arrive) every sync must ask
+/// the homeserver to keep the account offline.
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn presence_off_keeps_a_syncing_account_offline_for_others() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let mut sa = stream(&a, &ame).await;
+    // A message that alice's sync brings: a sync request ran after the setting.
+    let ping = unique("presence-off");
+    b.send_message(&bme, &g, &ping).await.unwrap();
+    wait_for(&mut sa, text_event(&ping)).await;
+    let ping = unique("presence-off again");
+    b.send_message(&bme, &g, &ping).await.unwrap();
+    wait_for(&mut sa, text_event(&ping)).await;
+    let http = raw_http(&i);
+    let token = raw_login(&i, &http, "bob").await;
+    let status: serde_json::Value = http
+        .get(format!(
+            "{}/_matrix/client/v3/presence/{}/status",
+            i.url,
+            path_part(&ame.0)
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(status["presence"], "online", "{status}");
+}
+
 #[tokio::test]
 #[ignore = "needs the Matrix test instance"]
 async fn people_are_found_by_name() {
