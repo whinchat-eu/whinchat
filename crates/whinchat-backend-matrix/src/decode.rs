@@ -28,6 +28,8 @@ pub const MAX_ENTRIES: usize = 4000;
 const PREVIEW_CHARS: usize = 80;
 /// The most people a message mentions, as the other backends keep.
 const MAX_MENTIONS: usize = 100;
+/// The most different reaction keys a message keeps; a new key past them is dropped.
+const MAX_REACTION_KEYS: usize = 100;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -567,6 +569,13 @@ impl Timeline {
                     return vec![Change::NeedsTarget(target)];
                 };
                 if e.reactions.iter().any(|(i, ..)| i == &id) {
+                    return Vec::new();
+                }
+                // Anybody in the room picks the keys, and each one is a list element of
+                // every frame that carries the message.
+                if e.msg.reactions.len() >= MAX_REACTION_KEYS
+                    && !e.msg.reactions.iter().any(|r| r.emoji == key)
+                {
                     return Vec::new();
                 }
                 e.reactions.push((id.clone(), sender, key));

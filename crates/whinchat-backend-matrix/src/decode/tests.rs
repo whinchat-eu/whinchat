@@ -723,6 +723,24 @@ fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
 }
 
 #[test]
+fn the_different_reaction_keys_of_a_message_are_capped() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..MAX_REACTION_KEYS {
+        t.apply(&react(&format!("$r{i}"), BOB, "$1", &format!("k{i}")), &c);
+    }
+    // One more key changes nothing; a key already there still counts.
+    assert!(t.apply(&react("$new", BOB, "$1", "new"), &c).is_empty());
+    let ch = t.apply(&react("$again", ME, "$1", "k0"), &c);
+    let Change::Reactions { reactions, .. } = &ch[0] else {
+        panic!()
+    };
+    assert_eq!(reactions.len(), MAX_REACTION_KEYS);
+    assert_eq!((reactions[0].count, reactions[0].mine), (2, true));
+}
+
+#[test]
 fn an_outgoing_edit_carries_the_html_in_both_copies() {
     let c = edit_content("$1", "fixed", &[], Some("<b>fixed</b>"));
     assert_eq!(c["m.new_content"]["format"], "org.matrix.custom.html");
