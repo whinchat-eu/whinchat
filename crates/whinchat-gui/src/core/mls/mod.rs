@@ -8,7 +8,7 @@
 //! Lock order: the state of the core, then the lock of this module. Nothing here calls into
 //! the core while the lock is held (the notification only queues a refresh).
 
-mod store;
+pub(crate) mod store;
 
 #[cfg(test)]
 mod tests;

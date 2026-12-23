@@ -1,6 +1,6 @@
 //! Profiles written by earlier versions (`testdata/profiles/`, see the README there) open in
 //! this one with everything in them: accounts, settings, the draft, the scheduled message, the
-//! cached history, the bookmark, the OpenPGP key list and the MLS state. The fixtures are
+//! cached history, the bookmark, the `OpenPGP` key list and the MLS state. The fixtures are
 //! copied to a temporary folder first; the keyring is a store in memory filled from the dump.
 
 use serde_json::Value;
@@ -9,15 +9,15 @@ use super::*;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore, MemoryKeyStore};
 
 /// What a profile of one version holds (later versions hold more).
-struct Fixture {
-    name: &'static str,
-    sched: bool,
-    quick: bool,
-    pgp: bool,
-    mls: bool,
+pub(super) struct Fixture {
+    pub(super) name: &'static str,
+    pub(super) sched: bool,
+    pub(super) quick: bool,
+    pub(super) pgp: bool,
+    pub(super) mls: bool,
 }
 
-const FIXTURES: &[Fixture] = &[
+pub(super) const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "p6",
         sched: false,
@@ -62,14 +62,14 @@ const FIXTURES: &[Fixture] = &[
     },
 ];
 
-fn source(name: &str) -> std::path::PathBuf {
+pub(super) fn source(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata/profiles")
         .join(name)
 }
 
 /// The XDG folders below `dir`, as the program finds them (the generator used the same).
-fn paths_in(dir: &std::path::Path) -> LocalPaths {
+pub(super) fn paths_in(dir: &std::path::Path) -> LocalPaths {
     let d = dir.to_path_buf();
     LocalPaths::standard(&move |v: &str| {
         let sub = match v {
@@ -84,7 +84,7 @@ fn paths_in(dir: &std::path::Path) -> LocalPaths {
     })
 }
 
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+pub(super) fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let (f, t) = (e.path(), to.join(e.file_name()));
@@ -97,7 +97,7 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// The keyring of the fixture: entry name to `v1:<key hex>:<counter>`.
-fn keyring(name: &str) -> Arc<MemoryKeyStore> {
+pub(super) fn keyring(name: &str) -> Arc<MemoryKeyStore> {
     let keys = Arc::new(MemoryKeyStore::default());
     let text = std::fs::read_to_string(source(name).join("keyring.json")).unwrap();
     let dump: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
@@ -114,7 +114,7 @@ fn keyring(name: &str) -> Arc<MemoryKeyStore> {
 }
 
 /// The service cannot be reached: what is shown comes from the files.
-fn offline() -> Arc<FakeFactory> {
+pub(super) fn offline() -> Arc<FakeFactory> {
     let f = FakeFactory::new(&["p1", "p2"]);
     *f.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {
         *f.convs_error.lock().unwrap() = Some(ErrorKind::Network);
@@ -123,7 +123,7 @@ fn offline() -> Arc<FakeFactory> {
     f
 }
 
-fn open(dir: &TempDir, keys: &Arc<MemoryKeyStore>) -> Harness {
+pub(super) fn open(dir: &TempDir, keys: &Arc<MemoryKeyStore>) -> Harness {
     let keys = keys.clone();
     start_in(dir.clone(), &offline(), move |cfg, d| {
         cfg.paths = paths_in(d);
@@ -133,7 +133,7 @@ fn open(dir: &TempDir, keys: &Arc<MemoryKeyStore>) -> Harness {
     })
 }
 
-async fn everything_is_there(h: &Harness, fx: &Fixture, round: &str) {
+pub(super) async fn everything_is_there(h: &Harness, fx: &Fixture, round: &str) {
     let at = format!("{} ({round})", fx.name);
     until_ok(&format!("{at}: accounts"), || {
         h.core.accounts_rows().len() == 2
@@ -237,9 +237,7 @@ async fn everything_is_there(h: &Harness, fx: &Fixture, round: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn profiles_of_earlier_versions_open_with_everything_in_them() {
     for fx in FIXTURES {
-        if !source(fx.name).is_dir() {
-            panic!("fixture {} is missing", fx.name);
-        }
+        assert!(source(fx.name).is_dir(), "fixture {} is missing", fx.name);
         let dir = temp_dir(&format!("upgrade-{}", fx.name));
         for sub in ["c", "d", "x", "s"] {
             if source(fx.name).join(sub).is_dir() {

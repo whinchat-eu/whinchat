@@ -37,6 +37,7 @@ mod callui;
 mod capsrefresh;
 mod comfort;
 mod convo;
+mod damaged;
 mod devices;
 mod e2e_calls;
 mod fault;

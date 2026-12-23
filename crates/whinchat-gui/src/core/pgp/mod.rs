@@ -19,7 +19,7 @@ mod keys;
 mod manage;
 pub(crate) mod qr;
 mod send;
-mod store;
+pub(crate) mod store;
 mod view;
 
 #[cfg(test)]

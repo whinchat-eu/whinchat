@@ -42,8 +42,10 @@ For each of Talk, Matrix and Telegram (`whinchat_protocol::layout::ensure`):
    folders 0700 and files 0600. Links are copied as links and never followed; pipes and
    sockets are skipped. The copy is compared with the original before anything moves.
    For Telegram the copy holds the old shared folder, the staging folder and the
-   database folders (this can be large; if the disk is full the move stops here and
-   nothing has changed).
+   database folders (this can be large). The free space is checked before the copy
+   begins (the files rounded up to whole blocks); when it is too small, or the disk
+   fills up during the copy anyway, the move stops here, the half copy is removed and
+   nothing has changed.
 2. **Journal.** The planned steps are written to `.layout-journal` in the backend's
    folder (0600, written whole and synced).
 3. **Rename.** Each file or folder is renamed to its new place: a rename, not a copy
@@ -56,7 +58,8 @@ For each of Talk, Matrix and Telegram (`whinchat_protocol::layout::ensure`):
    last step, and the journal is removed. With the marker present the check at each
    start is one `stat`.
 
-A crash at any step is resumed from the journal at the next start. A failure (for
+A crash at any step is resumed from the journal at the next start (tested with a
+process killed by `SIGKILL` at every step). A failure (for
 example a read-only folder, a full disk, a file that cannot be read) rolls the
 renames back, restores from the copy whatever is missing, removes the copy it made
 once the old layout is whole again, and reports an error of the backend through the
@@ -82,7 +85,54 @@ the copy under the same relative paths), and remove `<backend>/.layout-2`. Chang
 made after the move (new accounts, new messages stored by the backend) are not in the
 copy.
 
+A folder that carries the marker of a later layout (`.layout-3` and up) was moved on
+by a newer version: this version does not touch it and the accounts of that backend
+show an error.
+
 ### What is not moved
 
 The corporate backend is not changed. The message cache, drafts, settings and plugins
 of the interface are not part of this layout.
+
+## When the profile does not open
+
+Every check below changes nothing it cannot undo, and says what happened. The messages of
+a start that ends go to the standard error output (start Whinchat from a terminal to read
+them).
+
+| Situation | What Whinchat does | Way back |
+|---|---|---|
+| A second start on the same profile (same `<config>`) | The second program ends at once with "Whinchat already runs with this profile". The first keeps a lock on `<config>/.instance.lock` for as long as it runs; the system drops it when the program ends, also after a crash. | Use the open window, or end that program first. |
+| A profile saved by a **newer version** (the account store `gui-accounts.json` or a part of `gui.json` with a higher `version`, a sealed file with a higher number in its magic, such as `WCDRAFT3`, or a layout marker `.layout-3`) | The start ends with "This profile was saved by a newer version of Whinchat (file)"; nothing in the profile is changed. For a layout marker the accounts of that backend show an error instead. | Start the newer version again. To use this version anyway, restore a copy of the profile made with it (see below). |
+| `gui-accounts.json` or `gui.json` cannot be read (cut, not JSON, too big, no permission) | It is moved aside unchanged as `<name>.unreadable` (`.unreadable-2`, ... when that exists), the defaults are used, and the window says so. The accounts themselves are still found (they come from the backends); their labels, colours and areas, or the settings, start from the defaults. | Repair the file (or give it back its permission), end Whinchat, and rename it back over the new one. "Delete all local data" removes the copies. |
+| A sealed file (`drafts.bin`, `pgp-keys.bin`, `mls-state.bin`, `quick.bin`, `scheduled.bin`, `contacts.bin`) cannot be read (no permission, too big) | Its status is `unreadable` and nothing is written over it until it can be read again (each write first tries to read it). | Give the file back its permission; the next start (or write) reads it. |
+| A sealed file does not open (altered, cut, of another kind, its key is no longer in the keyring) | It is never read as plain text. Its status is `unreadable`. The OpenPGP key list and the MLS state set it aside as `<name>.unreadable`; the drafts, bookmarks, scheduled messages and the contact book replace it with the next change of that list (its content cannot be used without its key). Nothing else of the profile is affected. | Put back the keyring together with a copy of the file made at the same time. |
+| `pgp-keys.bin` is missing while the keyring says one was written | See [pgp.md](pgp.md): nothing is written or encrypted until the copy is back or you start with an empty list. | Put the copy back and restart. |
+| The disk is full, or the data folder cannot be written | Changes stay in memory, and the window says "Your changes could not be saved to the disk". Files are written whole (a new file, then a rename), so a full disk never leaves half a file. | Free some space; the next change writes everything. |
+
+The tests: `core::tests::damaged` (every sealed and settings file cut, filled with noise,
+emptied, of another kind, without permission), `core::profilecheck` (second program,
+newer files), `layout::tests` (full disk, killed process, newer layout) and
+`core::tests::upgrade` (profiles of the earlier development states, `testdata/profiles`).
+
+### A copy of the whole profile, and going back to an older version
+
+The settings export ([backup.md](backup.md)) holds the settings and the account list, never
+messages, keys or sign-ins. A copy of everything is a copy of the folders, made while
+Whinchat is not running:
+
+```sh
+tar -C ~ -czf whinchat-profile.tar.gz .config/whinchat .local/share/whinchat
+```
+
+The keys that seal the files are in the system keyring (entries `whinchat` / `cache:*`, and
+the sign-ins of the accounts); a copy of the folders without the keyring opens with the
+sealed files `unreadable`. A file copy that is older than the keyring's write counter is
+shown as `rolled-back` and not used (that is the protection against an old copy put back
+by someone else).
+
+To go back to an older version: end Whinchat, move the current folders aside, unpack the
+copy that was made with the older version, and start the older version. Changes made
+with the newer version since the copy are not in it. Versions before this one have none of
+the checks above: they may read a newer profile only in part and write it back without the
+rest, so never start an older version on the folders a newer one has used.

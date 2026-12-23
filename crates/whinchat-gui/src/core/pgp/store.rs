@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore};
 use crate::core::fsutil;
 
-const MAGIC: &[u8; 8] = b"WCPGP001";
+pub(crate) const MAGIC: &[u8; 8] = b"WCPGP001";
 const NONCE_BYTES: usize = 24;
 const KEY_NAME: &str = "pgp-v1";
 const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
