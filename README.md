@@ -202,7 +202,7 @@ What exists today:
 - **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
   tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an
   optional passphrase unlocks. The cache can delete messages after 1 hour, 1 day, 7, 30 or 90
-  days or 1 year, or keep them; an organisation can set a limit. Links
+  days or 1 year, or keep them for ever; an organisation can set a limit. Links
   lose their tracking parameters when opened or copied. See
   [docs/privacy-features.md](docs/privacy-features.md) for what each protects and what not.
 - **Link previews on click.** A link shows its host and a "Preview" button; only
