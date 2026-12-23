@@ -32,6 +32,9 @@ const SAMPLE_TEXT: usize = 400;
 const MAX_ROUTES: usize = 500;
 /// How many matches the preview lists.
 const PREVIEW_MAX: usize = 20;
+/// The most of a rules file read (start or import): the file and an export are written
+/// pretty-printed and the file holds the routes too, so the text is larger than its rules.
+const FILE_BYTES: u64 = 4 * MAX_JSON_BYTES as u64;
 
 #[derive(Default)]
 struct Data {
@@ -53,6 +56,16 @@ pub(super) struct RulesHub {
 
 fn route_to_value(r: &Route) -> Value {
     json!({"area": r.area, "low": r.low, "muted": r.muted})
+}
+
+/// The rules of a rules file in the compact form that [`MAX_JSON_BYTES`] counts, without the
+/// routes: [`RulesHub::store`] measures that form, so every list it kept reads back.
+fn rules_only(v: &Value) -> String {
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("routes");
+    }
+    v.to_string()
 }
 
 /// The routes of a stored file; whatever does not fit is dropped.
@@ -89,17 +102,11 @@ impl RulesHub {
             && p.exists()
         {
             // The file holds the rules and the routes; only the rules count against their limit.
-            let text = fsutil::read_bounded(p, 4 * MAX_JSON_BYTES as u64);
+            let text = fsutil::read_bounded(p, FILE_BYTES);
             let value = text
                 .as_deref()
                 .and_then(|t| serde_json::from_str::<Value>(t).ok());
-            let rules_only = value.as_ref().map(|v| {
-                let mut v = v.clone();
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("routes");
-                }
-                v.to_string()
-            });
+            let rules_only = value.as_ref().map(rules_only);
             if let Some((Ok(parsed), Some(v))) = rules_only.as_deref().map(|t| (parse(t), &value)) {
                 data.rules = parsed.rules;
                 data.routes = routes_from_value(v);
@@ -430,15 +437,17 @@ impl Inner {
 
     /// Reads a rules file the person chose and replaces the list or adds to it.
     fn rules_import(&self, path: &str, replace: bool) {
-        let read =
-            attach::path_of(path).and_then(|p| fsutil::read_bounded(&p, MAX_JSON_BYTES as u64));
+        let read = attach::path_of(path).and_then(|p| fsutil::read_bounded(&p, FILE_BYTES));
         let Some(text) = read else {
             return self.rules_say(|d| {
                 d.status_json =
                     json!({"op":"import","ok":false,"error":"read","rule":0}).to_string();
             });
         };
-        let outcome = parse(&text);
+        // An export is pretty-printed and larger than its rules: the limit counts the compact
+        // form, as at the start, so an export of a list that was kept imports again.
+        let outcome = serde_json::from_str::<Value>(&text)
+            .map_or(Err(ParseError::NotRules), |v| parse(&rules_only(&v)));
         let mut d = lock(&self.rules.data);
         d.status_json = match outcome {
             Ok(p) => {

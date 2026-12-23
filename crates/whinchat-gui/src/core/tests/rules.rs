@@ -415,6 +415,46 @@ async fn a_list_too_large_to_read_back_is_refused_not_saved() {
 }
 
 #[tokio::test]
+async fn an_export_of_a_list_near_the_limit_imports_again() {
+    // The export is pretty-printed and larger than the limit, which counts the compact form:
+    // import measured the file text and refused the export of a list that loads fine.
+    let r = rig("rules-big-export").await;
+    let mut list = Vec::new();
+    loop {
+        let one = parse_one(&big_rule(&format!("b{}", list.len()), 0))
+            .unwrap()
+            .to_value();
+        list.push(one);
+        if json!({"version": 1, "rules": list}).to_string().len() > MAX_JSON_BYTES {
+            list.pop();
+            break;
+        }
+    }
+    let n = list.len();
+    let file = r.h.dir.join("big.json");
+    std::fs::write(&file, json!({"version": 1, "rules": list}).to_string()).unwrap();
+    r.rules(RulesCommand::Import {
+        path: file.to_string_lossy().into_owned(),
+        replace: true,
+    });
+    until_ok("imported", || r.list().len() == n).await;
+    r.rules(RulesCommand::Export {
+        path: file.to_string_lossy().into_owned(),
+    });
+    until_ok("exported", || r.status()["op"] == "export").await;
+    assert_eq!(r.status()["ok"], true);
+    let size = std::fs::metadata(&file).unwrap().len();
+    assert!(size > MAX_JSON_BYTES as u64, "the export is {size} bytes");
+    r.rules(RulesCommand::Import {
+        path: file.to_string_lossy().into_owned(),
+        replace: true,
+    });
+    until_ok("imported again", || r.status()["op"] == "import").await;
+    assert_eq!(r.status()["ok"], true, "{}", r.status());
+    assert_eq!(r.list().len(), n);
+}
+
+#[tokio::test]
 async fn a_rules_file_that_does_not_read_is_set_aside_not_destroyed() {
     let sink = Arc::new(RecordingSink::default());
     let dir = temp_dir("rules-rejected");
