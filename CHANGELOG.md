@@ -658,6 +658,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the public-address check, allowed plain `http` and local addresses, and one "Load" click also
   loaded the other picture addresses of the message. The click-only link preview is the way to
   see what is behind such an address.
+- CLI: a line break in a received text no longer starts a line that reads like a message of
+  its own (a forged `me:` line); further lines of a text are indented.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").
