@@ -1847,7 +1847,7 @@ async fn only_a_chat_of_two_can_be_called() {
 /// The fault table of `docs/backend-contract.md` ("Faults") against Synapse: a fault proxy
 /// between the backend and the instance, which the backend signs in through. The table is for a
 /// read (the history of a room); a send is checked once (a fault ends it, it is not repeated).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 #[ignore = "needs the Matrix test instance"]
 async fn the_fault_table_holds_for_reading_a_room() {
     use whinchat_tls::test_faults::{Fault, FaultProxy, table};

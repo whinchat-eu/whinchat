@@ -148,3 +148,68 @@ async fn plain_http_needs_the_policy_and_never_meets_post_quantum() {
     );
     assert!(i.handshake(&http).await.is_none());
 }
+
+/// A server that answers every request with a server error: the SDK on its own repeats such a
+/// request for a quarter of an hour (and waits as long as a rate limit asks); ours sends it once,
+/// like the other backends, and leaves the retry to the caller.
+#[tokio::test]
+async fn a_server_error_is_not_repeated_by_the_sdk() {
+    use whinchat_tls::test_faults::{Fault, FaultProxy};
+    let unused: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let proxy = FaultProxy::https(unused);
+    proxy.inject("", Fault::status(502), usize::MAX);
+    let i = inner(
+        &proxy.url(),
+        vec![proxy.root_der()],
+        SecurityPolicy::default(),
+    );
+    let server = i.server().unwrap();
+    let client = i.build_client(&server, None).await.unwrap();
+    let r = tokio::time::timeout(
+        Duration::from_secs(20),
+        client.matrix_auth().get_login_types(),
+    )
+    .await;
+    assert!(r.expect("the request ends").is_err());
+    assert_eq!(proxy.hits(""), 1);
+}
+
+/// A gateway in front of the homeserver answers 502, 503 or 504 when it cannot reach it: that
+/// is a server out of reach (with or without a Matrix error body), not an error of the service.
+#[tokio::test]
+async fn a_gateway_error_is_a_network_error() {
+    use whinchat_tls::test_faults::{Fault, FaultProxy};
+    let unused: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let proxy = FaultProxy::https(unused);
+    let i = inner(
+        &proxy.url(),
+        vec![proxy.root_der()],
+        SecurityPolicy::default(),
+    );
+    let server = i.server().unwrap();
+    let client = i.build_client(&server, None).await.unwrap();
+    for code in [502, 503, 504] {
+        for body in [
+            "<html>Bad Gateway</html>",
+            r#"{"errcode":"M_UNKNOWN","error":"x"}"#,
+        ] {
+            proxy.clear();
+            proxy.inject(
+                "",
+                Fault::Status {
+                    code,
+                    headers: Vec::new(),
+                    body: body.into(),
+                },
+                usize::MAX,
+            );
+            let e = client.matrix_auth().get_login_types().await.unwrap_err();
+            assert_eq!(map_http(&e).kind(), ErrorKind::Network, "{code} {body}");
+        }
+    }
+    // A server error of the homeserver itself stays one.
+    proxy.clear();
+    proxy.inject("", Fault::status(500), usize::MAX);
+    let e = client.matrix_auth().get_login_types().await.unwrap_err();
+    assert_eq!(map_http(&e).kind(), ErrorKind::Service);
+}

@@ -255,3 +255,30 @@ Nothing in the trait. A local feature reads the calendar and calls
 `feature::CALENDAR`, `CALENDAR_SYNC`, `ATTACHMENTS`, `REACTIONS` and `EDIT` are
 the keys for the data sheet and for the per-account switches, next to the
 existing ones.
+
+## Faults
+
+Every HTTP backend runs one fault table (`whinchat_tls::test_faults::table`, feature
+`test-server`, never in a release): a fault proxy sits between the backend and its mock server
+(Talk, Mattermost, Teams: unit tests) or the local Synapse (container test) and breaks the
+requests of one call. Each call must end within a bound with the expected error kind, send a
+bounded number of requests, and a send under a fault is never repeated by the backend (no
+doubled message). Telegram runs the rows TDLib can carry against its fake (errors, a hung TDLib,
+no network); TDLib owns the connection and its certificates.
+
+| Fault | Expected | Notes |
+| --- | --- | --- |
+| 401 (token expired) | `SessionExpired` | the event stream ends; the interface makes one call and shows "sign in again" |
+| 403 | `PermissionDenied` | |
+| 429, with and without `Retry-After` | `RateLimited`, at most 4 tries | Talk, Teams and Matrix send a request once and leave the retry to the caller (Matrix: the SDK's own retries are off, they waited up to a quarter of an hour). Mattermost waits out up to 3 short waits (up to 60 s each); a longer wait fails at once. A `Retry-After` date is not read: the backend's own backoff applies |
+| 5xx | `Network` (500 with a Matrix error body: `Service`) | 502, 503 and 504 are a gateway that cannot reach the server. No backend repeats a send after a 5xx |
+| broken JSON | `Service` | |
+| slow server (2 s) | success | |
+| connection dropped or refused | `Network` | a restarted server is used by the next call |
+| no answer (timeout, a connection lost in standby) | `Network` within the request timeout | Talk, Mattermost, Teams 60 s; Matrix 30 s (the SDK); Telegram 30 s |
+| untrusted certificate, certificate for another name | `Network` | told as a network error; its next step names the server address and the authorities under Settings > Network |
+
+A backend process that hangs (SIGSTOP), dies (SIGKILL) or keeps one call open does not slow the
+other accounts or the interface (`core/tests/process.rs`, measured: about 15 ms per step of the
+other account, about 1 ms per snapshot). A stopped process is ended by the watchdog after three
+missed pings; its open calls fail with `Network` and are not repeated.

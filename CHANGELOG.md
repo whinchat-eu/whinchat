@@ -497,6 +497,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   service error now.
 - The hint for a network error also names the server address and the certificate authorities
   under Settings > Network (a certificate the account does not trust is told as a network error).
+- Matrix: a request that met a server error or a rate limit was repeated for up to a quarter of
+  an hour (or as long as the server asked), so a send or a page of history could hang that long;
+  it is now sent once, like on the other services, and fails with a clear error.
+- Matrix: a gateway that cannot reach the homeserver (502, 503, 504) is told as a network error,
+  not as an error of the service.
 - Group calls: a voice whose packets arrived late was played later than its time, with gaps
   of silence; the mixer now drops what such a voice owes, so it stays in time.
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a

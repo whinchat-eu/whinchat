@@ -166,6 +166,12 @@ pub fn map_http(e: &matrix_sdk::HttpError) -> Error {
     if let Some(r) = refused_by_policy(e) {
         return r;
     }
+    // A gateway that cannot reach the homeserver, whatever body it sends.
+    if e.as_client_api_error()
+        .is_some_and(|a| matches!(a.status_code.as_u16(), 502..=504))
+    {
+        return Error::new(ErrorKind::Network, "The server could not be reached");
+    }
     map_kind(
         e.client_api_error_kind(),
         matches!(e, matrix_sdk::HttpError::Reqwest(_)),
@@ -358,7 +364,7 @@ impl Inner {
 
     /// Builds the SDK client for `server`: our own HTTP client (rustls, TLS
     /// 1.2 at least, no redirects), no `.well-known` lookup (the address is
-    /// the homeserver's), and the encrypted sqlite store when it can be kept.
+    /// the homeserver's), no retries, and the encrypted sqlite store when it can be kept.
     pub async fn build_client(
         &self,
         server: &Server,
@@ -367,6 +373,9 @@ impl Inner {
         let mut b = Client::builder()
             .homeserver_url(server.as_str())
             .http_client(self.http.clone())
+            // Sent once: the SDK on its own repeats a request after a server error for up to
+            // a quarter of an hour and waits as long as a rate limit asks.
+            .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
             .disable_well_known_lookup(true);
         if let (Some(dir), Some(pass)) = (self.store_dir(), passphrase) {
             create_private_dir(&dir)
