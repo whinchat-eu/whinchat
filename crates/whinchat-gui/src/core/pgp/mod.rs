@@ -420,13 +420,15 @@ impl Pgp {
 
     /// After the stored list was lost (`Status::Missing`): the person chose to go on with an
     /// empty list. What memory holds now is written, and sending with OpenPGP works again.
+    /// While the keyring does not answer (`Status::Blocked`), the empty list is kept in memory
+    /// for this run and the stored file is left for the next start.
     pub fn start_empty_list(&self) {
         {
             let mut g = self.lock();
             if g.locked
                 || !matches!(
                     g.status,
-                    Status::Missing | Status::Unreadable | Status::RolledBack
+                    Status::Missing | Status::Unreadable | Status::RolledBack | Status::Blocked
                 )
             {
                 return;

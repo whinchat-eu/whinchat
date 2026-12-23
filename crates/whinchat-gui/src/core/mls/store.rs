@@ -4,7 +4,8 @@
 //! never in a file; the keyring entry also keeps a write counter. Without a keyring nothing is
 //! written (`Status::Memory`). A file that does not open is set aside as
 //! `mls-state.bin.unreadable`; a missing file while the keyring counter says one was written is
-//! `Unreadable` too. A file older than the counter (a backup put back) is returned as
+//! `Unreadable` too, and so is one that is gone while the keyring did not answer at the start,
+//! once the keyring answers at the first write with such a counter. A file older than the counter (a backup put back) is returned as
 //! `RolledBack`: the caller keeps its identity and remembered texts but never its group secrets.
 
 use std::path::{Path, PathBuf};
@@ -65,6 +66,9 @@ pub struct Store {
     counter: u64,
     /// A file exists but the keyring did not answer: nothing is written over it.
     blocked: bool,
+    /// No file, and the keyring did not answer when it was looked for: the first write that
+    /// reaches the keyring tells whether a state was written before.
+    unsure: bool,
 }
 
 impl Store {
@@ -79,6 +83,7 @@ impl Store {
             key: None,
             counter: 0,
             blocked: false,
+            unsure: false,
         };
         let (Some(p), Some(keys)) = (s.path.clone(), s.keys.clone()) else {
             return (s, None, Status::Memory);
@@ -86,12 +91,14 @@ impl Store {
         if std::fs::symlink_metadata(&p).is_err() {
             // A keyring counter means a file was written: a deleted one is a lost state, not a
             // fresh start. A keyring that does not answer here tells nothing (never used).
-            if let Ok(Some(r)) = keys.load(KEY_NAME)
-                && r.counter > 0
-            {
-                s.counter = r.counter;
-                s.key = Some(r.key);
-                return (s, None, Status::Unreadable);
+            match keys.load(KEY_NAME) {
+                Ok(Some(r)) if r.counter > 0 => {
+                    s.counter = r.counter;
+                    s.key = Some(r.key);
+                    return (s, None, Status::Unreadable);
+                }
+                Ok(_) => {}
+                Err(_) => s.unsure = true,
             }
             return (s, None, Status::Stored);
         }
@@ -145,6 +152,10 @@ impl Store {
                 Ok(Some(r)) => {
                     self.counter = r.counter;
                     self.key = Some(r.key);
+                    // The file was gone at the start and the keyring knows of a write now: lost.
+                    if std::mem::take(&mut self.unsure) && r.counter > 0 {
+                        return Status::Unreadable;
+                    }
                 }
                 Ok(None) => {
                     let Some(fresh) = DataKey::generate() else {

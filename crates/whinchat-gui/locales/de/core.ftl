@@ -110,7 +110,7 @@ error-next-account-exists = Wähle ein anderes Konto oder entferne zuerst das al
 error-next-storage = Schaffe Platz auf dem Datenträger und prüfe, ob der Datenordner beschreibbar ist, und versuche es dann noch einmal.
 
 # Whinchat-zu-Whinchat-Verschlüsselung (MLS, experimentell)
-error-mls-off = Diese Unterhaltung hat eine verschlüsselte Sitzung, und die Whinchat-Verschlüsselung ist ausgeschaltet. Nichts wurde gesendet. Schalte sie wieder ein und beende die Sitzung, um unverschlüsselt zu schreiben.
+error-mls-off = Diese Unterhaltung hat eine verschlüsselte Sitzung, und die Whinchat-Verschlüsselung ist ausgeschaltet. Nichts wurde gesendet. Beende die Sitzung in der Leiste über dem Eingabefeld, um unverschlüsselt zu schreiben.
 error-mls-unreadable = Der Zustand der Whinchat-Verschlüsselung konnte nicht gelesen werden, deshalb wird nichts unverschlüsselt gesendet. Fange in der Leiste über dem Eingabefeld neu an.
 error-mls-waiting = Die andere Seite hat den verschlüsselten Chat noch nicht angenommen. Nichts wurde gesendet; bis dahin wird nichts unverschlüsselt gesendet.
 error-mls-broken = Die verschlüsselte Sitzung muss erst neu aufgebaut werden. Nichts wurde gesendet.

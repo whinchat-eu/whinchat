@@ -40,6 +40,26 @@ Item {
             compare(bar.visible, false)
         }
 
+        function test_a_session_while_switched_off_offers_only_the_end() {
+            // Off (by the person or the policy) with a session: nothing is sent in the chat, and
+            // ending the session is the way out.
+            for (const rule of ["free", "forbidden"]) {
+                conv("active")
+                Mls.view = Object.assign({}, Mls.view, { enabled: false, rule: rule })
+                Mls.view.convs["talk:a1|c1"].on = false
+                Mls.view = Object.assign({}, Mls.view)
+                compare(bar.visible, true, rule)
+                compare(find("mlsLine").text, App.tr("mls-bar-off", 0))
+                verify(App.tr("mls-bar-off", 0) !== "mls-bar-off")
+                verify(find("mlsEnd").visible, rule)
+                verify(!find("mlsVerify").visible && !find("mlsRebuild").visible && !find("mlsStart").visible)
+            }
+            // Nothing to end: hidden as before.
+            conv("idle")
+            Mls.view = Object.assign({}, Mls.view, { enabled: false })
+            compare(bar.visible, false)
+        }
+
         function test_start_needs_the_confirmation() {
             conv("idle")
             verify(find("mlsStart").visible)
