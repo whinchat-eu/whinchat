@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 use crate::registry::language_code;
 
-/// The most bytes of the file that are read.
-pub const MAX_FILE_BYTES: usize = 64 * 1024;
+/// The most bytes of the file that are read. The other limits allow a file of about 507 KiB
+/// (500 keys of 512 escaped bytes), and a file that is saved must read back: a larger one would
+/// lose every setting.
+pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 /// The most conversations with "translate incoming messages" on.
 pub const MAX_AUTO: usize = 500;
 const MAX_KEY: usize = 512;
@@ -178,5 +180,33 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(parse(over.to_json().as_bytes()).summary_model, "");
+    }
+
+    #[test]
+    fn the_largest_file_the_limits_allow_reads_back() {
+        // Every field at its limit in the characters that take the most room in the file: keys of
+        // `"` and `\` (two bytes each once escaped), texts of four-byte characters.
+        let s = Settings {
+            translation_enabled: true,
+            target: "zzz-Zzzz".into(),
+            auto: (0..MAX_AUTO)
+                .map(|i| {
+                    let bits: String = (0..9)
+                        .map(|b| if i >> b & 1 == 1 { '\\' } else { '"' })
+                        .collect();
+                    format!("|{bits}{}", "\"".repeat(MAX_KEY - 10))
+                })
+                .collect(),
+            summary_enabled: true,
+            summary_url: "\u{1f600}".repeat(MAX_URL),
+            summary_allow_lan: true,
+            summary_model: "\u{1f600}".repeat(MAX_MODEL),
+            summary_token_set: true,
+        };
+        assert_eq!(s.auto.len(), MAX_AUTO);
+        assert!(s.auto.iter().all(|k| k.len() == MAX_KEY && auto_key(k)));
+        let file = s.to_json();
+        assert!(file.len() <= MAX_FILE_BYTES, "{}", file.len());
+        assert_eq!(parse(file.as_bytes()), s);
     }
 }
