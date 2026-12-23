@@ -21,7 +21,7 @@
 //!   (`Status::Blocked`) until the keyring answers, or the person starts with an empty
 //!   list for this run (the file stays for the next start). A file that is gone while the
 //!   keyring does not answer cannot be told from a list never written; when the keyring
-//!   answers at the first write and knows of a written list, the list is `Missing`.
+//!   answers at the next send or the first write and knows of a written list, it is `Missing`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -302,6 +302,24 @@ impl Store {
             let mut aside = p.as_os_str().to_owned();
             aside.push(".unreadable");
             let _ = std::fs::rename(p, PathBuf::from(aside));
+        }
+    }
+
+    /// No file, and the keyring did not answer at the start: asks it again before a send, so a
+    /// list it tells of now is `Missing` before anything goes out in the clear.
+    pub fn recheck(&mut self) -> Option<Status> {
+        let keys = self.keys.clone().filter(|_| self.unsure)?;
+        match keys.load(KEY_NAME) {
+            Ok(Some(r)) if r.counter > 0 => {
+                self.unsure = false;
+                self.held = Some(Status::Missing);
+                Some(Status::Missing)
+            }
+            Ok(_) => {
+                self.unsure = false;
+                None
+            }
+            Err(_) => None,
         }
     }
 

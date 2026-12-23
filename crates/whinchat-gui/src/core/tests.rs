@@ -40,6 +40,7 @@ mod convo;
 mod damaged;
 mod devices;
 mod e2e_calls;
+mod e2emodel;
 mod fault;
 mod firststart;
 mod focus;

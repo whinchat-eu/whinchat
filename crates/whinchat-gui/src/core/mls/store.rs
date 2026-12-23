@@ -5,8 +5,9 @@
 //! written (`Status::Memory`). A file that does not open is set aside as
 //! `mls-state.bin.unreadable`; a missing file while the keyring counter says one was written is
 //! `Unreadable` too, and so is one that is gone while the keyring did not answer at the start,
-//! once the keyring answers at the first write with such a counter. A file older than the counter (a backup put back) is returned as
-//! `RolledBack`: the caller keeps its identity and remembered texts but never its group secrets.
+//! once the keyring answers at the next send or the first write with such a counter. A file
+//! older than the counter (a backup put back) is returned as `RolledBack`: the caller keeps its
+//! identity and remembered texts but never its group secrets.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,6 +137,27 @@ impl Store {
                 let _ = std::fs::rename(&p, aside(&p));
                 (s, None, Status::Unreadable)
             }
+        }
+    }
+
+    /// No file, and the keyring did not answer at the start: asks it again before a send.
+    /// `true` when it now tells of a state that was written (a lost one).
+    pub fn recheck(&mut self) -> bool {
+        let Some(keys) = self.keys.clone().filter(|_| self.unsure) else {
+            return false;
+        };
+        match keys.load(KEY_NAME) {
+            Ok(Some(r)) if r.counter > 0 => {
+                self.unsure = false;
+                self.counter = r.counter;
+                self.key = Some(r.key);
+                true
+            }
+            Ok(_) => {
+                self.unsure = false;
+                false
+            }
+            Err(_) => false,
         }
     }
 

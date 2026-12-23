@@ -104,6 +104,11 @@ impl Pgp {
     /// in a conversation set to OpenPGP while the feature is switched off as a whole.
     pub fn plan(&self, conv: &str) -> Plan {
         let mut g = self.lock();
+        // No file and a keyring that did not answer at the start: it may tell of a lost list now.
+        if let Some(lost) = g.store.recheck() {
+            g.status = lost;
+            g.refuse_all = true;
+        }
         if g.locked {
             return if g.refuse_all || g.known.contains(conv) {
                 Plan::Refuse(SendError::Unavailable)
