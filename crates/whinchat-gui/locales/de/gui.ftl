@@ -410,13 +410,11 @@ traffic-sent = Gesendet
 traffic-received = Empfangen
 
 ## Externe Inhalte, Eingabe, Status
-external-image-from = Externes Bild von { $host }
 external-preview-from = Link-Vorschau von { $host }
 external-link-from = Link zu { $host }
 external-hint = Es wird nichts geladen, bis du klickst.
 external-load = Laden
 external-load-named = Inhalt von { $host } laden
-external-failed = Der Inhalt konnte nicht geladen werden.
 
 ## Link-Vorschau auf Klick (docs/link-previews.md)
 link-preview-from = Link zu { $host }, Vorschau nicht geladen
