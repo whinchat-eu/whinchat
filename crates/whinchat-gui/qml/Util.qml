@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import "IconData.js" as IconData
+import "Themes.js" as Themes
 
 // Small helpers shared by several components.
 QtObject {
@@ -120,6 +121,13 @@ QtObject {
     function linkColored(html, color) {
         return (html || "").replace(/(<a href="[^"<>]*">)([\s\S]*?)<\/a>/g,
             (all, open, label) => open + "<font color=\"" + color + "\">" + label + "</font></a>")
+    }
+
+    // The text colours of the core's rich text (`color:#rrggbb`, the fixed palette) made
+    // readable (4.5:1) on the background `bg`: the palette cannot suit every theme at once.
+    function paletteReadable(html, bg) {
+        return (html || "").replace(/color:(#[0-9a-f]{6})/g,
+            (all, c) => "color:" + Themes.readableOn(c, String(bg), 4.5))
     }
 
     // The first `n` characters of a text on one line, with an ellipsis when cut.

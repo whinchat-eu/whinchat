@@ -227,6 +227,16 @@ function lightnessSteps(l) {
     return out
 }
 
+// `hex` with its lightness moved as little as needed to reach `min` against `bg`.
+function readableOn(hex, bg, min) {
+    for (const l of lightnessSteps(toHsl(hex)[2])) {
+        const cand = withLightness(hex, l)
+        if (contrast(cand, bg) >= min)
+            return cand
+    }
+    return contrast("#ffffff", bg) > contrast("#000000", bg) ? "#ffffff" : "#000000"
+}
+
 // The text colour for a button fill: the theme's own, white or black, whichever first
 // reaches `min` on all three fill states; null when none does.
 function textOn(fills, preferred, min) {
