@@ -362,6 +362,76 @@ async fn after_a_drop_the_missed_posts_come_once_and_the_seen_ones_not_again() {
 }
 
 #[tokio::test]
+async fn a_channel_whose_missed_posts_cannot_be_read_does_not_stop_the_resync() {
+    let m = Mock::http().await;
+    script(&m);
+    let (_b, mut s) = started(&m).await;
+
+    // While the connection is down both channels get a post; the newest channel's answer is not
+    // understood (or too large), the direct channel's is fine.
+    m.clear("GET", "/users/me/channels");
+    m.on(
+        "GET",
+        "/users/me/channels",
+        vec![resp(
+            200,
+            &format!(
+                r#"[{{"id":"{t}","team_id":"{tm}","type":"O","display_name":"Town Square","name":"town-square","total_msg_count":7,"last_post_at":3100}},
+                    {{"id":"{d}","team_id":"","type":"D","display_name":"","name":"{a}__{b}","total_msg_count":4,"last_post_at":3000}}]"#,
+                t = town(),
+                tm = crate::tests::team(),
+                d = dm(),
+                a = bob(),
+                b = me()
+            ),
+        )],
+    );
+    m.on(
+        "GET",
+        &format!("/channels/{}/posts", town()),
+        vec![resp(200, "not json")],
+    );
+    let p3 = post_json("p3", &dm(), &bob(), "missed", 3000);
+    m.on(
+        "GET",
+        &format!("/channels/{}/posts", dm()),
+        vec![resp(200, &post_list(&[p3], &["p3"]))],
+    );
+    m.ws_drop();
+
+    // (A message or an edit: the first read of the channels may have raced the new list.)
+    let missed = until(&mut s, |e| match e {
+        Event::Message(m) | Event::MessageEdited(m) if m.text == "missed" => Some(()),
+        _ => None,
+    });
+    tokio::time::timeout(Duration::from_secs(5), missed)
+        .await
+        .expect("the direct channel's missed post");
+    // The connection stays: no further reconnect.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(m.upgrades().len(), 2);
+}
+
+#[tokio::test]
+async fn a_post_in_a_channel_the_account_has_left_again_keeps_the_connection() {
+    let m = Mock::http().await;
+    script(&m);
+    let (_b, mut s) = started(&m).await;
+    // An unknown channel: its state answers 404 (the account was taken out again).
+    let gone = post_json("p6", &id("gone"), &bob(), "gone", 2500);
+    m.ws_send(&posted(&gone, &id("gone"), &[]));
+    m.ws_send(&frame("post_unread", serde_json::json!({}), &id("gone")));
+    let after = post_json("p7", &town(), &bob(), "after", 2600);
+    m.ws_send(&posted(&after, &town(), &[]));
+    until(&mut s, |e| match e {
+        Event::Message(m) if m.text == "after" => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(m.upgrades().len(), 1);
+}
+
+#[tokio::test]
 async fn a_refused_socket_is_tried_again_with_a_wait_until_it_works() {
     let m = Mock::http().await;
     script(&m);

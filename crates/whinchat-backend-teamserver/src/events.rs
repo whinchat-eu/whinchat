@@ -334,7 +334,11 @@ impl Pump {
                 });
             }
             Item::Unread { channel } => {
-                let (count, _) = self.inner.channel_state(&channel).await?;
+                let count = match self.inner.channel_state(&channel).await {
+                    Ok((count, _)) => count,
+                    Err(e) if gone(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                };
                 self.send(Event::Unread {
                     conversation: ConversationId(channel),
                     count,
@@ -394,7 +398,12 @@ impl Pump {
         };
         let count = match known {
             Some(n) => n,
-            None => self.inner.channel_state(&post.channel_id).await?.0,
+            None => match self.inner.channel_state(&post.channel_id).await {
+                Ok((n, _)) => n,
+                // The account was taken out of the channel again: nothing to count.
+                Err(e) if gone(&e) => return Ok(()),
+                Err(e) => return Err(e),
+            },
         };
         self.send(Event::Unread {
             conversation: ConversationId(post.channel_id.clone()),
@@ -508,10 +517,9 @@ impl Pump {
                 .await
             {
                 Ok(list) => list,
-                // A channel that is gone or closed to the account must not stop the others.
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
-                    continue;
-                }
+                // A channel that is gone or closed to the account, or whose answer is too large
+                // or not understood, must not stop the others (and every later resync).
+                Err(e) if gone(&e) || e.kind() == ErrorKind::Service => continue,
                 Err(e) => return Err(e),
             };
             for post in list.oldest_first().into_iter().cloned() {
@@ -525,6 +533,11 @@ impl Pump {
         }
         Ok(())
     }
+}
+
+/// The channel is gone or closed to the account.
+fn gone(e: &Error) -> bool {
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
