@@ -7313,17 +7313,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-test"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12bc5db7778a8e08ee255090861e0e7aac55e784300077e7ed293c7be36168b2"
-dependencies = [
- "futures-core",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
 name = "tokio-tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8286,12 +8275,9 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha1",
  "sha2 0.11.1",
- "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
- "tokio-test",
  "tokio-tungstenite",
  "toml",
  "tower-layer",
@@ -8309,7 +8295,6 @@ dependencies = [
 name = "whinchat-backend-matrix"
 version = "0.1.0-alpha.1"
 dependencies = [
- "directories",
  "futures",
  "getrandom 0.4.3",
  "matrix-sdk",
@@ -8331,7 +8316,6 @@ name = "whinchat-backend-selfhosted"
 version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
- "directories",
  "futures",
  "jiff",
  "libc",
@@ -8377,7 +8361,6 @@ name = "whinchat-backend-telegram"
 version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
- "directories",
  "futures",
  "libc",
  "serde",
@@ -8598,7 +8581,6 @@ name = "whinchat-plugin-host"
 version = "0.1.0-alpha.1"
 dependencies = [
  "libc",
- "serde_json",
  "tempfile",
  "tokio",
  "url",

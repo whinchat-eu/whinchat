@@ -270,7 +270,6 @@ impl Inner {
     }
 
     /// The samples go (the panic lock empties what is in memory).
-    #[allow(dead_code)] // called by the panic lock
     pub(super) fn rules_forget_samples(&self) {
         lock(&self.rules.data).recent.clear();
     }

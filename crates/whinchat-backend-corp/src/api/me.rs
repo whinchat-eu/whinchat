@@ -34,7 +34,6 @@ pub async fn whoami() -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// User info for display.
-#[allow(dead_code)]
 pub struct UserInfo {
     pub display_name: String,
     pub mail: Option<String>,

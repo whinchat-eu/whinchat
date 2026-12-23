@@ -15,9 +15,7 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
-#[allow(dead_code, reason = "the call interface builds on this")]
 pub mod calls;
-#[allow(unused_imports, reason = "the call interface builds on this")]
 pub use calls::{CallCommand, CallsView};
 mod callframe;
 mod callprefs;
@@ -371,7 +369,6 @@ pub enum Command {
     /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
     Convo(ConvoCommand),
     /// Voice and video calls, see [`CallCommand`].
-    #[allow(dead_code, reason = "sent by the call interface")]
     Call(CallCommand),
 }
 

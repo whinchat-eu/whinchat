@@ -373,7 +373,7 @@ and no sockets cannot open a device at all. Devices are opened **only after the 
   and closing rules in `docs/screen-sharing.md`); its pictures go out on the video track of a
   video call (section 7).
 * **Playback**: decoded PCM from `Event::Frame` goes to the speaker (and, as the reference, to the
-  echo canceller); decoded pictures are kept for the call window (`CallDevices.videoUrl`).
+  echo canceller); decoded pictures go to the call window (`calls.frames`, `core/callframe.rs`).
 * **Threads**: Qt devices live on the Qt thread. The proxies that the host holds only write what
   they *want* (open with this id, closed) and move samples through bounded buffers; the Qt thread
   makes it so and reports failures back. A device that the host closed is closed on the Qt thread

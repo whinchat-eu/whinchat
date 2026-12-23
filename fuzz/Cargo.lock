@@ -7533,9 +7533,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha1",
  "sha2 0.11.3",
- "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -7555,7 +7553,6 @@ dependencies = [
 name = "whinchat-backend-matrix"
 version = "0.1.0-alpha.1"
 dependencies = [
- "directories",
  "futures",
  "getrandom 0.4.4",
  "matrix-sdk",
@@ -7575,7 +7572,6 @@ name = "whinchat-backend-selfhosted"
 version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
- "directories",
  "futures",
  "jiff",
  "libc",
@@ -7619,7 +7615,6 @@ name = "whinchat-backend-telegram"
 version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
- "directories",
  "futures",
  "libc",
  "serde",

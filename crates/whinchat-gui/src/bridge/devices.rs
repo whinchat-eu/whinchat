@@ -98,8 +98,6 @@ pub mod qobject {
         #[qproperty(f64, peak)]
         /// Grows with every new picture of the own camera (`previewUrl`).
         #[qproperty(i32, preview_revision, cxx_name = "previewRevision")]
-        /// Grows with every new picture of the other side (`videoUrl("remote", ...)`).
-        #[qproperty(i32, remote_revision, cxx_name = "remoteRevision")]
         /// Which devices are open now: for the indicator of the call window.
         #[qproperty(bool, microphone_open, cxx_name = "microphoneOpen")]
         #[qproperty(bool, camera_open, cxx_name = "cameraOpen")]
@@ -178,11 +176,6 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "previewUrl"]
         fn preview_url(self: &CallDevices, revision: i32) -> QString;
-        /// `"local"` or `"remote"` picture, scaled to at most `max_width` wide.
-        #[qinvokable]
-        #[cxx_name = "videoUrl"]
-        fn video_url(self: &CallDevices, which: &QString, max_width: i32, revision: i32)
-        -> QString;
         /// The scan dialog of a QR code (docs/keys-and-trust.md): opens the camera for it alone;
         /// answers the key of an error text, or `""`.
         #[qinvokable]
@@ -573,7 +566,6 @@ pub struct CallDevicesRust {
     level: f64,
     peak: f64,
     preview_revision: i32,
-    remote_revision: i32,
     microphone_open: bool,
     camera_open: bool,
     devices_open: bool,
@@ -594,7 +586,6 @@ pub struct CallDevicesRust {
     scr: Option<UniquePtr<qobject::ScreenIn>>,
     seen_hotplug: u64,
     last_local: usize,
-    last_remote: usize,
 }
 
 fn q(v: &str) -> QString {
@@ -748,12 +739,6 @@ impl qobject::CallDevices {
             self.as_mut().rust_mut().last_local = local;
             let r = self.rust().preview_revision.wrapping_add(1);
             self.as_mut().set_preview_revision(r);
-        }
-        let remote = h.remote_video().map_or(0, |f| Arc::as_ptr(&f) as usize);
-        if remote != self.rust().last_remote {
-            self.as_mut().rust_mut().last_remote = remote;
-            let r = self.rust().remote_revision.wrapping_add(1);
-            self.as_mut().set_remote_revision(r);
         }
         self.as_mut().set_transmitting(h.transmitting());
         let err = lock(&shared().last_error).map_or("", DeviceError::key);
@@ -1146,33 +1131,17 @@ impl qobject::CallDevices {
     }
 
     pub fn preview_url(&self, _revision: i32) -> QString {
-        picture_url(false, 320)
-    }
-
-    pub fn video_url(&self, which: &QString, max_width: i32, _revision: i32) -> QString {
-        let remote = s(which) == "remote";
-        if !remote && s(which) != "local" {
-            return QString::default();
-        }
-        picture_url(
-            remote,
-            u32::try_from(max_width).unwrap_or(320).clamp(16, 1280),
-        )
+        picture_url(320)
     }
 }
 
-/// The newest own or remote picture as a `data:` URL of a BMP, at most `max_width` wide.
-fn picture_url(remote: bool, max_width: u32) -> QString {
+/// The newest own picture as a `data:` URL of a BMP, at most `max_width` wide.
+fn picture_url(max_width: u32) -> QString {
     use base64::Engine as _;
     let Some(h) = host() else {
         return QString::default();
     };
-    let frame = if remote {
-        h.remote_video()
-    } else {
-        h.local_video()
-    };
-    let Some(frame) = frame else {
+    let Some(frame) = h.local_video() else {
         return QString::default();
     };
     let mut f = (*frame).clone();

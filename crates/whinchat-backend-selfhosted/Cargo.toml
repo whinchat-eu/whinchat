@@ -11,7 +11,6 @@ publish.workspace = true
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
 base64 = "0.23"
-directories = "6"
 futures = "0.3"
 libc = "0.2"
 reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form", "stream", "gzip"], default-features = false }

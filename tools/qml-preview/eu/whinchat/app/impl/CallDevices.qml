@@ -33,7 +33,6 @@ QtObject {
     property real level: 0
     property real peak: 0
     property int previewRevision: 0
-    property int remoteRevision: 0
     property bool microphoneOpen: testing
     property bool cameraOpen: false
     readonly property bool devicesOpen: microphoneOpen || cameraOpen
@@ -117,7 +116,6 @@ QtObject {
     }
     function scanPoll() { return JSON.stringify(Object.assign({ busy: false, kind: "", text: "", error: "", frames: 0 }, scanResult, { scanning: scanning })) }
     function scanFile(path) { note("scanFile", [path]) }
-    function videoUrl(which, maxWidth, rev) { return "" }
 
     // For tests.
     function plug(kind, device) {

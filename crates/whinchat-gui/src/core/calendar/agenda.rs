@@ -114,13 +114,6 @@ pub struct AgendaCache {
 }
 
 impl AgendaCache {
-    pub fn new(policy: RefreshPolicy) -> Self {
-        Self {
-            policy,
-            entries: HashMap::new(),
-        }
-    }
-
     /// Drops everything held for `account` (sign-out, removal).
     pub fn forget(&mut self, account: &str) {
         self.entries.remove(account);
