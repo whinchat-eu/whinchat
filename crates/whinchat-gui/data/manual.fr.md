@@ -98,7 +98,7 @@ que ce qui a été négocié :
 | Non protégée (rouge) | Envoyé sans chiffrement |
 | Chiffrée (bleu) | Protégé jusqu'au serveur ; le fournisseur peut le lire |
 | Chiffrée de bout en bout (vert) | Seules les personnes de la conversation peuvent le lire |
-| Résistante au quantique | Chiffrée de bout en bout avec de la cryptographie post-quantique |
+| Résistante au quantique | Chiffrée de bout en bout avec de la cryptographie post-quantique ; aucun type de compte n'atteint encore ce niveau |
 
 Un **bouclier**, c'est autre chose : il marque une clé ou une personne que tu as vérifiée.
 

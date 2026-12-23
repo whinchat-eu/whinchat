@@ -489,13 +489,19 @@ impl Backend for MatrixBackend {
         settings: &'a PrivacySettings,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (client, _) = self.inner.ready(account).await?;
+            // Kept without a request: the server may be out of reach at the start, and the
+            // capabilities follow these switches.
+            self.inner.session_for(account).await?;
             lock(&self.inner.state).privacy = settings.clone();
-            // The next sync request says whether we show as online.
-            client
-                .set_presence(crate::client::sync_presence(settings), None, false)
-                .await
-                .map_err(|e| crate::client::map_err(&e))
+            // The next sync request says whether we show as online (local; a client built
+            // later reads the settings itself).
+            match self.inner.client.get() {
+                Some(client) => client
+                    .set_presence(crate::client::sync_presence(settings), None, false)
+                    .await
+                    .map_err(|e| crate::client::map_err(&e)),
+                None => Ok(()),
+            }
         })
     }
 
@@ -1249,6 +1255,40 @@ mod tests {
         assert!(!b.capabilities().presence);
         denied(b.set_presence(&a, Some(Presence::Available)).await);
         assert_eq!(b.presence(&a).await.unwrap(), Presence::Unknown);
+    }
+
+    /// The interface hands over the person's switches when the account starts, maybe before the
+    /// homeserver is reachable. They are kept all the same: the capabilities follow them, and
+    /// the restrictive start values (presence off) must not stay until the program restarts.
+    #[tokio::test]
+    async fn the_privacy_settings_are_kept_while_the_server_is_out_of_reach() {
+        let f = factory(None);
+        let b = MatrixBackend::build(
+            "p",
+            f.env("p"),
+            Some("https://matrix.example.invalid"),
+            SecurityPolicy::default(),
+        )
+        .unwrap();
+        let a = AccountId("@a:example.invalid".into());
+        {
+            let mut st = lock(&b.inner.state);
+            st.loaded = true;
+            st.session = Some(crate::client::Session {
+                user: a.0.clone(),
+                display_name: "A".into(),
+                kind: AccountKind::Personal,
+            });
+        }
+        assert!(
+            !b.capabilities().presence,
+            "restrictive until the settings come"
+        );
+        b.set_privacy(&a, &PrivacySettings::default())
+            .await
+            .unwrap();
+        assert!(b.capabilities().presence);
+        assert_eq!(b.inner.privacy(), PrivacySettings::default());
     }
 
     #[test]

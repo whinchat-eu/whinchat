@@ -318,7 +318,7 @@ level-encrypted-hint = Auf dem Transportweg geschützt. Der Anbieter kann mitles
 level-e2e = Ende-zu-Ende-verschlüsselt
 level-e2e-hint = Nur die Beteiligten können die Nachrichten lesen.
 level-quantum = Quantensicher
-level-quantum-hint = Ende-zu-Ende-verschlüsselt, zusätzlich mit Post-Quanten-Kryptografie.
+level-quantum-hint = Ende-zu-Ende-verschlüsselt, zusätzlich mit Post-Quanten-Kryptografie. Noch keine Kontoart erreicht diese Stufe.
 level-unknown = Unbekannt
 level-unknown-hint = Der Dienst hat nicht gemeldet, wie diese Verbindung geschützt ist.
 

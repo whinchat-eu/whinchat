@@ -214,6 +214,20 @@ mod tests {
         }
     }
 
+    /// The legends (help, security settings) list the level "Quantum-safe", which no backend
+    /// reaches (no post-quantum end-to-end encryption, R-08): its hint must say so.
+    #[test]
+    fn the_quantum_safe_hint_says_that_no_account_type_reaches_it() {
+        for (lang, says) in [
+            ("en", "No account type reaches this level yet"),
+            ("de", "Noch keine Kontoart erreicht diese Stufe"),
+            ("fr", "Aucun type de compte n'atteint encore ce niveau"),
+        ] {
+            let t = localizer(lang).tr("level-quantum-hint");
+            assert!(t.contains(says), "{lang}: {t}");
+        }
+    }
+
     /// Pictures at addresses in a message are never loaded (they stay links); the switch only
     /// holds back the link previews a service made. The hints must not promise otherwise.
     #[test]
