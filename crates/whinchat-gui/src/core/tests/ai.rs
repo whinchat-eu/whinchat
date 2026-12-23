@@ -629,6 +629,26 @@ async fn the_summary_refuses_addresses_that_are_not_this_machine() {
     assert_eq!(state(&r.h)["summary"]["endpointError"], "not-local");
 }
 
+/// What `ai.json` gives at the next start.
+fn on_disk(h: &Harness) -> whinchat_ai::settings::Settings {
+    whinchat_ai::settings::parse(&std::fs::read(h.dir.join("ai.json")).unwrap())
+}
+
+#[tokio::test]
+async fn a_pasted_server_address_with_a_tab_survives_a_restart() {
+    let r = rig("ai-url-tab", false).await;
+    cmd(
+        &r.h,
+        AiCommand::SetSummaryServer {
+            url: " http://127.0.0.1:\t8080\n".into(),
+            allow_lan: false,
+            model: String::new(),
+        },
+    );
+    assert_eq!(state(&r.h)["summary"]["url"], "http://127.0.0.1:8080");
+    assert_eq!(on_disk(&r.h).summary_url, "http://127.0.0.1:8080");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn settings_are_private_survive_a_restart_and_go_with_delete_all() {
