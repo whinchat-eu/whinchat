@@ -67,6 +67,7 @@ mod stepwise;
 mod sync;
 mod talk;
 mod updates;
+mod upgrade;
 mod ux;
 mod windows;
 

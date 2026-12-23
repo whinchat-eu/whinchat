@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "retention": {
+    "corp:p1": "forever"
+  },
+  "max_indexed": null
+}
