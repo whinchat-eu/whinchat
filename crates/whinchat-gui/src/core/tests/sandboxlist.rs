@@ -66,7 +66,10 @@ fn scan(dir: &Path, out: &mut Vec<String>) {
             }
             continue;
         }
-        if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
+        if path.extension().is_none_or(|e| e != "rs")
+            || name == "tests.rs"
+            || name.ends_with("_tests.rs")
+        {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
