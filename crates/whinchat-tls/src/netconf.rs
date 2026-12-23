@@ -409,8 +409,10 @@ impl NetConf {
                 let with_credentials = match (auth, credentials, url::Url::parse(url)) {
                     (true, Some(c), Ok(mut u)) => {
                         let (user, pass) = c.split_once(':').unwrap_or((c, ""));
-                        let _ = u.set_username(user);
-                        let _ = u.set_password(Some(pass));
+                        // The setters leave `%` as it is, yet every reader of the variable
+                        // percent-decodes the user and password: `%` must go in as `%25`.
+                        let _ = u.set_username(&user.replace('%', "%25"));
+                        let _ = u.set_password(Some(&pass.replace('%', "%25")));
                         u.as_str().trim_end_matches('/').to_string()
                     }
                     _ => url.clone(),

@@ -243,3 +243,44 @@ fn the_environment_follows_the_setting() {
     assert_eq!(manual(true).proxy_port(), Some(8443));
     assert_eq!(NetConf::default().proxy_port(), None);
 }
+
+#[test]
+fn proxy_credentials_reach_the_readers_of_the_environment_unchanged() {
+    for (user, pass) in [
+        ("alice", "Pa%42word"),
+        ("100%", "%zz%"),
+        ("a@b %25", "p@ss/w:rd é#?[]"),
+    ] {
+        let env = manual(true).env(Some(&format!("{user}:{pass}")));
+        let https = env
+            .iter()
+            .find(|(k, _)| *k == "HTTPS_PROXY")
+            .and_then(|(_, v)| v.clone())
+            .unwrap();
+        // reqwest (hyper-util) splits at the first `@` and the first `:`, the URL parser at
+        // the last `@`: both must see the same user and password.
+        let userinfo = https
+            .split_once("://")
+            .unwrap()
+            .1
+            .split_once('@')
+            .unwrap()
+            .0;
+        let parsed = url::Url::parse(&https).unwrap();
+        assert_eq!(
+            userinfo,
+            format!("{}:{}", parsed.username(), parsed.password().unwrap())
+        );
+        // The reader of the environment percent-decodes, as hyper-util and the corp WebSocket do.
+        let read = NetConf::default()
+            .proxy_for_all(None, &|n: &str| (n == "HTTPS_PROXY").then(|| https.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            read.credentials,
+            Some((user.to_string(), pass.to_string())),
+            "{https}"
+        );
+        assert_eq!(read.url, "https://p.example.invalid:8443");
+    }
+}
