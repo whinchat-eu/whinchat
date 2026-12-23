@@ -16,7 +16,9 @@ pub const MAX_AREA_NAME: usize = 48;
 pub const MAX_ABBR: usize = 3;
 pub const MAX_FEATURES: usize = 64;
 const MAX_FEATURE_LEN: usize = 64;
-pub(crate) const MAX_FILE: u64 = 256 * 1024;
+/// Above what `save` writes with every count and text at its bound (about 750 KiB), so a
+/// file of ours is never too big for its reader.
+pub(crate) const MAX_FILE: u64 = 1024 * 1024;
 /// The version of the store file. 1: accounts and areas. 2: adds the status
 /// sync switches (`syncOut`, `syncIn`) and `placeholder`. 3: adds the calendar
 /// mirroring settings (`calendarPairs`). Older files load with the new values
@@ -439,7 +441,7 @@ mod tests {
         assert_eq!(StoreData::load(&path), StoreData::default());
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(StoreData::load(&path), StoreData::default());
-        std::fs::write(&path, vec![b' '; 300 * 1024]).unwrap();
+        std::fs::write(&path, vec![b' '; 1100 * 1024]).unwrap();
         assert_eq!(StoreData::load(&path), StoreData::default());
     }
 
@@ -567,6 +569,44 @@ mod tests {
         let d =
             StoreData::from_json_str(&json!({"accounts": accounts, "areas": areas}).to_string());
         assert_eq!((d.accounts.len(), d.areas.len()), (MAX_ACCOUNTS, MAX_AREAS));
+    }
+
+    /// Everything at its bound (wide characters where text is free): `save` writes it and
+    /// `load` reads it back whole. A file over `MAX_FILE` would be moved aside at the next
+    /// start (`profilecheck::set_aside_unreadable`), every account's labels and areas with it.
+    #[test]
+    fn the_largest_store_that_save_writes_is_read_back_whole() {
+        let wide = |n: usize| "\u{1F600}".repeat(n);
+        let areas: Vec<Area> = (0..MAX_AREAS)
+            .map(|i| Area {
+                id: format!("{i:0>64}"),
+                name: wide(MAX_AREA_NAME),
+            })
+            .collect();
+        let accounts: Vec<AccountMeta> = (0..MAX_ACCOUNTS)
+            .map(|i| {
+                let mut a = AccountMeta::new(&"b".repeat(64), &format!("{i:0>64}"));
+                a.server = Some(wide(253));
+                a.label = wide(MAX_LABEL);
+                a.color = "#2563eb".into();
+                a.abbr = wide(MAX_ABBR);
+                a.area = Some(areas[i % MAX_AREAS].id.clone());
+                a.disabled_features = (0..MAX_FEATURES)
+                    .map(|f| format!("{f:0>MAX_FEATURE_LEN$}"))
+                    .collect();
+                a.calendar_pairs = (0..MAX_CALENDAR_PAIRS)
+                    .map(|p| CalendarPair::new(&format!("{p:0>130}")))
+                    .collect();
+                a
+            })
+            .collect();
+        let data = StoreData { areas, accounts };
+        let dir = temp_dir("store-largest");
+        let path = dir.join("gui-accounts.json");
+        data.save(&path).unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size <= MAX_FILE, "{size} bytes over the bound {MAX_FILE}");
+        assert_eq!(StoreData::load(&path), data);
     }
 
     #[test]

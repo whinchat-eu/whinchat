@@ -250,7 +250,7 @@ pub enum Change {
 }
 
 impl Index {
-    #[allow(dead_code)] // used by `Cache::forget_memory`, which the panic lock calls
+    #[allow(dead_code)] // used by `Cache::forget_memory` (tests only)
     pub fn max_docs(&self) -> usize {
         self.max_docs
     }

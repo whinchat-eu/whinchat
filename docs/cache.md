@@ -125,7 +125,7 @@ The search index lives in memory in plain form while Whinchat runs (it has to
 be searchable). It is not swapped out on purpose, but the operating system may
 do so. Whinchat does not lock memory pages. What is done cheaply: a message that
 leaves the index (deletion, retention, pruning), the index words and the ids are
-**zeroised when dropped**, and `Cache::forget_memory` (for the panic lock) drops
+**zeroised when dropped**, and `Cache::lock_keys` (the panic lock) drops
 every data key and replaces the index by an empty one, so the plain text and the
 keys leave memory (nothing on disk changes; `load_all` reads it again through the
 keyring). What remains: copies of message text that the interface already handed

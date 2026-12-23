@@ -87,7 +87,7 @@ impl Cache {
     /// back to "not looked at", its data key is wiped, and the index is replaced by an empty
     /// one whose old contents zeroise as they are dropped. Nothing on disk changes; the
     /// next use reads the cache again through the keyring (`load_all`).
-    #[allow(dead_code)] // called by the panic lock
+    #[allow(dead_code)] // tests only: the panic lock uses `lock_keys` (cache/lock.rs)
     pub fn forget_memory(&self) {
         let entries: Vec<_> = lock(&self.0.accounts).values().cloned().collect();
         let mut guards: Vec<_> = entries.iter().map(|e| lock(e)).collect();
