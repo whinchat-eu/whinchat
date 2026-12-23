@@ -788,6 +788,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Teams: a redirect of a request that carries the Skype token is no longer followed to a
   SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
   survive a change of host.
+- Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
+  client kept the token, and sent the password for the cross-signing setup, to that address,
+  also over plain http and past the security policy's checks.
 
 ### Packaging
 
