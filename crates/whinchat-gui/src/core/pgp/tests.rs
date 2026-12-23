@@ -701,6 +701,31 @@ fn deleting_everything_removes_the_file_and_the_key() {
     assert!(!r.pgp.enabled());
 }
 
+/// Deleting everything while the keyring does not answer leaves no block behind: the page says
+/// the list is in memory, and sending does what that says (no refusal without a way out).
+#[test]
+fn deleting_everything_while_blocked_leaves_no_block() {
+    use crate::core::pgp::Plan;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+    }
+    let copy = std::fs::read(&path).unwrap();
+    keys.down.store(true, Ordering::SeqCst);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "blocked");
+    r.pgp.destroy();
+    assert!(!path.exists());
+    // A copy put back in the same run (a backup, a sync) is read at the next start.
+    std::fs::write(&path, &copy).unwrap();
+    assert_eq!(r.view("")["status"], "memory");
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+}
+
 #[test]
 fn hostile_texts_are_bounded() {
     let d = duo();

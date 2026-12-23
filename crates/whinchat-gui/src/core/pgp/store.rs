@@ -412,5 +412,8 @@ impl Store {
         self.key = None;
         self.counter = 0;
         self.held = None;
+        // Nothing is left to protect: no block without a way out, and no later keyring check.
+        self.blocked = false;
+        self.unsure = false;
     }
 }
