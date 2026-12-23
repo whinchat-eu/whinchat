@@ -808,10 +808,13 @@ fn the_connection_banner_follows_all_accounts() {
 #[test]
 fn language_theme_and_texts() {
     let mut s = state();
+    // QML's `App.revision` starts at 0: the first snapshot must change it, or bindings made
+    // before it (the help's "What's new") keep the language of no language at all.
+    assert_eq!(s.snapshot().revision, 1);
     assert_eq!(s.tr("presence-dnd", None), "Do not disturb");
     s.set_language("de");
     assert_eq!(s.tr("presence-dnd", None), "Nicht stören");
-    assert_eq!(s.snapshot().revision, 1);
+    assert_eq!(s.snapshot().revision, 2);
     s.set_theme("dark");
     assert_eq!(s.snapshot().theme, "dark");
     assert_eq!(s.snapshot().accent, "");
@@ -3272,7 +3275,7 @@ async fn language_and_theme_are_saved_atomically_and_overrides_are_not_saved() {
             s.language == "en" && s.theme == "dark" && s.accent == "#aabbcc"
         })
         .await;
-    assert_eq!(s.revision, 1);
+    assert_eq!(s.revision, 2);
     let path = h.dir.join("gui.json");
     until_ok("saved", || Settings::load(&path, None).accent == "#aabbcc").await;
     assert_eq!(Settings::load(&path, None).language, "en");

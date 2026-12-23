@@ -131,6 +131,22 @@ Item {
             const button = find(results, c => c.objectName === "searchServerButton")
             verify(button && button.visible, "the person can search again")
         }
+        function test_a_long_button_label_wraps_inside_a_narrow_sidebar() {
+            App.setConversations(rows(0, 5))
+            results.visible = true
+            results.width = 180
+            results.query = "nothing like this"
+            tryVerify(() => results.convServer, 2000)
+            const button = find(results, c => c.objectName === "searchServerButton")
+            verify(button && button.visible)
+            waitForRendering(results)
+            const label = find(button, c => c.text === button.text && c !== button)
+            const left = label.mapToItem(button, 0, 0).x
+            results.width = 300
+            verify(left >= 0, "left edge " + left)
+            verify(left + label.width <= button.width, (left + label.width) + " > " + button.width)
+            verify(label.lineCount > 1, "wrapped")
+        }
         function test_with_more_hits_than_given_the_person_types_more() {
             results.visible = true
             results.query = "room"

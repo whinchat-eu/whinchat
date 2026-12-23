@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import eu.whinchat.app
 import "../"
+import "../Themes.js" as Themes
 
 // The helpers for the rich text of a message: finding its links and colouring them.
 TestCase {
@@ -25,6 +26,20 @@ TestCase {
     function test_text_without_a_link_is_untouched_by_the_colouring() {
         const html = "<b>bold</b> &lt;a href=&quot;x&quot;&gt;"
         compare(Util.linkColored(html, "#123456"), html)
+    }
+    function test_text_colours_stay_readable_on_the_bubble() {
+        // The palette's green on a dark bubble (P11: hard to read in the dark theme).
+        const html = 'a <span style="color:#107c10">green</span> and <span style="color:#d13438">red</span>'
+        for (const bg of ["#2b2b2b", "#1f1f1f", "#ffffff", "#0f6cbd"]) {
+            const out = Util.paletteReadable(html, bg)
+            const colours = out.match(/color:#[0-9a-f]{6}/g).map(c => c.slice(6))
+            compare(colours.length, 2)
+            for (const c of colours)
+                verify(Themes.contrast(c, bg) >= 4.5, c + " on " + bg)
+            compare(out.replace(/#[0-9a-f]{6}/g, ""), html.replace(/#[0-9a-f]{6}/g, ""))
+        }
+        compare(Util.paletteReadable('<span style="color:#107c10">g</span>', "#ffffff"), '<span style="color:#107c10">g</span>',
+            "a colour that is readable already is kept")
     }
     function test_short_text() {
         compare(Util.shortText("  a   b\n c ", 20), "a b c")

@@ -261,7 +261,7 @@ Rectangle {
         id: pauseMenu
     }
 
-    Menu {
+    AppMenu {
         id: areaMenu
         property string areaId
         property string areaName

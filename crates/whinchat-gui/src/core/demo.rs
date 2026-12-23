@@ -110,8 +110,9 @@ pub enum DemoLevel {
     Unprotected,
     /// TLS 1.3, classical key exchange, no end-to-end encryption.
     Encrypted,
-    /// Post-quantum TLS and post-quantum end-to-end encryption; a third of
-    /// the conversations only use classical end-to-end encryption.
+    /// Post-quantum TLS and end-to-end encryption as Matrix has it (Megolm/Olm,
+    /// not post-quantum: no real backend negotiates more); a third of the
+    /// conversations are not verified.
     Quantum,
 }
 
@@ -728,14 +729,15 @@ impl Shared {
         };
         let end_to_end = match self.level {
             DemoLevel::Quantum => {
-                // A third of the conversations use the classical method.
-                let classical = conversation
+                // A third of the conversations are not verified.
+                let unverified = conversation
                     .is_some_and(|c| c.0.bytes().map(usize::from).sum::<usize>() % 3 == 0);
+                // Only states a real backend reaches: end-to-end is never post-quantum (R-08).
                 EndToEndInfo {
                     enabled: true,
-                    method: Some(if classical { "Olm" } else { "MLS-PQ" }.to_string()),
-                    post_quantum: !classical,
-                    verification: if classical {
+                    method: Some("Megolm/Olm".to_string()),
+                    post_quantum: false,
+                    verification: if unverified {
                         Verification::Unverified
                     } else {
                         Verification::Verified
@@ -2149,7 +2151,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_three_accounts_differ_in_protection() {
-        use whinchat_protocol::ProtectionLevel::{Encrypted, QuantumSafe, Unprotected};
+        use whinchat_protocol::ProtectionLevel::{Encrypted, EndToEnd, Unprotected};
         let f = DemoFactory;
         let mut levels = Vec::new();
         for p in f.profiles() {
@@ -2167,7 +2169,14 @@ mod tests {
             .unwrap();
             levels.push(b.security(&a, None).await.unwrap().level());
         }
-        assert_eq!(levels, [QuantumSafe, Encrypted, Unprotected]);
+        // No real backend negotiates post-quantum end-to-end encryption (R-08).
+        assert_eq!(levels, [EndToEnd, Encrypted, Unprotected]);
+        let b = f.create("demo-alpha").unwrap();
+        let a = b.accounts().await.unwrap().remove(0).id;
+        for c in b.conversations(&a, 50).await.unwrap() {
+            let e2e = b.security(&a, Some(&c.id)).await.unwrap().end_to_end;
+            assert!(!e2e.post_quantum && e2e.method.as_deref() == Some("Megolm/Olm"));
+        }
     }
 
     #[tokio::test]

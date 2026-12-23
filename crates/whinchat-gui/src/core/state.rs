@@ -508,7 +508,8 @@ impl State {
             language: init.language.to_string(),
             theme: init.theme.to_string(),
             accent: init.accent.to_string(),
-            revision: 0,
+            // QML's `App.revision` starts at 0: the first snapshot must change it.
+            revision: 1,
             loc: i18n::localizer(init.language),
             extra: Extras::default(),
             cache_ui: offline::CacheUi::default(),

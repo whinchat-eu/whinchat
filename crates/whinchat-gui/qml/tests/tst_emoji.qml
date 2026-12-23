@@ -11,6 +11,9 @@ Item {
     width: 500; height: 500
 
     EmojiPicker { id: picker }
+    // A composer: the text field (taller than the button) beside the emoji button.
+    Item { id: field; x: 150; y: 400; width: 300; height: 80 }
+    Item { id: button; x: 100; y: 440; width: 32; height: 32 }
     SignalSpy { id: picked; target: picker; signalName: "picked" }
 
     TestCase {
@@ -78,6 +81,12 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             compare(picked.signalArguments[0][0], "❤️")
+        }
+        function test_the_picker_opens_above_the_text_field_not_over_it() {
+            picker.openFor(button, field)
+            tryVerify(() => picker.opened)
+            const top = field.mapToItem(picker.parent, 0, 0).y
+            verify(picker.y + picker.height <= top, (picker.y + picker.height) + " > " + top)
         }
         function test_a_picked_emoji_is_remembered_newest_first_without_doubles() {
             picker.pick("\u{1F355}"); picker.pick("☕"); picker.pick("\u{1F355}")

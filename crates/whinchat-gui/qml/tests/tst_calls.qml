@@ -637,11 +637,27 @@ Item {
             verify(!find(view, "galleryButton").visible)
             compare(find(view, "headerMore").Accessible.name, "More actions")
             const menu = find(view, "headerMoreMenu")
-            const texts = []
-            for (let i = 0; i < menu.count; i++)
-                texts.push(menu.itemAt(i).text)
-            compare(texts, ["Reply later", "Files and pictures of this conversation", "Bookmark this conversation", "Open in new window"])
+            const shown = () => {
+                menu.popup()
+                tryVerify(() => menu.opened)
+                const texts = []
+                for (let i = 0; i < menu.count; i++)
+                    if (menu.itemAt(i).visible)
+                        texts.push(menu.itemAt(i).text)
+                menu.close()
+                tryVerify(() => !menu.visible)
+                return texts
+            }
+            compare(shown(), ["Reply later", "Files and pictures of this conversation", "Bookmark this conversation", "Open in new window"])
+            // With calls the video call goes into the menu too; the voice call stays a button.
+            caps()
+            tryVerify(() => find(view, "callAudioButton").visible)
+            verify(!find(view, "callVideoButton").visible, "the title keeps room in a small pane")
+            compare(shown()[4], "Start a video call")
+            menu.itemAt(menu.count - 1).triggered()
+            compare(last("start"), ["corp:alpha", "c1", "video"])
             view.width = wide
+            tryVerify(() => find(view, "callVideoButton").visible)
             tryVerify(() => find(view, "galleryButton").visible)
             verify(!find(view, "headerMore").visible)
         }

@@ -141,7 +141,7 @@ AppDialog {
                 spacing: Theme.s3
                 Icon {
                     name: live.modelData.kind === "video" ? "video-camera" : "phone-call"
-                    color: live.rings ? Theme.accent : Theme.text
+                    color: live.rings ? Theme.link : Theme.text
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

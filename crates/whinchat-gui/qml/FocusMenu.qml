@@ -44,7 +44,7 @@ Button {
         Icon {
             name: "bell-slash"
             size: Theme.px(16)
-            color: root.running ? Theme.accent : (root.night ? Theme.sidebarMuted : Theme.muted)
+            color: root.running ? (root.night ? Theme.accent : Theme.link) : (root.night ? Theme.sidebarMuted : Theme.muted)
             anchors.verticalCenter: parent.verticalCenter
         }
         Txt {
@@ -63,7 +63,7 @@ Button {
         }
     }
 
-    Menu {
+    AppMenu {
         id: menu
         width: Theme.px(260)
         background: Rectangle {

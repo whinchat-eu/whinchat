@@ -217,7 +217,7 @@ Column {
                     width: Math.min(implicitWidth, root.maxWidth)
                     // The core makes the rich text and allows only a few tags (docs/gui-contract.md);
                     // without it the plain text shows as it is.
-                    text: root.html !== "" ? Util.linkColored(root.html, root.mine ? root.fg : Theme.link) : root.text
+                    text: root.html !== "" ? Util.linkColored(Util.paletteReadable(root.html, root.mine ? Theme.bubbleOwn : Theme.bubbleOther), root.mine ? root.fg : Theme.link) : root.text
                     readOnly: true
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap

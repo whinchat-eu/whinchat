@@ -250,10 +250,14 @@ AppDialog {
 
     ListModel { id: rows }
 
-    // --- toolbar
-    RowLayout {
+    // --- toolbar; in a narrow dialog three rows (the steps, the period, the views), so that nothing
+    // runs past the edge
+    GridLayout {
+        readonly property bool narrow: root.availableWidth < Theme.px(560)
         Layout.fillWidth: true
-        spacing: Theme.s2
+        columns: narrow ? 3 : 7
+        columnSpacing: Theme.s2
+        rowSpacing: Theme.s1
         IconButton {
             glyph: "caret-left"
             tip: App.tr("calendar-prev", App.revision)
@@ -272,7 +276,8 @@ AppDialog {
             text: root.periodText()
             font.bold: true
             Layout.fillWidth: true
-            Layout.leftMargin: Theme.s2
+            Layout.columnSpan: parent.narrow ? 3 : 1
+            Layout.leftMargin: parent.narrow ? 0 : Theme.s2
             Accessible.role: Accessible.Heading
         }
         ChoiceButton {

@@ -4,9 +4,8 @@
 //! An outgoing call is answered by a scripted peer once the offer has been sent; an incoming
 //! call rings when the run asked for it (`script_incoming_call`, or `with_incoming_call` in
 //! tests) and brings its offer. Every SDP and candidate comes from the synthetic engine's
-//! samples (documentation addresses), so the media process's validator accepts them. The
-//! account that shows the post-quantum level reports end-to-end protection for the call: it is
-//! a demo and says what a real backend of that level would negotiate.
+//! samples (documentation addresses), so the media process's validator accepts them. Every
+//! account reports transport protection only for its calls, as the real backends do.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

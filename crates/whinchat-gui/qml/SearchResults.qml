@@ -7,6 +7,8 @@ import eu.whinchat.app
 // the field of the sidebar holds more than two characters. `opened` names the message of a hit.
 Item {
     id: root
+    // Whatever is left over in a very low pane never runs over the accounts row below.
+    clip: true
     property string query: ""
     signal opened(string accountId, string convId, string messageId)
     // A contact (the unified list of the people) was chosen: its card opens.
@@ -68,9 +70,34 @@ Item {
         anchors.fill: parent
         spacing: Theme.s2
 
-        SearchFilters {
-            id: filterBar
+        // An open filter bar taller than a low pane scrolls instead of running over the rows below.
+        Flickable {
+            id: filterScroll
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(filterBar.implicitHeight, root.height * 0.6)
+            contentWidth: width
+            contentHeight: filterBar.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: AppScrollBar {}
+            // The field the keyboard reaches is scrolled into sight.
+            readonly property Item focused: Window.activeFocusItem
+            onFocusedChanged: {
+                let p = focused
+                while (p && p !== filterBar)
+                    p = p.parent
+                if (!p)
+                    return
+                const y = focused.mapToItem(filterBar, 0, 0).y
+                if (y < contentY)
+                    contentY = y
+                else if (y + focused.height > contentY + height)
+                    contentY = Math.min(y + focused.height - height, contentHeight - height)
+            }
+            SearchFilters {
+                id: filterBar
+                width: filterScroll.width
+            }
         }
         Txt {
             text: root.building ? App.tr("search-building", App.revision)
@@ -123,6 +150,7 @@ Item {
             visible: root.convHits.length > 0 || root.convServer
             spacing: 2
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Txt {
                 text: App.tr("search-conversations", App.revision)
                 color: Theme.sidebarMuted
@@ -132,7 +160,8 @@ Item {
                 Accessible.role: Accessible.Heading
                 Accessible.name: text
             }
-            // At most six rows high: the message hits below keep their room.
+            // At most six rows high, and at most a third of a low pane: the message hits below keep
+            // their room.
             ListView {
                 id: convView
                 model: root.convHits
@@ -141,7 +170,12 @@ Item {
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2))
+                // Filling, so that the layout may shrink it down to one row when the pane is short.
+                Layout.fillHeight: true
+                Layout.maximumHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2),
+                                               Math.max(2 * (Theme.px(32) + 2), root.height / 3))
+                Layout.preferredHeight: Layout.maximumHeight
+                Layout.minimumHeight: Math.min(contentHeight, Theme.px(32) + 2)
                 ScrollBar.vertical: AppScrollBar { night: true }
                 delegate: Rectangle {
                     id: convHit

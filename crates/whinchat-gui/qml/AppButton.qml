@@ -13,8 +13,9 @@ Button {
         : kind === "danger" ? Theme.dangerOn
         : night ? Theme.sidebarText : kind === "ghost" ? Theme.link : Theme.text
 
-    implicitHeight: Theme.control
-    implicitWidth: Math.max(Theme.control, row.implicitWidth + 2 * Theme.s4)
+    // From the label's natural width, not the row's: the row follows the button's width.
+    implicitHeight: Math.max(Theme.control, row.implicitHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(Theme.control, (icon.visible ? icon.width + row.spacing : 0) + label.implicitWidth + 2 * Theme.s4)
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Keys.onReturnPressed: if (enabled) clicked()
@@ -42,16 +43,21 @@ Button {
             spacing: Theme.s2
             opacity: root.enabled ? 1 : 0.5
             Icon {
+                id: icon
                 visible: root.glyph !== ""
                 name: root.glyph
                 color: root.fg
                 anchors.verticalCenter: parent.verticalCenter
             }
             Txt {
+                id: label
                 text: root.text
                 color: root.fg
                 font.bold: true
-                wrapMode: Text.NoWrap
+                // A label longer than a narrow button wraps instead of running out on both sides.
+                width: Math.min(implicitWidth, root.availableWidth - (icon.visible ? icon.width + row.spacing : 0))
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
                 anchors.verticalCenter: parent.verticalCenter
             }
         }

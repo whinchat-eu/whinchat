@@ -149,4 +149,24 @@ mod tests {
         }
         assert!(missing.is_empty(), "Text without textFormat: {missing:?}");
     }
+
+    /// Qt Quick Layouts have no `forceLayout()` (only the positioners `Column`/`Row` do): the
+    /// compiled QML throws there, and the rest of the function never runs (the manual did not
+    /// scroll to a hit).
+    #[test]
+    fn no_qml_file_calls_force_layout() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("qml");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "qml") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in src.match_indices(".forceLayout()") {
+                found.push(format!("{}:{}", path.display(), src[..at].lines().count()));
+            }
+        }
+        assert!(found.is_empty(), "forceLayout() called: {found:?}");
+    }
 }

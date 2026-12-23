@@ -12,6 +12,7 @@ Item {
     width: 700; height: 900
     DateRangePicker { id: picker; width: 320 }
     SearchFilters { id: filters; x: 340; width: 320; expanded: true }
+    SearchResults { id: results; x: 0; y: 560; width: 300; height: 300 }
 
     TestCase {
         name: "SearchFilters"; when: windowShown
@@ -23,6 +24,9 @@ Item {
             picker.cursor = { y: 2026, m: 2, d: 10 }
             filters.reset()
             filters.expanded = true
+            results.height = 300
+            App.convSearchJson = ""
+            App.searchJson = ""
         }
         function find(item, pred) {
             for (const c of item.children) {
@@ -42,6 +46,56 @@ Item {
         }
         function json() { return JSON.parse(filters.filtersJson) }
         function ms(y, m, d, h, mi, s, milli) { return new Date(y, m - 1, d, h, mi, s, milli).getTime() }
+
+        // The part of `item` that can be seen inside `results`: its bottom, cut by clipping parents.
+        function shownBottom(item) {
+            let bottom = item.mapToItem(results, 0, item.height).y
+            for (let p = item.parent; p && p !== results; p = p.parent)
+                if (p.clip)
+                    bottom = Math.min(bottom, p.mapToItem(results, 0, p.height).y)
+            return bottom
+        }
+        // P12: the open filter bar in a low sidebar ran over the accounts row and out of the window.
+        function test_an_open_filter_bar_stays_inside_a_low_pane() {
+            results.filters.expanded = true
+            wait(50)
+            verify(results.filters.implicitHeight > results.height, "the test needs a bar taller than the pane")
+            const bottom = shownBottom(results.filters)
+            verify(bottom <= results.height + 1, bottom + " > " + results.height)
+            // The keyboard reaches the last field, and it is scrolled into sight.
+            results.filters.personField.forceActiveFocus()
+            wait(50)
+            const field = results.filters.personField
+            const top = field.mapToItem(results, 0, 0).y
+            verify(top >= 0 && shownBottom(field) - top >= field.height - 1, "the person field is in view")
+            results.filters.expanded = false
+        }
+
+        // P12: many matching conversations in a low sidebar pushed the list over the accounts row.
+        function test_many_conversation_hits_stay_inside_a_low_pane() {
+            const hits = []
+            for (let i = 0; i < 12; i++)
+                hits.push({ accountId: "a", convId: "c" + i, accountName: "Demo", accountColor: "#2563eb",
+                            accountAbbr: "DA", title: "Synthetic room " + i, fromServer: false })
+            App.searchJson = JSON.stringify({ query: "room", building: false, total: 0, hits: [] })
+            App.convSearchJson = JSON.stringify({ query: "room", running: false, server: true, asked: false, hits: hits })
+            results.height = 220
+            wait(50)
+            for (const it of [results.filters, results.hitView]) {
+                const bottom = shownBottom(it)
+                verify(bottom <= results.height + 1, String(it) + ": " + bottom + " > " + results.height)
+            }
+            // Every child of the column is drawn inside the pane.
+            const column = results.hitView.parent
+            for (const c of column.children) {
+                if (!c.visible) continue
+                const bottom = shownBottom(c)
+                verify(bottom <= results.height + 1, String(c) + ": " + bottom + " > " + results.height)
+            }
+            results.height = 300
+            App.convSearchJson = ""
+            App.searchJson = ""
+        }
 
         // ---- DateGrid.js ----
         function test_dates_are_read_strictly() {

@@ -40,7 +40,7 @@ Item {
         tip: App.tr("ai-menu-title", App.revision)
         onClicked: menu.popup(button, 0, button.height)
     }
-    Menu {
+    AppMenu {
         id: menu
         background: Rectangle {
             implicitWidth: Theme.px(260)

@@ -119,8 +119,7 @@ Item {
             dlg.field.text = "the"
             // "…for the help." (first section), "The ring sound…" (Calls), "…with the owner." (Keys).
             compare(dlg.totalHits, 3)
-            compare(dlg.current, 0)
-            keyClick(Qt.Key_Return)
+            // The first hit is chosen (and scrolled into view) while typing, not after Enter.
             compare(dlg.current, 0); compare(dlg.hitBlock, 1)
             keyClick(Qt.Key_Return)
             compare(dlg.current, 1); compare(dlg.hitBlock, 1)

@@ -85,7 +85,7 @@ AppDialog {
                 }
                 Txt {
                     text: root.dueText(row.modelData)
-                    color: row.modelData.due ? Theme.accent : Theme.muted
+                    color: row.modelData.due ? Theme.link : Theme.muted
                     font.bold: row.modelData.due
                     font.pixelSize: Theme.fontSmall
                     Layout.fillWidth: true

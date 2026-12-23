@@ -42,7 +42,7 @@ Rectangle {
         spacing: Theme.s2
         Icon {
             name: "push-pin"
-            color: Theme.accent
+            color: Theme.link
             size: Theme.px(18)
         }
         Item {
@@ -112,7 +112,7 @@ Rectangle {
         if (pins.length > 1)
             listMenu.popup(listButton, listButton.width - Theme.px(320), listButton.height)
     }
-    Menu {
+    AppMenu {
         id: listMenu
         background: Rectangle {
             implicitWidth: Theme.px(320)

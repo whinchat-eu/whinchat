@@ -526,7 +526,7 @@ Rectangle {
                 x: Theme.s3
                 y: Theme.s2
                 width: parent.width - 2 * Theme.s3
-                text: root.fmt.html
+                text: Util.paletteReadable(root.fmt.html, Theme.card)
                 textFormat: Text.RichText
                 wrapMode: Text.Wrap
                 color: Theme.text
@@ -648,7 +648,7 @@ Rectangle {
                 enabled: root.usable
                 glyph: "smiley"
                 tip: App.tr("composer-emoji", App.revision)
-                onClicked: emojiPicker.openFor(emojiButton)
+                onClicked: emojiPicker.openFor(emojiButton, frame)
             }
         }
 

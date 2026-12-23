@@ -25,11 +25,13 @@ Popup {
     readonly property alias grid: grid
     signal picked(string emoji)
 
-    function openFor(item) {
+    // Above `item`, and above `over` too (the text field beside the button) so it stays visible.
+    function openFor(item, over) {
         parent = Overlay.overlay
         const p = item.mapToItem(Overlay.overlay, 0, 0)
+        const top = over ? Math.min(p.y, over.mapToItem(Overlay.overlay, 0, 0).y) : p.y
         x = Math.max(Theme.s2, Math.min(p.x, Overlay.overlay.width - width - Theme.s2))
-        y = Math.max(Theme.s2, Math.min(p.y - height - Theme.s1, Overlay.overlay.height - height - Theme.s2))
+        y = Math.max(Theme.s2, Math.min(top - height - Theme.s1, Overlay.overlay.height - height - Theme.s2))
         open()
     }
 

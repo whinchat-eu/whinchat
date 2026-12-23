@@ -159,7 +159,12 @@ Item {
                 convMenu.convTitle = title
                 convMenu.isMuted = muted
                 convMenu.unreadNow = unread > 0 || markedUnread
-                convMenu.popup()
+                // From the keyboard (the list has the focus) the menu opens at the row, not at
+                // the mouse pointer.
+                if (view.activeFocus)
+                    convMenu.popup(item, Theme.s4, item.height / 2)
+                else
+                    convMenu.popup()
             }
         }
     }
@@ -220,7 +225,7 @@ Item {
         if (view.currentItem)
             view.currentItem.contextRequested()
     }
-    Menu {
+    AppMenu {
         id: convMenu
         objectName: "conversationMenu"
         property string accountId
@@ -256,7 +261,7 @@ Item {
                 + (convMenu.caps.markUnread === true ? "" : " " + App.tr("conversation-local-only", App.revision))
             onTriggered: Comfort.markUnread(convMenu.accountId, convMenu.convId, !convMenu.unreadNow)
         }
-        Menu {
+        AppMenu {
             id: muteMenu
             objectName: "muteMenu"
             title: App.tr("conversation-mute", App.revision)

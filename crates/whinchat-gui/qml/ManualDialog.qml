@@ -37,8 +37,9 @@ Popup {
         if (current >= sections.length)
             current = 0
         hitBlock = -1
-        // Computed here, not read from the bindings: they may not have seen the new query yet.
-        if (query.trim().length >= 2 && (sections[current] || {}).hits === 0)
+        // The first hit is chosen and scrolled into view while typing. Computed here, not read
+        // from the bindings: they may not have seen the new query yet.
+        if (query.trim().length >= 2)
             nextHit(1)
     }
     function show(section) {
@@ -79,7 +80,6 @@ Popup {
         const it = blocks.itemAt(hitBlock)
         if (!it)
             return
-        column.forceLayout()
         const y = it.mapToItem(column, 0, 0).y
         flick.contentY = Math.max(0, Math.min(y - Theme.s3, flick.contentHeight - flick.height))
     }

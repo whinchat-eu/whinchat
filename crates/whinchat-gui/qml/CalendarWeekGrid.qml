@@ -48,6 +48,8 @@ FocusScope {
     readonly property alias flick: scroller
     readonly property alias blockRepeater: blockList
     readonly property alias barRepeater: barList
+    readonly property alias allDayStrip: strip
+    readonly property alias allDayLabel: allDayText
     signal activated(var event)
     signal createRequested(double ms)
     signal unhandledKey(var event)
@@ -177,16 +179,19 @@ FocusScope {
         id: strip
         y: header.height
         width: parent.width
-        height: root.allDay.lanes === 0 ? 0 : root.allDay.lanes * Theme.px(24) + Theme.s1
+        // At least as high as the label, which may take two lines ("Toute la journée").
+        height: root.allDay.lanes === 0 ? 0 : Math.max(root.allDay.lanes * Theme.px(24) + Theme.s1, allDayText.height + Theme.s1)
         visible: root.allDay.lanes > 0
         Txt {
+            id: allDayText
             x: Theme.s1
             width: root.gutter - Theme.s2
             text: App.tr("calendar-all-day", App.revision)
             color: Theme.muted
             font.pixelSize: Theme.fontSmall
             elide: Text.ElideRight
-            wrapMode: Text.NoWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             Accessible.ignored: true
         }
         Repeater {
