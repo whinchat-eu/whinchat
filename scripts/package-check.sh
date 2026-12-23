@@ -32,17 +32,15 @@ FAILED=0
 step() { printf '\n== %s\n' "$*"; }
 clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS "$@"; }
 
-step "crate sources are current"
+step "crate sources and crate licences are current"
+mkdir -p "$WHINCHAT_PKG_WORK"
+# Offline checks of the committed files; the builds use HEAD, so a stale file is a failure.
 if [ "$DO_FLATPAK" = 1 ]; then
-    mkdir -p "$WHINCHAT_PKG_WORK"
-    cp packaging/flatpak/cargo-sources.json "$WHINCHAT_PKG_WORK/cargo-sources.before"
-    scripts/flatpak-cargo-sources.sh >/dev/null
-    if cmp -s packaging/flatpak/cargo-sources.json "$WHINCHAT_PKG_WORK/cargo-sources.before"; then
-        ok "cargo-sources.json matches Cargo.lock"
-    else
-        fail "cargo-sources.json was stale and is now regenerated: commit it and rerun (the build uses HEAD)"
-    fi
+    scripts/flatpak-cargo-sources.sh --check && ok "cargo-sources.json matches Cargo.lock" \
+        || fail "cargo-sources.json is stale: run scripts/flatpak-cargo-sources.sh, commit it and rerun"
 fi
+cargo fetch --locked --quiet && scripts/third-party-crates.sh --check && ok "THIRD-PARTY-CRATES.txt matches Cargo.lock" \
+    || fail "THIRD-PARTY-CRATES.txt is stale: run scripts/third-party-crates.sh, commit it and rerun"
 
 step "metainfo and desktop file"
 appstreamcli validate --no-net packaging/flatpak/$ID.metainfo.xml && ok "appstreamcli validate --no-net" || fail "appstreamcli"
@@ -74,7 +72,7 @@ if [ "$DO_FLATPAK" = 1 ]; then
 
     step "Flatpak: files installed"
     files=$(flatpak run --command=sh $ID -c 'ls /app/bin; ls /app/share/applications /app/share/metainfo /app/share/licenses/'$ID)
-    for f in whinchat whinchat-host whinchat-decoder whinchat-media whinchat-plugin-host $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
+    for f in whinchat whinchat-host whinchat-decoder whinchat-media whinchat-plugin-host $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md THIRD-PARTY-CRATES.txt BRANDING-LICENSE; do
         grep -qx "$f" <<<"$files" && ok "has $f" || fail "missing $f in the Flatpak"
     done
 
@@ -161,7 +159,8 @@ if [ "$DO_ARCH" = 1 ]; then
             usr/bin/whinchat-translate usr/bin/whinchat-cli \
             usr/share/applications/$ID.desktop usr/share/metainfo/$ID.metainfo.xml \
             usr/share/icons/hicolor/scalable/apps/$ID.svg usr/share/icons/hicolor/256x256/apps/$ID.png \
-            usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md; do
+            usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md \
+            usr/share/licenses/whinchat/THIRD-PARTY-CRATES.txt usr/share/licenses/whinchat/BRANDING-LICENSE; do
             grep -q " /$f\$" <<<"$list" && ok "has /$f" || fail "missing /$f in the package"
         done
         # The engine belongs to the media program only (never linked into the interface). Files, not

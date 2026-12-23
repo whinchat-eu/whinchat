@@ -17,9 +17,10 @@ INSTALL=()
 rm -rf "$WORK/tree"
 mkdir -p "$WORK/tree/src"
 git archive HEAD | tar -x -C "$WORK/tree/src"
-cp packaging/flatpak/cargo-sources.json "$WORK/tree/"
+# The committed files, not the working tree: the build must be what HEAD says.
+cp "$WORK/tree/src/packaging/flatpak/cargo-sources.json" "$WORK/tree/"
 # The committed manifest points at ../.. (the repository); here it is the export.
-sed 's|path: \.\./\.\.|path: src|' packaging/flatpak/$ID.yml > "$WORK/tree/$ID.yml"
+sed 's|path: \.\./\.\.|path: src|' "$WORK/tree/src/packaging/flatpak/$ID.yml" > "$WORK/tree/$ID.yml"
 
 # The Builder is a Flatpak here (org.flatpak.Builder) unless flatpak-builder is installed
 # natively (the CI does that). The Flatpak needs access to the scratch dir (e.g. under /tmp).

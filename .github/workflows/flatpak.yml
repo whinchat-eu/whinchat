@@ -4,8 +4,8 @@ name: Flatpak
 # the smoke tests of scripts/package-check.sh: permissions, files (the media program
 # included), the offscreen --demo start, the sandbox of host, decoder, media program and
 # plugin host. 30-60 minutes and about 25 GB, so it does not run on every push: on a version
-# tag, once a week and on demand. It reports and never blocks (docs/ci.md, docs/packaging.md).
-# This workflow has not run on GitHub yet; the same steps were verified locally.
+# tag, once a week, on demand and when the Flatpak files or Cargo.lock change. It reports and
+# never blocks (docs/ci.md, docs/packaging.md): a red job shows as a success of the workflow.
 on:
   push:
     tags: ["v*"]
@@ -14,6 +14,8 @@ on:
     branches: [main, dev, "feature/**"]
     paths:
       - .github/workflows/flatpak.yml
+      # A new crate needs cargo-sources.json regenerated; the build shows when it was not.
+      - Cargo.lock
       - packaging/flatpak/**
       - scripts/flatpak-*.sh
       - scripts/package-check.sh

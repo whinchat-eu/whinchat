@@ -97,7 +97,9 @@ else
     msg="Flatpak manifest does not use a git source with tag v$VERSION (a dir source is for local builds only)"
     [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
 fi
-[ -s packaging/flatpak/cargo-sources.json ] && ok "cargo-sources.json present" || err "packaging/flatpak/cargo-sources.json missing"
+if [ ! -s packaging/flatpak/cargo-sources.json ]; then err "packaging/flatpak/cargo-sources.json missing"
+elif out=$(scripts/flatpak-cargo-sources.sh --check 2>&1); then ok "$out"
+else err "$(printf '%s\n' "$out" | tail -1)"; fi
 
 # ---- placeholders ----
 # Known ones are WARN (ERROR with --release); anything else that looks unfinished is an ERROR.
@@ -117,9 +119,16 @@ if grep -q 'UPDATE_REPO: &str = "' crates/whinchat-gui/src/core/update.rs; then
 fi
 
 # ---- licences and supply chain ----
-for f in LICENSE THIRD-PARTY-LICENSES.md assets/branding/LICENSE; do
+for f in LICENSE THIRD-PARTY-LICENSES.md THIRD-PARTY-CRATES.txt assets/branding/LICENSE; do
     [ -s "$f" ] && ok "$f present" || err "$f missing or empty"
 done
+status=0
+out=$(scripts/third-party-crates.sh --check 2>&1) || status=$?
+case $status in
+    0) ok "$out" ;;
+    2) warn "THIRD-PARTY-CRATES.txt not checked: $out" ;;
+    *) err "$out" ;;
+esac
 [ -f packaging/release-signing-key.pub ] && ok "packaging/release-signing-key.pub present" || err "packaging/release-signing-key.pub missing"
 if [ -f packaging/release-signing-key.pub ] && ! grep -qvE '^[[:space:]]*(#|$)' packaging/release-signing-key.pub; then
     msg="packaging/release-signing-key.pub is still the placeholder (the owner adds the public key)"
