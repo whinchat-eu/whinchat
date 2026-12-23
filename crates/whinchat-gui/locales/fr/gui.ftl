@@ -319,7 +319,7 @@ level-encrypted-hint = Protégée pendant le transport. Le fournisseur peut lire
 level-e2e = Chiffrée de bout en bout
 level-e2e-hint = Seuls les participants peuvent lire les messages.
 level-quantum = Résistante au quantique
-level-quantum-hint = Chiffrée de bout en bout avec de la cryptographie post-quantique.
+level-quantum-hint = Chiffrée de bout en bout avec de la cryptographie post-quantique. Aucun type de compte n'atteint encore ce niveau.
 level-unknown = Inconnue
 level-unknown-hint = Le service n'a pas indiqué comment cette connexion est protégée.
 

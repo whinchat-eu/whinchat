@@ -92,7 +92,7 @@ was negotiated:
 | Unprotected (red) | Sent without encryption |
 | Encrypted (blue) | Protected on the way to the server; the provider can read it |
 | End-to-end encrypted (green) | Only the people in the conversation can read it |
-| Quantum-safe | End-to-end encrypted with post-quantum cryptography |
+| Quantum-safe | End-to-end encrypted with post-quantum cryptography; no account type reaches this level yet |
 
 A **shield** is different: it marks a key or a person you have verified.
 

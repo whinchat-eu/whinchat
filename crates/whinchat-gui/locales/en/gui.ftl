@@ -318,7 +318,7 @@ level-encrypted-hint = Protected in transit. The provider can read messages.
 level-e2e = End-to-end encrypted
 level-e2e-hint = Only the participants can read messages.
 level-quantum = Quantum-safe
-level-quantum-hint = End-to-end encrypted with post-quantum cryptography.
+level-quantum-hint = End-to-end encrypted with post-quantum cryptography. No account type reaches this level yet.
 level-unknown = Unknown
 level-unknown-hint = The service did not report how this connection is protected.
 

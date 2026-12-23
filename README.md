@@ -147,7 +147,8 @@ What exists today:
   levels, each with its own padlock icon, a label and a tooltip: unprotected,
   encrypted (protected in transit, the provider can read messages), end-to-end
   encrypted, and quantum-safe (end-to-end encrypted, with post-quantum
-  cryptography in the end-to-end method and in the transport). The level
+  cryptography in the end-to-end method and in the transport; no backend
+  reaches it yet). The level
   is taken from what the real connection negotiated (TLS version, key exchange,
   read from the connection itself), not from configuration; a details dialog shows the facts. A backend that
   reports nothing shows "unknown".

@@ -98,7 +98,7 @@ als ausgehandelt wurde:
 | Ungeschützt (rot) | Ohne Verschlüsselung gesendet |
 | Verschlüsselt (blau) | Auf dem Weg zum Server geschützt; der Anbieter kann es lesen |
 | Ende-zu-Ende-verschlüsselt (grün) | Nur die Menschen in der Unterhaltung können es lesen |
-| Quantensicher | Ende-zu-Ende-verschlüsselt mit Post-Quanten-Kryptografie |
+| Quantensicher | Ende-zu-Ende-verschlüsselt mit Post-Quanten-Kryptografie; noch keine Kontoart erreicht diese Stufe |
 
 Ein **Schild** ist etwas anderes: Es markiert einen Schlüssel oder eine Person, die du bestätigt
 hast.
