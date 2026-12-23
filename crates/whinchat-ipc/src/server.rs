@@ -19,7 +19,7 @@ use whinchat_sandbox::SandboxReport;
 use crate::wire::{
     ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, ListItem, MAX_FRAME_BYTES,
     MAX_LIST_ITEMS, MAX_NESTED_ITEMS, Request, Response, WIRE_VERSION, Welcome, WireError,
-    WireEvent, encode_frame, encoded_size, read_frame, write_encoded,
+    WireEvent, encode_checked, encode_frame, encoded_size, read_frame, write_encoded,
 };
 
 /// Settings of [`serve_with`]. The defaults are the production values; tests
@@ -925,8 +925,9 @@ impl Ctx {
                         continue;
                     };
                     let frame = Frame::Data { id, data: Data::Event(event) };
-                    if encode_frame(&frame).is_err() {
-                        // An event too large to send: tell the client to fetch.
+                    if encode_checked(&frame).is_err() {
+                        // An event too large to send, or one the client would refuse:
+                        // tell the client to fetch.
                         resync = true;
                         lost += 1;
                     } else {

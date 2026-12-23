@@ -669,6 +669,49 @@ async fn a_consumer_stalled_too_long_gets_a_resync_not_silent_loss() {
     );
 }
 
+#[tokio::test]
+async fn an_event_the_client_would_refuse_becomes_a_resync_and_keeps_the_connection() {
+    let (backend, r, _s) = default_pair().await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    // More reactions than one frame may hold, and a call hint with a too long id.
+    backend.push_event(&Event::ReactionsChanged {
+        conversation: conv(),
+        message: MessageId("m1".into()),
+        reactions: vec![Reaction::default(); MAX_NESTED_ITEMS + 1],
+    });
+    backend.push_event(&Event::Call(CallEvent::Notice(CallNotice {
+        conversation: ConversationId("c".repeat(calls::MAX_CALL_TEXT + 1)),
+        kind: CallKind::Audio,
+        peer: String::new(),
+        what: NoticeKind::InProgress,
+    })));
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 1,
+    });
+    let mut got = Vec::new();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
+            Ok(Some(Event::Unread { .. })) => break,
+            Ok(Some(e)) => got.push(e),
+            other => panic!("no event after {got:?}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        got,
+        [ConnectionState::Reconnecting, ConnectionState::Connected]
+            .repeat(2)
+            .into_iter()
+            .map(Event::Connection)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
 // --- raw protocol ------------------------------------------------------------
 
 struct Raw(UnixStream);

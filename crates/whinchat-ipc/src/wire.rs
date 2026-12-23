@@ -812,6 +812,13 @@ pub fn encode_frame(frame: &Frame) -> Result<Vec<u8>, WireError> {
     Ok(out)
 }
 
+/// [`encode_frame`] for a frame the peer must take: also refuses what [`decode_message`]
+/// refuses there, since a refused frame closes the whole connection.
+pub(crate) fn encode_checked(frame: &Frame) -> Result<Vec<u8>, WireError> {
+    frame.check()?;
+    encode_frame(frame)
+}
+
 /// Decodes one frame payload (no length prefix).
 ///
 /// FUZZ: entry point. Must never panic and never allocate more than a small
