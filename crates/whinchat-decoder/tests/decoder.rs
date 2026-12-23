@@ -976,7 +976,7 @@ async fn a_decoder_that_lies_about_a_voice_is_not_believed() {
         let (dir, d) = lying(name, resp);
         let got = if name == "voice-ogg" {
             // More than a pipe holds (64 KiB): the request must not depend on the pipe size.
-            d.encode_voice(&[0; 96_000]).await.map(|_| ())
+            d.encode_voice(&vec![0; 96_000]).await.map(|_| ())
         } else {
             d.decode_voice(VOICE).await.map(|_| ())
         };
