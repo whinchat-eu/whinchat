@@ -159,7 +159,6 @@ impl CrashService {
     }
 
     /// For the policy layer: `crash_reports = forbidden`.
-    #[allow(dead_code)] // called by the policy layer, which is merged separately
     pub fn set_policy_locked(&self, locked: bool) {
         self.recorder.set_policy_locked(locked);
         if locked {

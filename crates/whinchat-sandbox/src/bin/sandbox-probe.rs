@@ -365,6 +365,7 @@ fn main() -> ExitCode {
                 libc::getrlimit(libc::RLIMIT_CORE, &raw mut core);
                 libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut nofile);
             }
+            // SAFETY: PR_GET_NO_NEW_PRIVS takes no pointer, it only returns the flag.
             let nnp = unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
             say(&format!(
                 "STATE dumpable={dumpable} core={}/{} nofile={} nnp={nnp}",

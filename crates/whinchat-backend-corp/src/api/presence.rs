@@ -144,7 +144,6 @@ pub async fn get_presence() -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Presence info for display.
-#[allow(dead_code)]
 pub struct PresenceInfo {
     pub availability: String,
     pub activity: String,

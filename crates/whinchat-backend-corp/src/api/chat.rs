@@ -2530,7 +2530,6 @@ pub async fn bot_chat(client: &TeamsClient, bot_id: &str) -> Option<(String, boo
 // ---------------------------------------------------------------------------
 
 /// Chat metadata for display.
-#[allow(dead_code)]
 #[derive(Default)]
 pub struct ChatInfo {
     pub id: String,

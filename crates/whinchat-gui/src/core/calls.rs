@@ -13,8 +13,8 @@ use std::time::Duration;
 use whinchat_media::proto::{MediaStats, PathKind};
 use whinchat_policy::PolicyView;
 use whinchat_protocol::{
-    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallNotice, CallPeer,
-    CallSecurity, CallState, Capabilities, EndReason, InvalidTransition, NoticeKind,
+    CallDirection, CallId, CallInfo, CallInput, CallKind, CallNotice, CallPeer, CallSecurity,
+    CallState, Capabilities, EndReason, InvalidTransition, NoticeKind,
 };
 
 /// How many calls can exist at once (a call that is over leaves the book at once).
@@ -647,12 +647,6 @@ pub struct Applied {
 pub enum ApplyError {
     Unknown,
     Invalid(InvalidTransition),
-}
-
-/// The input a media-process refusal stands for.
-#[must_use]
-pub fn block_of(reason: Block) -> CallInput {
-    CallInput::Blocked(reason)
 }
 
 // ---- what the interface reads ----

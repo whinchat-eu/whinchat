@@ -361,7 +361,6 @@ impl Inner {
     }
 
     /// Switches the AI features off for good (the policy forbids them) or back on.
-    #[allow(dead_code)] // reached through `Core::set_ai_policy_forbidden`
     pub(super) fn ai_set_forbidden(self: &Arc<Self>, forbidden: bool) {
         self.ai.forbidden.store(forbidden, Ordering::SeqCst);
         if forbidden {

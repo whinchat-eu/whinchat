@@ -163,7 +163,6 @@ struct State {
     gate_prev: bool,
     seen_revision: u64,
     local_video: Option<Arc<VideoFrame>>,
-    remote_video: Option<Arc<VideoFrame>>,
     /// The ring or ringback that plays while no call is answered (`ring.rs`), and how far it is.
     ring: Option<Ring>,
     ring_n: u64,
@@ -269,7 +268,6 @@ impl State {
         self.cam.close();
         self.screen.close();
         self.local_video = None;
-        self.remote_video = None;
     }
 
     /// Opens what is wanted and closes what is not, switching a device whose choice changed or
@@ -350,9 +348,6 @@ impl State {
                 error,
             });
         }
-        if !self.in_call() {
-            self.remote_video = None;
-        }
         if self.test.is_some_and(|t| !t.mic && !t.camera) {
             self.test = None;
         }
@@ -407,7 +402,6 @@ impl DeviceHost {
             gate_prev: false,
             seen_revision,
             local_video: None,
-            remote_video: None,
             ring: None,
             ring_n: 0,
         };
@@ -679,25 +673,6 @@ impl DeviceHost {
         let samples = pcm_from_bytes(pcm);
         st.proc.far_end(&samples);
         st.spk.write(&samples);
-    }
-
-    /// A picture of the other side for `CallDevices.videoUrl("remote")`. The call view reads its
-    /// pictures from `calls.frames` (`callframe.rs`, one per call), so only tests feed this slot.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn set_remote_video(&self, frame: VideoFrame) {
-        let mut st = lock(&self.st);
-        if st.locked || !st.in_call() || !frame.is_valid() {
-            return;
-        }
-        st.remote_video = Some(Arc::new(frame));
-        drop(st);
-        self.revision.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// The newest picture of the other side.
-    #[must_use]
-    pub fn remote_video(&self) -> Option<Arc<VideoFrame>> {
-        lock(&self.st).remote_video.clone()
     }
 
     /// The newest picture of the own camera (a call or the settings test).
@@ -1570,29 +1545,6 @@ mod tests {
         h.sync_calls(&[]);
         h.play(&[3, 0]);
         assert_eq!(p.played(), vec![1, 2]);
-    }
-
-    #[test]
-    fn remote_pictures_exist_only_during_a_call_and_only_if_valid() {
-        let (h, _, _) = host();
-        let ok = VideoFrame {
-            width: 32,
-            height: 16,
-            i420: vec![9; 32 * 16 * 3 / 2],
-        };
-        h.set_remote_video(ok.clone());
-        assert!(h.remote_video().is_none());
-        h.sync_calls(&[call("a", false)]);
-        h.set_remote_video(VideoFrame {
-            width: 31,
-            height: 16,
-            i420: vec![0; 10],
-        });
-        assert!(h.remote_video().is_none());
-        h.set_remote_video(ok);
-        assert!(h.remote_video().is_some());
-        h.sync_calls(&[]);
-        assert!(h.remote_video().is_none());
     }
 
     #[test]

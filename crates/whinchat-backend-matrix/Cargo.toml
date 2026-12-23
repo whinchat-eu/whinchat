@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
-directories = "6"
 futures = "0.3"
 # No default features: native TLS is never pulled in; rustls (aws-lc-rs) is the
 # only TLS stack, the sqlite store (with the crypto store) is the only store.

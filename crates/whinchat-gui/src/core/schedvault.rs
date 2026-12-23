@@ -483,7 +483,6 @@ impl Scheduled {
     }
 
     /// Reads the items from the file again (after [`Scheduled::forget_memory`]).
-    #[allow(dead_code)] // called by the panic lock when it unlocks
     pub fn reload(&self) {
         let fresh = Self::read_state(
             self.index.as_deref(),
@@ -495,7 +494,6 @@ impl Scheduled {
 
     /// Takes the items and the key out of memory (the panic lock): what changed is written
     /// first, then the texts are zeroised and the key is dropped. File and keyring entry stay.
-    #[allow(dead_code)] // called by the panic lock
     pub fn forget_memory(&self) {
         // What could not be written stays (the lock screen covers the window): forgetting it
         // would lose it.

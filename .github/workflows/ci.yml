@@ -106,11 +106,11 @@ jobs:
       - run: tools/run-gui-tests.sh
 
   # The Matrix backend against a throw-away local Synapse (podman, 127.0.0.1 only, own CA;
-  # scripts/matrix-integration.sh). About 3 minutes of tests; it only reports, so a runner
-  # without working rootless podman or an image pull problem never blocks a merge.
+  # scripts/matrix-integration.sh). About 3 minutes of tests. A failure turns the job red; it is
+  # not a required check, so a runner without working rootless podman or an image pull problem
+  # shows as a red check but does not block a merge.
   matrix-integration:
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -125,15 +125,15 @@ jobs:
       - run: sh scripts/matrix-integration.sh
 
   # The Mattermost backend against throw-away local containers (Mattermost Team Edition and
-  # PostgreSQL, 127.0.0.1 only, own CA; scripts/teamserver-integration.sh). Like the Matrix job it
-  # only reports: a runner without working rootless podman or an image pull problem never blocks
-  # a merge (the script says SKIPPED when podman or the images are missing).
+  # PostgreSQL, 127.0.0.1 only, own CA; scripts/teamserver-integration.sh). Like the Matrix job:
+  # red on a failure, not a required check. Where the script would skip (podman or an image
+  # missing) WHINCHAT_TEAMSERVER_REQUIRED makes it fail, so a green job means the tests ran.
   teamserver-integration:
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      WHINCHAT_TEAMSERVER_REQUIRED: 1
     steps:
       - uses: actions/checkout@v7
       - name: Install system packages

@@ -44,6 +44,17 @@ pub enum Bus {
     Session,
     #[cfg(test)]
     Address(String),
+    /// An address, and a stop between watching the watcher's name and looking it up.
+    #[cfg(test)]
+    Gated(String, Arc<Gate>),
+}
+
+/// The stop of [`Bus::Gated`]: the task says it `reached` it and waits until it is `open`.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Gate {
+    pub reached: tokio::sync::Notify,
+    pub open: tokio::sync::Notify,
 }
 
 /// The tray icon of the desktop.
@@ -391,7 +402,9 @@ async fn connect(bus: &Bus) -> zbus::Result<Connection> {
     match bus {
         Bus::Session => Connection::session().await,
         #[cfg(test)]
-        Bus::Address(a) => zbus::connection::Builder::address(a.as_str()).build().await,
+        Bus::Address(a) | Bus::Gated(a, _) => {
+            zbus::connection::Builder::address(a.as_str()).build().await
+        }
     }
 }
 
@@ -407,14 +420,11 @@ async fn register(watcher: &Proxy<'_>) -> bool {
     host_there(watcher).await
 }
 
-async fn has_owner(conn: &Connection) -> bool {
-    let Ok(bus) = fdo::DBusProxy::new(conn).await else {
-        return false;
-    };
-    match ashpd::zbus::names::BusName::try_from(WATCHER) {
-        Ok(name) => bus.name_has_owner(name).await.unwrap_or(false),
-        Err(_) => false,
-    }
+/// The unique name of the watcher's process, `None` without a watcher.
+async fn watcher_owner(conn: &Connection) -> Option<String> {
+    let bus = fdo::DBusProxy::new(conn).await.ok()?;
+    let name = ashpd::zbus::names::BusName::try_from(WATCHER).ok()?;
+    bus.get_name_owner(name).await.ok().map(|o| o.to_string())
 }
 
 async fn host_there(watcher: &Proxy<'_>) -> bool {
@@ -467,8 +477,13 @@ async fn run(mut rx: mpsc::UnboundedReceiver<TrayState>, shared: Arc<Shared>, bu
     );
     // The watcher may already be there; a missing one is the common case on a desktop
     // without a tray.
-    let mut known_owner = has_owner(&conn).await;
-    check(&shared, &watcher, known_owner, true).await;
+    #[cfg(test)]
+    if let Bus::Gated(_, gate) = &bus {
+        gate.reached.notify_one();
+        gate.open.notified().await;
+    }
+    let mut known_owner = watcher_owner(&conn).await;
+    check(&shared, &watcher, known_owner.is_some(), true).await;
     loop {
         tokio::select! {
             update = rx.recv() => {
@@ -476,15 +491,20 @@ async fn run(mut rx: mpsc::UnboundedReceiver<TrayState>, shared: Arc<Shared>, bu
                 change(&conn, &shared, update).await;
             }
             Some(o) = next(&mut owner) => {
-                // The watcher appeared (register again) or went (the icon is gone).
-                known_owner = o.is_some();
-                check(&shared, &watcher, known_owner, true).await;
+                // The watcher appeared (register again) or went (the icon is gone). A watcher
+                // that appeared while the start looked it up comes here too: it is the one
+                // already registered with, so it gets no second registration.
+                let o = o.map(|n| n.to_string());
+                if o != known_owner {
+                    known_owner = o;
+                    check(&shared, &watcher, known_owner.is_some(), true).await;
+                }
             }
             Some(()) = next_signal(&mut host_up) => {
-                check(&shared, &watcher, known_owner, false).await;
+                check(&shared, &watcher, known_owner.is_some(), false).await;
             }
             Some(()) = next_signal(&mut host_down) => {
-                check(&shared, &watcher, known_owner, false).await;
+                check(&shared, &watcher, known_owner.is_some(), false).await;
             }
         }
     }

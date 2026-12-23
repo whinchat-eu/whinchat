@@ -9,8 +9,8 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
 | `ci.yml` | same | `release-tests` (`cargo test --release` of `whinchat-sandbox`, `whinchat-decoder` and `whinchat-host`: the profile the packages test in) | not a required check yet | 10-15 min |
 | `ci.yml` | same | `release-ready`: `cargo-sources.json` and `THIRD-PARTY-CRATES.txt` must match `Cargo.lock` (fails the job), then `tools/test-release-scripts.sh` and `scripts/check-release-ready.sh --warn-only` (only warnings) | the two freshness checks fail the job; not a required check | 3 min |
-| `ci.yml` | same | `matrix-integration` (`tools/test-egress.sh`, then `scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
-| `ci.yml` | same | `teamserver-integration` (`scripts/teamserver-integration.sh`: the Mattermost tests against local Mattermost and PostgreSQL containers; `docs/mattermost.md`) | no (`continue-on-error`) | 10 min |
+| `ci.yml` | same | `matrix-integration` (`tools/test-egress.sh`, then `scripts/matrix-integration.sh`: 29 tests against a local Synapse container) | a failure turns the job red; not a required check | 10 min |
+| `ci.yml` | same | `teamserver-integration` (`scripts/teamserver-integration.sh`: the Mattermost tests against local Mattermost and PostgreSQL containers; `docs/mattermost.md`; `WHINCHAT_TEAMSERVER_REQUIRED` turns a skip, for example without podman or an image, into a failure) | a failure or a skip turns the job red; not a required check | 10 min |
 | `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target, 61 targets: 30 min build plus 33 min run) | no (`continue-on-error`) | 60-70 min |
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
@@ -265,12 +265,17 @@ Tests never read or write the real profile, the keyring or the session bus:
   way out is pasta in there (Janus, the interop browser); the test processes run in it too, cargo
   offline. Before the tests, `egress_check` proves it: the namespace has no interface but `lo`,
   and from the namespace of every running container of the run (nsenter) a TCP connect to
-  1.1.1.1:443 and to 9.9.9.9:53 fails; one that succeeds fails the run. The interop browser also
+  1.1.1.1:443 and to 9.9.9.9:53 fails; one that succeeds fails the run. Name lookups fail
+  too: the namespace has a mount namespace of its own in which a tmpfs hides
+  `/run/systemd/resolve` (the varlink socket of systemd-resolved, a file that a network
+  namespace does not cut off) and `/etc/resolv.conf` names only 127.0.0.1; `egress_check` fails
+  the run when `example.com` resolves or `localhost` does not. The interop browser also
   fails the test when Chromium's network log shows a request to any host but `localhost`. Only
   rootless podman can do this; `CONTAINER=docker` is refused. Without it, measured on the
   development machine, every container (host networking or pasta) reached both addresses.
   `tools/test-egress.sh` tests the check itself without the internet (it lets 1.1.1.1 and
-  9.9.9.9 answer on the loopback of a namespace of its own).
+  9.9.9.9 answer on the loopback of a namespace of its own, and `example.com` resolve through
+  `/etc/hosts`).
   `tools/run-gui-tests-container.sh` runs with `--network none` already.
 - **Test folders are removed.** The interface's `settings::temp_dir` returns a guard that removes
   the folder when it is dropped, also when the test fails.

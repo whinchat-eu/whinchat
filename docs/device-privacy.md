@@ -104,7 +104,7 @@ Properties: `revision`, `microphonesJson`, `speakersJson`, `camerasJson` (`[{id,
 `microphoneId`, `speakerId`, `cameraId` (the choice, `""` = default), `microphoneMissing`,
 `speakerMissing`, `cameraMissing`, `echoCancel`, `noiseSuppress`, `autoGain`, `pushToTalk`,
 `pttKey`, `pttKeyCode` (compare with `event.key`), `cameraOffWhenHidden`, `testing`, `level`,
-`peak` (0 to 1), `previewRevision`, `remoteRevision`, `microphoneOpen`, `cameraOpen`,
+`peak` (0 to 1), `previewRevision`, `microphoneOpen`, `cameraOpen`,
 `devicesOpen`, `transmitting`, `real` (false: synthetic devices), `error` (text key or `""`).
 
 Calls: `init()`, `refresh()` (when the settings page opens), `watch(on)` (while it is visible, to
@@ -113,8 +113,8 @@ see plugged devices), `setMicrophone(id)`, `setSpeaker(id)`, `setCamera(id)`,
 `choosePttKey(text) -> bool`, `pttKeyName(code) -> text`, `pttPressed(held)`,
 `enableCameraOffWhenHidden(on)`, `setWindowHidden(hidden)` (main window),
 `setCallWindowHidden(hidden)` (no call window on screen), `testStart(mic, camera)`, `testStop()`,
-`previewUrl(rev)`, `videoUrl("local"|"remote", maxWidth, rev)` (a `data:` URL of a picture, `""`
-for none). Error texts: `calldev-error-none|failed|locked`.
+`previewUrl(rev)` (a `data:` URL of the own camera's picture, `""` for none; the call window
+shows the other side from `calls.frames`). Error texts: `calldev-error-none|failed|locked`.
 
 `--demo` and every test use synthetic devices (a tone of 440 Hz, a moving test pattern); a real run
 uses Qt Multimedia. Which one is decided in `main.rs`, never by a setting.

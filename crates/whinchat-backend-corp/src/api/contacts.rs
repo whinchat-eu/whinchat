@@ -559,6 +559,16 @@ pub struct ContactEdit {
     pub company: String,
 }
 
+/// `v[key]` (`v` an object), made an empty object first when the service sent something else
+/// there: writing a field into a string or a number would panic.
+fn object_at<'a>(v: &'a mut Value, key: &str) -> &'a mut Value {
+    let x = &mut v[key];
+    if !x.is_object() {
+        *x = Value::Object(serde_json::Map::new());
+    }
+    x
+}
+
 fn check_email(email: &str) -> Result<()> {
     if !email.is_empty() && (!email.contains('@') || email.contains(char::is_whitespace)) {
         bail!("That email address doesn't look right");
@@ -607,14 +617,15 @@ pub fn edit_body(raw: &Value, c: &Contact, e: &ContactEdit) -> Result<Value> {
             .get_mut(key)
             .and_then(|v| v.as_array_mut())
             .map_or_default(std::mem::take);
+        // Only objects: a field written into anything else would panic.
         let own = list
             .iter()
-            .position(shown)
+            .position(|x| x.is_object() && shown(x))
             .or_else(|| {
                 list.iter()
                     .position(|x| x["source"]["type"].as_str() == Some("UserProvided"))
             })
-            .or(if list.is_empty() { None } else { Some(0) });
+            .or_else(|| list.iter().position(Value::is_object));
         match (own, new) {
             (Some(i), Some(n)) if !same(&list[i]) => {
                 let mut merged = list[i].clone();
@@ -697,11 +708,12 @@ pub fn edit_body(raw: &Value, c: &Contact, e: &ContactEdit) -> Result<Value> {
                 list.iter()
                     .position(|x| x["source"]["type"].as_str() == Some("UserProvided"))
             })
-            .or(if list.is_empty() { None } else { Some(0) });
+            .or_else(|| list.iter().position(Value::is_object));
         match at {
             Some(i) => {
                 let p = &mut list[i];
-                p["detail"]["company"]["displayName"] = serde_json::json!(company);
+                object_at(object_at(p, "detail"), "company")["displayName"] =
+                    serde_json::json!(company);
                 p["source"] = serde_json::json!({ "type": "UserProvided" });
                 p["action"] = serde_json::json!("Patch");
             }
@@ -1203,6 +1215,50 @@ mod tests {
             (list[0].name.as_str(), list[0].first.as_str()),
             ("OST Test 2", "OST")
         );
+    }
+
+    #[test]
+    fn odd_entries_of_the_service_do_not_panic_an_edit() {
+        // Entries that are not objects, and a position whose detail is text: the edit
+        // leaves them as they are and posts its own entries.
+        let raw = serde_json::json!({ "id": "DDD=", "names": [7, { "first": "Di", "source": { "type": "UserProvided" } }],
+                                      "emails": ["junk"], "phones": ["junk"],
+                                      "positions": ["junk", { "detail": "text" }] });
+        let (dl, _) = from_service(std::slice::from_ref(&raw));
+        let b = edit_body(
+            &raw,
+            &dl[0],
+            &ContactEdit {
+                first: "Di".into(),
+                company: "Contoso".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(b["emails"][0], "junk");
+        assert_eq!(b["phones"][0], "junk");
+        assert_eq!(b["positions"][0], "junk");
+        assert_eq!(
+            b["positions"][1]["detail"]["company"]["displayName"],
+            "Contoso"
+        );
+        assert_eq!(b["positions"][1]["action"], "Patch");
+        // Only junk in the list: the company is posted as a new entry.
+        let junk =
+            serde_json::json!({ "id": "EEE=", "names": [{ "first": "Ed" }], "positions": [3] });
+        let (el, _) = from_service(std::slice::from_ref(&junk));
+        let b = edit_body(
+            &junk,
+            &el[0],
+            &ContactEdit {
+                first: "Ed".into(),
+                company: "Contoso".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(b["positions"][0], 3);
+        assert_eq!(b["positions"][1]["action"], "Post");
     }
 
     #[test]

@@ -377,6 +377,33 @@ async fn a_watcher_that_comes_late_or_goes_is_followed() {
 }
 
 #[tokio::test]
+async fn a_watcher_that_appears_while_the_tray_starts_gets_one_registration() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    // The watcher appears after the tray watches its name and before it looks the name up: it
+    // is seen twice (the lookup and the change), and must be registered with once.
+    let gate = Arc::new(Gate::default());
+    let tray = SniTray::start(
+        &Handle::current(),
+        Bus::Gated(bus.address.clone(), gate.clone()),
+    );
+    let events = listen(&tray);
+    tokio::time::timeout(Duration::from_secs(10), gate.reached.notified())
+        .await
+        .expect("the tray starts");
+    let w = watcher(&bus, true).await;
+    gate.open.notify_one();
+    until("registered", || {
+        events.lock().unwrap().contains(&TrayEvent::Available(true))
+    })
+    .await;
+    // A second registration would follow at once.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.seen.registered.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn no_bus_is_quiet() {
     let tray = SniTray::start(
         &Handle::current(),

@@ -64,7 +64,6 @@ pub enum AiCommand {
     /// Closes the dialog and forgets the summary.
     CloseSummary,
     /// Forgets every translation and summary in memory (lock, panic lock, wipe).
-    #[allow(dead_code)] // sent by the lock and panic lock of the privacy work once merged
     Forget,
 }
 

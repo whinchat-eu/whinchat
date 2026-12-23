@@ -198,7 +198,18 @@ mod tests {
         let other = temp_dir("instance-lock-other");
         assert!(lock_instance(&paths(&other)).unwrap().is_some());
         drop(first);
-        assert!(lock_instance(&paths(&dir)).unwrap().is_some());
+        // The lock goes with the last copy of its descriptor: a child that another test of this
+        // binary forks just then holds one until it execs, so the second lock may need a moment.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let again = loop {
+            match lock_instance(&paths(&dir)) {
+                Err(_) if std::time::Instant::now() < end => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                other => break other,
+            }
+        };
+        assert!(again.unwrap().is_some());
         // No settings file (the demo): nothing to lock.
         assert!(lock_instance(&LocalPaths::default()).unwrap().is_none());
     }

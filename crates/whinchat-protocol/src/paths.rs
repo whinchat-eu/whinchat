@@ -323,19 +323,22 @@ mod tests {
     /// `directories` crate reads them at each call. One test only (the
     /// environment is process-wide, so every test that reads it lives in it).
     fn with_xdg<T>(f: impl FnOnce() -> T) -> T {
-        // SAFETY: the only test of this crate that touches these variables, and it
-        // puts them back; no other thread of this test binary reads them.
         let keys = ["XDG_CONFIG_HOME", "XDG_DATA_HOME"];
         let old: Vec<_> = keys.iter().map(std::env::var_os).collect();
+        // SAFETY: the only test of this crate that touches these variables, and it
+        // puts them back; no other thread of this test binary reads them.
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", "/x/config");
             std::env::set_var("XDG_DATA_HOME", "/x/data");
         }
         let r = f();
         for (k, v) in keys.iter().zip(old) {
-            match v {
-                Some(v) => unsafe { std::env::set_var(k, v) },
-                None => unsafe { std::env::remove_var(k) },
+            // SAFETY: as above.
+            unsafe {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
             }
         }
         r

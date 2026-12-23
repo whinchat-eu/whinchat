@@ -177,6 +177,7 @@ mod imp {
     // callable from any thread (`td_receive` from one thread at a time, which
     // `crate::tdjson` guarantees with its single receiver thread).
     unsafe impl Send for Lib {}
+    // SAFETY: as for `Send`; the one field changed through `&Lib`, `routes`, is behind a mutex.
     unsafe impl Sync for Lib {}
 
     use super::unavailable;
@@ -413,6 +414,7 @@ mod tests {
     fn only_a_safe_library_file_is_loaded() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::tests::Dir::new();
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
         let me = unsafe { libc::geteuid() };
         let sub = dir.0.join("lib");
         std::fs::create_dir(&sub).unwrap();
@@ -490,6 +492,7 @@ mod tests {
         use std::io::Read as _;
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::tests::Dir::new();
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
         let me = unsafe { libc::geteuid() };
         let file = dir.0.join("libtdjson.so");
         std::fs::write(&file, b"the checked file").unwrap();

@@ -4,8 +4,8 @@ use std::path::Path;
 use super::*;
 
 fn me() -> Trust {
-    // SAFETY: no preconditions.
     Trust {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
         owners: vec![unsafe { libc::geteuid() }],
     }
 }

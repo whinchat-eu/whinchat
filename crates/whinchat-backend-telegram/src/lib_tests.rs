@@ -715,6 +715,7 @@ async fn direct_turns_a_stored_proxy_off() {
 fn the_loader_gets_the_checked_file_not_the_path() {
     use std::os::unix::fs::PermissionsExt;
     let dir = Dir::new();
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
     let me = unsafe { libc::geteuid() };
     let path = dir.0.join("libtdjson.so");
     std::fs::copy(build_example(), &path).unwrap();
