@@ -296,7 +296,12 @@ fn the_sealed_file_keeps_sessions_and_a_rollback_never_reuses_keys() {
     // The older copy is put back: its sessions are restored, never used.
     std::fs::write(&path, &backup).unwrap();
     let a = mls(Some(path.clone()), Some(keys.clone()));
-    assert_eq!(a.status(), Status::RolledBack);
+    // A lost state for the sessions begun after the copy: nothing goes out until the person
+    // starts again (`a_copy_put_back_never_opens_plain_text`).
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    a.forget_unreadable();
+    assert_eq!(a.status(), Status::Stored);
     assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-broken"));
     assert_eq!(a.conv_json(CONV, true)["phase"], "restored");
     assert!(a.encrypt(CONV, "with old keys").is_err());
@@ -328,6 +333,108 @@ fn the_sealed_file_keeps_sessions_and_a_rollback_never_reuses_keys() {
 /// The switch lives in the sealed file too: a state that is lost (damaged, deleted, or the
 /// keyring did not answer) must not read as "off" and let a protected chat go out in plain
 /// text. Opened without `set_enabled`, as the program opens it.
+/// An older copy put back (the keyring counter is newer) is a lost state for the sessions it does
+/// not know: a session begun after the copy, or a copy from before the switch was on, never
+/// sends in plain text; the bar offers "start again".
+#[test]
+fn a_copy_put_back_never_opens_plain_text() {
+    let later = "talk:a1|c2";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = Mls::new(
+        Some(path.clone()),
+        Some(keys.clone() as Arc<dyn KeyStore>),
+        Arc::new(|| {}),
+    );
+    a.set_enabled(true);
+    a.set_enabled(false);
+    let off = std::fs::read(&path).unwrap();
+    a.set_enabled(true);
+    let b = mls(None, None);
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    let accept = b.accept(CONV).unwrap();
+    a.row(CONV, &accept, false);
+    let with_conv = std::fs::read(&path).unwrap();
+    let c = mls(None, None);
+    let invite = a.start(later).unwrap();
+    c.row(later, &invite, false);
+    let accept = c.accept(later).unwrap();
+    a.row(later, &accept, false);
+    assert_eq!(a.plan(later), Plan::Encrypt);
+    drop(a);
+    for (copy, what) in [
+        (&with_conv, "session begun after the copy"),
+        (&off, "copy from before the switch"),
+    ] {
+        std::fs::write(&path, copy).unwrap();
+        let a = Mls::new(
+            Some(path.clone()),
+            Some(keys.clone() as Arc<dyn KeyStore>),
+            Arc::new(|| {}),
+        );
+        assert!(a.plan(later) != Plan::Plain, "{what}");
+        assert!(a.plan(CONV) != Plan::Plain, "{what}");
+        assert!(a.enabled(), "{what}: the bar shows");
+        assert_eq!(a.plan("matrix:m1|!room"), Plan::Plain, "{what}");
+        // Starting again: the sessions of the copy stay restored, no old key is used.
+        a.forget_unreadable();
+        assert!(a.plan(CONV) != Plan::Encrypt, "{what}");
+        drop(a);
+    }
+}
+
+/// A state this version does not read in full is lost, never a fresh start: a file of a newer
+/// version, or a session in it that does not load (of a newer version, say), does not let a
+/// protected conversation send in plain text.
+#[test]
+fn a_state_of_another_version_never_opens_plain_text() {
+    use base64::Engine as _;
+    let session = base64::engine::general_purpose::STANDARD.encode(br#"{"v":2}"#);
+    let one = format!(
+        r#"{{"v":1,"enabled":true,"convs":{{"{CONV}":{{"session":"{session}","pin":null,"key_changed":false,"shown":[]}}}}}}"#
+    );
+    for (body, what) in [
+        (r#"{"v":2,"enabled":true}"#.to_string(), "a newer file"),
+        (one, "a session that does not load"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mls-state.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let (mut store, _, _) =
+            super::store::Store::open(Some(path.clone()), Some(keys.clone() as Arc<dyn KeyStore>));
+        assert_eq!(store.save(body.as_bytes()), Status::Stored);
+        let a = Mls::new(Some(path), Some(keys as Arc<dyn KeyStore>), Arc::new(|| {}));
+        assert_eq!(a.status(), Status::Unreadable, "{what}");
+        assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"), "{what}");
+        assert_eq!(a.plan("matrix:m1|!room"), Plan::Plain, "{what}");
+    }
+}
+
+/// While the state is lost, switching the feature off does not let plain text out either: a
+/// known session refuses then too (`error-mls-off`). Only "start again" lifts it, and it can be
+/// reached without a one-to-one chat (the settings page).
+#[test]
+fn switching_off_a_lost_state_does_not_send_plain_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = mls(Some(path.clone()), Some(keys.clone()));
+    drop(a);
+    std::fs::write(
+        &path,
+        b"WCMLS001damaged-damaged-damaged-damaged-damaged-dam",
+    )
+    .unwrap();
+    let a = Mls::new(Some(path), Some(keys as Arc<dyn KeyStore>), Arc::new(|| {}));
+    assert_eq!(a.status(), Status::Unreadable);
+    a.set_enabled(false);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    a.forget_unreadable();
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
 #[test]
 fn a_lost_state_never_opens_plain_text() {
     let raw = |path: &std::path::Path, keys: &Arc<MemoryKeyStore>| {

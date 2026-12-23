@@ -811,14 +811,15 @@ keyPassphrase)` (the key's own passphrase locks the copy in the file the way Gnu
 payload carries the `fingerprint` it named. See `docs/keys-and-trust.md`.
 
 The singleton `Mls` (`bridge/mls.rs`) mirrors `Core::mls_view_json` (property `viewJson`: `enabled`,
-`rule` `free|forbidden|required`, `status` `stored|memory|unreadable|rolled-back`, and `convs`, per
+`rule` `free|forbidden|required`, `status` `stored|memory|unreadable` (an older copy put back is
+`unreadable` too), and `convs`, per
 shown conversation key `{key, eligible, on, phase, verified, level, keyChanged, hasOffer, required,
 safetyNumber, codeText}`, `own` (this installation's key fingerprint or null) and `identities`, a list
 `{key, title, fingerprint, level, keyChanged, phase, history: [{fingerprint, atMs, level}]}` for the key
 manager; `level` is `unknown|seen|verified|blocked`; `phase` is `idle|inviting|invited|active|out-of-step|restored|peer-restarted|ended-by-peer`)
 and has `switchOn(on)`, `act(account, conversation, action)` (`start`, `rebuild`, `accept`, `decline`,
 `end`), `setLevel(key, level)` (blocking ends the session and sends the end), `checkCode(key, text)` (`match|mismatch|invalid`), `qrJson(key)` and
-`forgetUnreadable()`. A message row of a session carries `pgpJson` `{mls: text|note|warn|hint}`, and a plain
+`forgetUnreadable()` (the bar and the settings page offer it). A message row of a session carries `pgpJson` `{mls: text|note|warn|hint}`, and a plain
 text that came while the session was active or broken `{mls: plain}` ("not end-to-end encrypted");
 `PgpBadge.qml` shows it. The bar is `MlsBar.qml` above the composer; `MlsIdentities.qml` is the MLS section of
 `KeysView.qml`. See `docs/mls.md`.

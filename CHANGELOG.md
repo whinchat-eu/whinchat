@@ -691,6 +691,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lost file, so "normal sending" could be plain text in one of them. A conversation set to
   OpenPGP while OpenPGP is switched off as a whole refuses to send instead of sending in the
   clear.
+- MLS: an older copy of the state put back, a state or a session of another version, and switching
+  the feature off while the state is lost no longer let a protected chat send in plain text; the
+  settings page offers "start again" as well.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

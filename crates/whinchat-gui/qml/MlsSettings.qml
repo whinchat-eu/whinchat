@@ -38,16 +38,24 @@ ColumnLayout {
         value: Mls.enabled
         onToggledTo: on => Mls.switchOn(on)
     }
+    // A lost state refuses plain text until the person starts again; the bar of a chat offers it
+    // only in a one-to-one chat with the feature on, so it is here too.
     Txt {
-        visible: root.view.status === "memory" && Mls.enabled
-        text: App.tr("mls-status-memory", App.revision)
+        visible: root.view.status === "unreadable"
+        text: App.tr("mls-bar-unreadable", App.revision)
         color: Theme.warn
         wrapMode: Text.Wrap
         Layout.fillWidth: true
     }
+    AppButton {
+        objectName: "mlsForgetUnreadable"
+        visible: root.view.status === "unreadable"
+        text: App.tr("mls-forget-unreadable", App.revision)
+        onClicked: Mls.forgetUnreadable()
+    }
     Txt {
-        visible: root.view.status === "rolled-back"
-        text: App.tr("mls-status-rolled-back", App.revision)
+        visible: root.view.status === "memory" && Mls.enabled
+        text: App.tr("mls-status-memory", App.revision)
         color: Theme.warn
         wrapMode: Text.Wrap
         Layout.fillWidth: true

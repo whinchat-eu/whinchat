@@ -409,21 +409,28 @@ impl Mls {
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let (store, plain, mut status) = store::Store::open(path, keys);
-        let parsed = plain.map(|p| serde_json::from_slice::<File>(&p).ok());
+        let parsed = plain.map(|p| serde_json::from_slice::<File>(&p).ok().filter(|f| f.v == 1));
         // A seal that opens around content this version does not read is a lost state too.
         if matches!(parsed, Some(None)) {
+            status = Status::Unreadable;
+        }
+        // So is an older copy put back: the sessions begun after it (and its switch) are unknown.
+        let rolled = status == Status::RolledBack;
+        if rolled {
             status = Status::Unreadable;
         }
         let file = parsed.flatten().unwrap_or_default();
         let mut convs = HashMap::new();
         for (k, f) in file.convs {
             let mut c = Conv::new();
-            if let Some(s) = B64
+            match B64
                 .decode(&f.session)
                 .ok()
                 .and_then(|b| Session::load(&Zeroizing::new(b)))
             {
-                c.s = s;
+                Some(s) => c.s = s,
+                // A session this version does not load would read as idle (plain text).
+                None => status = Status::Unreadable,
             }
             c.pin = f.pin.and_then(|p| B64.decode(p).ok());
             c.trust = f.trust;
@@ -441,7 +448,7 @@ impl Mls {
                 c.see(&id, marked);
             }
             c.start = f.start;
-            if status == Status::RolledBack {
+            if rolled {
                 // An older copy: no secret of it is ever used again.
                 c.s.mark_restored();
             }
@@ -451,7 +458,7 @@ impl Mls {
             .identity
             .and_then(|i| B64.decode(i).ok())
             .and_then(|b| Identity::from_bytes(&Zeroizing::new(b)));
-        let mut inner = Inner {
+        let inner = Inner {
             store,
             status,
             // The switch was in the lost file: assumed on, so the sessions it may have held refuse
@@ -461,13 +468,6 @@ impl Mls {
             identity,
             convs,
         };
-        if status == Status::RolledBack {
-            inner.save();
-            // Tell it once; the sessions themselves show "restored".
-            if inner.status == Status::Stored {
-                inner.status = Status::RolledBack;
-            }
-        }
         Arc::new(Self {
             g: Mutex::new(inner),
             notify,
@@ -545,7 +545,9 @@ impl Mls {
     pub fn plan(&self, conv: &str) -> Plan {
         let g = self.lock();
         let phase = g.convs.get(conv).map_or(Phase::Idle, |c| c.s.phase());
-        if g.status == Status::Unreadable && g.on() && may_hold(conv) {
+        // Switched off or not: a lost state may have held a session, and a known one refuses
+        // when switched off too (`error-mls-off`).
+        if g.status == Status::Unreadable && may_hold(conv) {
             return Plan::Refuse("error-mls-unreadable");
         }
         if !phase.protects() {
