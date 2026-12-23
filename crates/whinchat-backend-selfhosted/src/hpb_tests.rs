@@ -1010,14 +1010,14 @@ async fn a_proxy_tunnel_is_made_with_connect_and_refusals_are_errors() {
         });
         let proxy = whinchat_tls::route::ProxyTarget {
             url: format!("http://127.0.0.1:{port}"),
-            credentials: Some(("proxy%20user".into(), "pw".into())),
+            credentials: Some(("proxy user".into(), "Pa%42word".into())),
         };
         let r = crate::hpb::connect_via(&proxy, "hpb.example.invalid", 443).await;
         assert_eq!(r.is_ok(), works, "{answer}");
         let req = seen.await.unwrap();
         assert!(req.starts_with("CONNECT hpb.example.invalid:443 HTTP/1.1\r\n"));
-        // "proxy user:pw", base64.
-        assert!(req.contains("Proxy-Authorization: Basic cHJveHkgdXNlcjpwdw=="));
+        // "proxy user:Pa%42word" as it is (the login is not decoded a second time), base64.
+        assert!(req.contains("Proxy-Authorization: Basic cHJveHkgdXNlcjpQYSU0MndvcmQ="));
     }
     // A proxy that wants TLS for itself would be sent the login in the clear: refused.
     let tls_proxy = whinchat_tls::route::ProxyTarget {

@@ -110,28 +110,6 @@ pub(crate) fn reachable(
         .collect()
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (
-                (b[i + 1] as char).to_digit(16),
-                (b[i + 2] as char).to_digit(16),
-            )
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// A tunnel to `host:port` through an `http://` proxy (`CONNECT`); the TLS handshake of the
 /// signaling server runs end to end over it.
 pub(crate) async fn connect_via(
@@ -158,11 +136,9 @@ pub(crate) async fn connect_via(
     };
     let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
     if let Some((u, p)) = &proxy.credentials {
-        let b64 = base64::engine::general_purpose::STANDARD.encode(format!(
-            "{}:{}",
-            percent_decode(u),
-            percent_decode(p)
-        ));
+        // (The login comes decoded already: from the secret store, or decoded from the proxy
+        // address of the environment.)
+        let b64 = base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"));
         req.push_str(&format!("Proxy-Authorization: Basic {b64}\r\n"));
     }
     req.push_str("\r\n");
