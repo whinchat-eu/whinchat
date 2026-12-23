@@ -3,7 +3,8 @@
 # local Mattermost (and PostgreSQL):
 #   sh scripts/teamserver-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
-# also when a test fails or the script is interrupted. Without podman the tests skip, loudly.
+# also when a test fails or the script is interrupted. Without podman the tests skip, loudly
+# (with WHINCHAT_TEAMSERVER_REQUIRED set, as in CI, the skip fails the script).
 # The containers and the tests run in a network namespace with only a loopback
 # (scripts/lib/egress.sh; rootless podman only, docker is refused); the images are pulled before.
 set -eu
@@ -23,6 +24,7 @@ skip() {
   echo "# SKIPPED: the Mattermost integration tests did NOT run:" >&2
   echo "# $*" >&2
   echo "################################################################" >&2
+  [ -z "${WHINCHAT_TEAMSERVER_REQUIRED:-}" ] || exit 1
   exit 0
 }
 
