@@ -68,9 +68,34 @@ Item {
         anchors.fill: parent
         spacing: Theme.s2
 
-        SearchFilters {
-            id: filterBar
+        // An open filter bar taller than a low pane scrolls instead of running over the rows below.
+        Flickable {
+            id: filterScroll
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(filterBar.implicitHeight, root.height * 0.6)
+            contentWidth: width
+            contentHeight: filterBar.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: AppScrollBar {}
+            // The field the keyboard reaches is scrolled into sight.
+            readonly property Item focused: Window.activeFocusItem
+            onFocusedChanged: {
+                let p = focused
+                while (p && p !== filterBar)
+                    p = p.parent
+                if (!p)
+                    return
+                const y = focused.mapToItem(filterBar, 0, 0).y
+                if (y < contentY)
+                    contentY = y
+                else if (y + focused.height > contentY + height)
+                    contentY = Math.min(y + focused.height - height, contentHeight - height)
+            }
+            SearchFilters {
+                id: filterBar
+                width: filterScroll.width
+            }
         }
         Txt {
             text: root.building ? App.tr("search-building", App.revision)

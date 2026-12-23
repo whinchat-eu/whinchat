@@ -12,6 +12,7 @@ Item {
     width: 700; height: 900
     DateRangePicker { id: picker; width: 320 }
     SearchFilters { id: filters; x: 340; width: 320; expanded: true }
+    SearchResults { id: results; x: 0; y: 560; width: 300; height: 300 }
 
     TestCase {
         name: "SearchFilters"; when: windowShown
@@ -42,6 +43,30 @@ Item {
         }
         function json() { return JSON.parse(filters.filtersJson) }
         function ms(y, m, d, h, mi, s, milli) { return new Date(y, m - 1, d, h, mi, s, milli).getTime() }
+
+        // The part of `item` that can be seen inside `results`: its bottom, cut by clipping parents.
+        function shownBottom(item) {
+            let bottom = item.mapToItem(results, 0, item.height).y
+            for (let p = item.parent; p && p !== results; p = p.parent)
+                if (p.clip)
+                    bottom = Math.min(bottom, p.mapToItem(results, 0, p.height).y)
+            return bottom
+        }
+        // P12: the open filter bar in a low sidebar ran over the accounts row and out of the window.
+        function test_an_open_filter_bar_stays_inside_a_low_pane() {
+            results.filters.expanded = true
+            wait(50)
+            verify(results.filters.implicitHeight > results.height, "the test needs a bar taller than the pane")
+            const bottom = shownBottom(results.filters)
+            verify(bottom <= results.height + 1, bottom + " > " + results.height)
+            // The keyboard reaches the last field, and it is scrolled into sight.
+            results.filters.personField.forceActiveFocus()
+            wait(50)
+            const field = results.filters.personField
+            const top = field.mapToItem(results, 0, 0).y
+            verify(top >= 0 && shownBottom(field) - top >= field.height - 1, "the person field is in view")
+            results.filters.expanded = false
+        }
 
         // ---- DateGrid.js ----
         function test_dates_are_read_strictly() {
