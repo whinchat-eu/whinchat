@@ -227,6 +227,16 @@ fn build_error(e: &ClientBuildError) -> Error {
     }
 }
 
+/// What every `/sync` tells the homeserver: online only while presence is on.
+pub fn sync_presence(privacy: &PrivacySettings) -> matrix_sdk::ruma::presence::PresenceState {
+    use matrix_sdk::ruma::presence::PresenceState;
+    if privacy.feature_enabled(whinchat_protocol::privacy::feature::PRESENCE) {
+        PresenceState::Online
+    } else {
+        PresenceState::Offline
+    }
+}
+
 impl Inner {
     pub fn new(profile: &str, env: Env, server: Option<Server>) -> Result<Self> {
         let state = Arc::new(Mutex::new(State {
@@ -396,7 +406,14 @@ impl Inner {
                 .map_err(|_| Error::new(ErrorKind::Service, "The store could not be created"))?;
             b = b.sqlite_store(dir, Some(pass.expose()));
         }
-        b.build().await.map_err(|e| build_error(&e))
+        let client = b.build().await.map_err(|e| build_error(&e))?;
+        // The SDK's default marks every sync online; until the settings say otherwise the
+        // restrictive ones apply (no request is made here).
+        client
+            .set_presence(sync_presence(&self.privacy()), None, false)
+            .await
+            .map_err(|e| map_err(&e))?;
+        Ok(client)
     }
 
     /// The signed-in account, or `NotSignedIn`.

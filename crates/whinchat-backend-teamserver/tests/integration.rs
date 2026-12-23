@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use whinchat_backend_teamserver::TeamserverBackend;
 use whinchat_backend_teamserver::test_support::backend;
+use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, AccountKind, AttachmentSource, AttachmentUpload, Backend, BoxStream,
     ConnectionState, ConversationId, ConversationKind, ErrorKind, Event, MessageId, MuteSetting,
-    OutgoingMessage, Presence, ReactionAction, SecurityPolicy,
+    OutgoingMessage, Presence, PrivacySettings, ReactionAction, SecurityPolicy,
 };
 
 struct Instance {
@@ -186,6 +187,73 @@ async fn town(b: &TeamserverBackend, me: &AccountId, i: &Instance) -> Conversati
         .find(|c| c.title == "General Talk" && c.kind == ConversationKind::Channel)
         .unwrap_or_else(|| panic!("no channel General Talk in team {}", i.team))
         .id
+}
+
+/// Switched off on the privacy page, checked on the server: with read receipts off reading a
+/// channel leaves the server's read state as it was, and with attachments off no file arrives.
+/// Then, read receipts on: the same call moves the read state (the check can see a request).
+#[tokio::test]
+#[ignore = "needs the local Mattermost (scripts/teamserver-integration.sh)"]
+async fn switched_off_read_receipts_and_files_leave_the_server_alone() {
+    let i = instance!();
+    let (alice, a) = i.login("alice").await;
+    let raw_a = Raw::login(&i, "alice").await;
+    let raw_b = Raw::login(&i, "bob").await;
+    let ch = town(&alice, &a, &i).await;
+    let viewed = || async {
+        raw_a
+            .call(
+                "GET",
+                &format!("/channels/{}/members/{}", ch.0, raw_a.user_id),
+                None,
+            )
+            .await["last_viewed_at"]
+            .as_i64()
+            .unwrap()
+    };
+    let off = PrivacySettings {
+        read_receipts: false,
+        disabled_features: [feature::ATTACHMENTS.to_string()].into(),
+        ..PrivacySettings::default()
+    };
+    alice.set_privacy(&a, &off).await.unwrap();
+    let post = json!({"channel_id": ch.0, "message": unique("unread for alice")});
+    raw_b.call("POST", "/posts", Some(post)).await;
+    let before = viewed().await;
+    alice.mark_read(&a, &ch).await.unwrap();
+    alice.mark_unread(&a, &ch, false).await.unwrap();
+    assert_eq!(viewed().await, before, "the read state reached the server");
+    let upload = AttachmentUpload {
+        name: "switched-off.txt".into(),
+        mime: "text/plain".into(),
+        size: 3,
+        bytes_source: AttachmentSource::Inline(b"off".to_vec()),
+        voice: None,
+    };
+    assert_eq!(
+        alice
+            .send_attachment(&a, &ch, &upload)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    let posts = raw_a
+        .call("GET", &format!("/channels/{}/posts?per_page=5", ch.0), None)
+        .await;
+    assert!(
+        !posts.to_string().contains("switched-off.txt"),
+        "a file reached the server"
+    );
+    alice
+        .set_privacy(&a, &PrivacySettings::default())
+        .await
+        .unwrap();
+    alice.mark_read(&a, &ch).await.unwrap();
+    assert!(
+        viewed().await > before,
+        "read receipts on: the read state moves"
+    );
 }
 
 #[tokio::test]

@@ -8,10 +8,10 @@ The QML in `crates/whinchat-gui/qml` is written strictly against
 
 1. **External content of a message.** `MessagesModel` has no role that says a message
    carries an external image, GIF or link preview. Assumption: QML finds `http(s)`
-   addresses in `text` (`Util.externalUrls`; `.png/.jpg/.jpeg/.webp/.bmp` is an image,
-   `.gif` a GIF, anything else a link) and shows the placeholder with the "Load" button
-   (`unlockExternal`). After the click an image or GIF is loaded by QML directly from its
-   address; a link shows host and address only, there is no preview data to show.
+   addresses in `text` (`Util.externalUrls`) and shows the placeholder with the "Load" button
+   (`unlockExternal`) for a backend with server-side link previews. After the click a link
+   shows host and address only, there is no preview data to show. QML never loads a picture
+   from such an address (see "External content" in `docs/gui-contract.md`).
    Wanted: roles such as `externalKind`, `externalUrl`, `previewTitle`, `previewText`
    (and the fetch going through the backend, so the connection shows up in `TrafficModel`).
 2. **Backend names.** `backendsJson` carries only the `id`. QML looks up the Fluent keys

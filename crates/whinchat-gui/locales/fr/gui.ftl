@@ -411,13 +411,11 @@ traffic-sent = Envoyé
 traffic-received = Reçu
 
 ## Machine translated: Contenu externe, saisie, état
-external-image-from = Image externe de { $host }
 external-preview-from = Aperçu de lien de { $host }
 external-link-from = Lien vers { $host }
 external-hint = Rien n'est chargé tant que tu ne cliques pas.
 external-load = Charger
 external-load-named = Charger le contenu de { $host }
-external-failed = Le contenu n'a pas pu être chargé.
 
 ## Machine translated: Aperçu des liens au clic (docs/link-previews.md)
 link-preview-from = Lien vers { $host }, aperçu non chargé

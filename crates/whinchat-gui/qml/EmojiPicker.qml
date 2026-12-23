@@ -104,6 +104,7 @@ Popup {
                     }
                     contentItem: Text {
                         text: tab.modelData === "recent" ? "\u{1F552}" : Emoji.ofCategory(tab.modelData)[0]
+                        textFormat: Text.PlainText
                         font.pixelSize: Theme.px(18)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -155,6 +156,7 @@ Popup {
                 Text {
                     anchors.centerIn: parent
                     text: cell.modelData
+                    textFormat: Text.PlainText
                     font.pixelSize: Theme.px(22)
                 }
                 MouseArea {

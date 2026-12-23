@@ -325,6 +325,89 @@ fn the_sealed_file_keeps_sessions_and_a_rollback_never_reuses_keys() {
     assert_eq!(a.plan(CONV), Plan::Plain);
 }
 
+/// The switch lives in the sealed file too: a state that is lost (damaged, deleted, or the
+/// keyring did not answer) must not read as "off" and let a protected chat go out in plain
+/// text. Opened without `set_enabled`, as the program opens it.
+#[test]
+fn a_lost_state_never_opens_plain_text() {
+    let raw = |path: &std::path::Path, keys: &Arc<MemoryKeyStore>| {
+        Mls::new(
+            Some(path.to_path_buf()),
+            Some(keys.clone() as Arc<dyn KeyStore>),
+            Arc::new(|| {}),
+        )
+    };
+    let active = |path: &std::path::Path, keys: &Arc<MemoryKeyStore>| {
+        let a = mls(Some(path.to_path_buf()), Some(keys.clone()));
+        let b = mls(None, None);
+        let invite = a.start(CONV).unwrap();
+        b.row(CONV, &invite, false);
+        let accept = b.accept(CONV).unwrap();
+        a.row(CONV, &accept, false);
+        assert_eq!(a.plan(CONV), Plan::Encrypt);
+        assert_eq!(a.status(), Status::Stored);
+    };
+    let other = "matrix:m1|!room";
+    // Damaged file.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    active(&path, &keys);
+    std::fs::write(
+        &path,
+        b"WCMLS001damaged-damaged-damaged-damaged-damaged-dam",
+    )
+    .unwrap();
+    let a = raw(&path, &keys);
+    assert_eq!(a.status(), Status::Unreadable);
+    assert!(a.enabled(), "the bar with \"start again\" shows");
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    // A backend that never holds a session is not held up.
+    assert_eq!(a.plan(other), Plan::Plain);
+    a.forget_unreadable();
+    assert_eq!(a.plan(CONV), Plan::Plain);
+    // Deleted file: the keyring's counter says there was one.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    active(&path, &keys);
+    std::fs::remove_file(&path).unwrap();
+    let a = raw(&path, &keys);
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    // Starting again goes on with the counter, so the deleted copy put back is a rollback.
+    a.forget_unreadable();
+    assert_eq!(a.status(), Status::Stored);
+    // The keyring did not answer at the start.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    active(&path, &keys);
+    keys.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let a = raw(&path, &keys);
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    // The seal opens but the content is not a state this version reads.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let (mut store, _, _) =
+        super::store::Store::open(Some(path.clone()), Some(keys.clone() as Arc<dyn KeyStore>));
+    assert_eq!(store.save(br#"{"v":"one"}"#), Status::Stored);
+    let a = raw(&path, &keys);
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    // A person who never used it: no file, no keyring entry, still off and plain.
+    let dir = tempfile::tempdir().unwrap();
+    let a = raw(
+        &dir.path().join("mls-state.bin"),
+        &Arc::new(MemoryKeyStore::default()),
+    );
+    assert_eq!(a.status(), Status::Stored);
+    assert!(!a.enabled());
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
 #[test]
 fn key_renewal_goes_out_before_the_fiftieth_message() {
     let (a, b) = pair();

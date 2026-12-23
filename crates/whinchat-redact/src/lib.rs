@@ -353,6 +353,15 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
                 r#"(?i)\b(decryption_key_value|code_verifier|device_code|user_code)(\s*:\s*)"(?:[^"\\]|\\.)*""#.into(),
                 "$1$2\"<redacted>\"",
             ),
+            // A quoted value of a credential key without quotes around the key: a
+            // tracing field (`password="…"`) or a struct's Debug form
+            // (`access_token: "…"`, `refresh_token: Some("…")`).
+            (
+                format!(r#"(?i)\b({KEYS})(\s*[:=]\s*)(Some\()?"(?:[^"\\]|\\.)*""#),
+                "$1$2$3\"<redacted>\"",
+            ),
+            // A Synapse access token (`syt_<user>_<random>_<check>`) on its own.
+            (r"\bsyt_[A-Za-z0-9_]{10,}".into(), "<token>"),
             // An OAuth code; an error code ("Forbidden") stays.
             (
                 r#"(?i)"code"(\s*:\s*)"[^"\\]{65,}""#.into(),
@@ -597,6 +606,23 @@ mod tests {
             assert!(!out.contains(m), "{m} left in {out}");
         }
         out
+    }
+
+    #[test]
+    fn quoted_secret_fields_of_tracing_and_debug_go() {
+        // A tracing field (`password = ?p`), a struct's Debug form and an Option in it.
+        let out = gone(
+            r#"sign-in failed: password="SECRETa" Session { access_token: "SECRETb", refresh_token: Some("SECRETc"), user: "@demo:example.invalid" }"#,
+            Level::Secrets,
+            &["SECRET"],
+        );
+        assert!(out.contains("user: \"@demo:example.invalid\""), "{out}");
+        // A Synapse access token on its own.
+        gone(
+            "token syt_ZGVtbw_SECRETdSECRETd_1a2b3c rejected",
+            Level::Secrets,
+            &["SECRET"],
+        );
     }
 
     #[test]

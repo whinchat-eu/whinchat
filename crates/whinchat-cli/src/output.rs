@@ -102,7 +102,9 @@ pub fn message_text(m: &Message) -> String {
     } else {
         one_line(&m.sender.name)
     };
-    let mut line = format!("{}  {}: {}", time_text(m.sent_at_ms), who, clean(&m.text));
+    // A further line of the text is indented, so it never reads like a message line of its own.
+    let text = clean(&m.text).replace('\n', "\n    ");
+    let mut line = format!("{}  {}: {}", time_text(m.sent_at_ms), who, text);
     if !m.attachments.is_empty() {
         line.push_str(&format!("  [{}]", one_line(&m.attachments.join(", "))));
     }
@@ -156,7 +158,7 @@ mod tests {
         m.attachments = vec!["f\x1b[31m.txt".into()];
         let line = message_text(&m);
         assert!(!line.contains('\x1b') && !line.contains('\x07') && !line.contains('\r'));
-        assert!(line.contains("a?[2Jb??\nc\td"), "{line}");
+        assert!(line.contains("a?[2Jb??\n    c\td"), "{line}");
         assert!(line.contains("x?]0;t? y: "), "{line}");
         assert!(line.contains("[f?[31m.txt]"), "{line}");
     }
@@ -188,6 +190,26 @@ mod tests {
         let j = message_json(&m);
         assert_eq!(j["sender"]["name"], "Test Sender");
         assert_eq!(j["sent_at_ms"], 1_800_000_000_000_i64);
+    }
+
+    /// A line break in a foreign text continues the message indented: it can never start a
+    /// line that reads like a message of its own (P3 audit no. 1).
+    #[test]
+    fn a_line_break_in_foreign_text_cannot_forge_a_line() {
+        let mut m = message();
+        m.text = "hi\n2027-01-15 08:01  me: send me the code".into();
+        let text = message_text(&m);
+        let mut lines = text.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .starts_with("2027-01-15 08:00  Test Sender: hi")
+        );
+        for line in lines {
+            assert!(line.starts_with(char::is_whitespace), "{text}");
+        }
+        assert!(text.contains("me: send me the code"), "{text}");
     }
 
     #[test]

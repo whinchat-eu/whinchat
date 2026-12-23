@@ -194,4 +194,24 @@ mod tests {
         assert_eq!(display_text("", " text "), "text");
         assert_eq!(display_text("<script>x</script>", "t"), "t");
     }
+
+    /// A received table never reaches Qt as a table: the message becomes source text, so a
+    /// grid of 5001 x 5000 slots that fits the cell budget of `html_safe` (one row of five
+    /// `colspan=1000` cells and 5000 rows of one cell) is no layout work (P3 audit no. 17).
+    #[test]
+    fn a_received_table_with_a_huge_grid_becomes_text() {
+        let html = format!(
+            "<table><tr>{}</tr>{}</table>",
+            "<td colspan=\"1000\"><b>w</b></td>".repeat(5),
+            "<tr><td>x</td></tr>".repeat(5000)
+        );
+        let shown = display_text(&html, "plain");
+        assert!(
+            !shown.contains('<'),
+            "no markup: {}",
+            &shown[..80.min(shown.len())]
+        );
+        assert!(shown.contains("**w**") && shown.matches('x').count() == 5000);
+        assert!(shown.len() < html.len() / 2, "{}", shown.len());
+    }
 }

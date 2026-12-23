@@ -43,7 +43,7 @@ Column {
     readonly property bool cached: model.cached === true
     readonly property bool showDay: sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property bool showSender: !fromMe && (!prev || prev.fromMe || prev.sender !== sender || !Util.sameDay(prev.sentAtMs, sentAtMs))
-    readonly property var externals: deleted ? [] : Util.externalUrls(text).filter(e => e.kind !== "link" || root.linkPreviews)
+    readonly property var externals: deleted || !linkPreviews ? [] : Util.externalUrls(text)
     readonly property bool mine: fromMe
     // The roles of the message functions; a model without them (an older mock) shows a plain text.
     // With the setting "show links without tracking" the core cleans the addresses of the text.
@@ -294,7 +294,6 @@ Column {
                         url: modelData.url
                         accountId: root.accountId
                         convId: root.convId
-                        kind: modelData.kind
                         messageId: root.model ? String(root.model.id) : ""
                         unlocked: root.externalUnlocked
                         fg: root.fg

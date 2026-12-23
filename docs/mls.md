@@ -198,6 +198,11 @@ stay unreadable.
   with the old keys. The person rebuilds the session. A file that does not open is set aside as
   `mls-state.bin.unreadable`. The settings backup ([backup.md](backup.md)) never contains MLS
   state or keys.
+- **A lost state is not a fresh start.** A file that does not open, a file that is gone while the
+  keyring counter says one was written, or a keyring that does not answer: the feature counts as
+  on (its switch was in the file), and no text goes out in a Nextcloud Talk or Mattermost
+  conversation until the person presses **Start again** in the bar of a one-to-one chat. Other
+  services are not held up; they never carry a session.
 - "Delete all local data" removes the file, the set-aside copy and the keyring entry. Removing an
   account removes the sessions, pins and remembered texts of its conversations.
 - No plaintext, key or wire payload is written to the log or the traffic log.

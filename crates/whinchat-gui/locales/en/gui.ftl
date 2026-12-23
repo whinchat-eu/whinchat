@@ -410,13 +410,11 @@ traffic-sent = Sent
 traffic-received = Received
 
 ## External content, composer, status
-external-image-from = External image from { $host }
 external-preview-from = Link preview from { $host }
 external-link-from = Link to { $host }
 external-hint = Nothing is loaded until you click.
 external-load = Load
 external-load-named = Load content from { $host }
-external-failed = The content could not be loaded.
 
 ## Link previews on click (docs/link-previews.md)
 link-preview-from = Link to { $host }, preview not loaded
