@@ -92,6 +92,9 @@ modules:
       - install -Dm644 assets/branding/svg/whinchat-icon.svg /app/share/icons/hicolor/scalable/apps/eu.whinchat.Whinchat.svg
       - install -Dm644 LICENSE /app/share/licenses/eu.whinchat.Whinchat/LICENSE
       - install -Dm644 THIRD-PARTY-LICENSES.md /app/share/licenses/eu.whinchat.Whinchat/THIRD-PARTY-LICENSES.md
+      - install -Dm644 THIRD-PARTY-CRATES.txt /app/share/licenses/eu.whinchat.Whinchat/THIRD-PARTY-CRATES.txt
+      # The icons and the logo are CC BY-SA 4.0 (assets/branding/LICENSE), not GPL.
+      - install -Dm644 assets/branding/LICENSE /app/share/licenses/eu.whinchat.Whinchat/BRANDING-LICENSE
     sources:
       # The build script replaces this with a clean export of the committed tree.
       # For a release: type git, url, tag and commit instead.
