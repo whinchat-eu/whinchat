@@ -2674,6 +2674,5 @@ mls-enable = Verschlüsselte Chats mit MLS erlauben
 mls-enable-hint = Standardmäßig aus. Jeder Chat braucht trotzdem die Zustimmung beider Seiten.
 mls-enable-managed = Von deiner Organisation festgelegt.
 mls-status-memory = Ohne System-Schlüsselbund werden die Sitzungen nur im Speicher gehalten und enden mit dem Programm.
-mls-status-rolled-back = Der Zustand kam aus einer älteren Kopie (einer Sicherung). Seine Sitzungen werden neu aufgebaut; kein alter Schlüssel wird wieder benutzt.
 policy-rule-mls-forbidden = Whinchat-zu-Whinchat-Verschlüsselung (MLS) ist verboten
 policy-rule-mls-required = Whinchat-zu-Whinchat-Verschlüsselung (MLS) ist vorgeschrieben

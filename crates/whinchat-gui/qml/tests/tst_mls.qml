@@ -153,6 +153,16 @@ Item {
             badge.pgp = null
         }
 
+        function test_settings_offer_start_again_for_a_lost_state() {
+            // The bar shows only in a one-to-one chat with the feature on: the settings page is
+            // the way back for a person without such a chat, or after switching off.
+            const again = findChild(settings, "mlsForgetUnreadable")
+            verify(again && !again.visible)
+            Mls.view = { enabled: false, rule: "free", status: "unreadable", convs: {} }
+            verify(again.visible)
+            again.clicked()
+            compare(Mls.calls[Mls.calls.length - 1].name, "forgetUnreadable")
+        }
         function test_settings_switch_and_policy() {
             const sw = findChild(settings, "mlsSwitch")
             verify(sw.enabled)

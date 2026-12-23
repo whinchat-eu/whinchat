@@ -199,7 +199,9 @@ stay unreadable.
   `mls-state.bin.unreadable`. The settings backup ([backup.md](backup.md)) never contains MLS
   state or keys.
 - **A lost state is not a fresh start.** A file that does not open, a file that is gone while the
-  keyring counter says one was written, or a keyring that does not answer: the feature counts as
+  keyring counter says one was written, a keyring that does not answer, a file or a session of
+  another version, or an older copy put back (it does not know the sessions begun after it, and
+  its switch may be off): the feature counts as
   on (its switch was in the file), and no text goes out in a Nextcloud Talk or Mattermost
   conversation until the person presses **Start again** in the bar of a one-to-one chat. Other
   services are not held up; they never carry a session.

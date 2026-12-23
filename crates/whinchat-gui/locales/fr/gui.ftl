@@ -2675,6 +2675,5 @@ mls-enable = Autoriser les discussions chiffrées avec MLS
 mls-enable-hint = Désactivé par défaut. Chaque discussion demande quand même l'accord des deux côtés.
 mls-enable-managed = Fixé par ton organisation.
 mls-status-memory = Sans trousseau système, les sessions ne sont gardées qu'en mémoire et se terminent avec le programme.
-mls-status-rolled-back = L'état vient d'une copie plus ancienne (une sauvegarde). Ses sessions sont reconstruites ; aucune ancienne clé n'est réutilisée.
 policy-rule-mls-forbidden = Le chiffrement de Whinchat à Whinchat (MLS) est interdit
 policy-rule-mls-required = Le chiffrement de Whinchat à Whinchat (MLS) est obligatoire

@@ -2674,6 +2674,5 @@ mls-enable = Allow encrypted chats with MLS
 mls-enable-hint = Off by default. Each chat still needs the consent of both sides.
 mls-enable-managed = Set by your organisation.
 mls-status-memory = Without a system keyring the sessions are kept in memory only and end with the program.
-mls-status-rolled-back = The state came from an older copy (a backup). Its sessions are rebuilt; no old key is used again.
 policy-rule-mls-forbidden = Whinchat-to-Whinchat encryption (MLS) is forbidden
 policy-rule-mls-required = Whinchat-to-Whinchat encryption (MLS) is required
