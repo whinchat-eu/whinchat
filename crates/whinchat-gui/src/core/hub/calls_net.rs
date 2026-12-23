@@ -293,18 +293,35 @@ impl Pump {
         }
     }
 
-    /// Opens the network side of a media session: decides what the rules leave. With
-    /// `relay_only` ("hide my IP address") a usable relay server is mandatory.
+    /// [`Pump::open_session_with`] for an account server that is not in a private network.
     ///
     /// # Errors
-    /// [`NetBlock`]: no allowed route exists, the call must not start.
+    /// [`NetBlock`].
+    #[cfg(test)]
     pub fn open_session(
         &mut self,
         session: SessionId,
         ice: &[IceServer],
         relay_only: bool,
     ) -> Result<SessionPlan, NetBlock> {
-        let gate = (self.make_gate)(relay_only);
+        self.open_session_with(session, ice, relay_only, false)
+    }
+
+    /// Opens the network side of a media session: decides what the rules leave. With
+    /// `relay_only` ("hide my IP address") a usable relay server is mandatory. With
+    /// `private_servers` (the account's own server is in a private network) its STUN and TURN
+    /// servers may be there too ([`Gate::private_servers`]).
+    ///
+    /// # Errors
+    /// [`NetBlock`]: no allowed route exists, the call must not start.
+    pub fn open_session_with(
+        &mut self,
+        session: SessionId,
+        ice: &[IceServer],
+        relay_only: bool,
+        private_servers: bool,
+    ) -> Result<SessionPlan, NetBlock> {
+        let gate = (self.make_gate)(relay_only).private_servers(private_servers);
         let mut relays = Vec::new();
         let mut stun = Vec::new();
         let mut allowed = HashSet::new();
@@ -822,6 +839,15 @@ fn canonical(a: SocketAddr) -> SocketAddr {
     SocketAddr::new(a.ip().to_canonical(), a.port())
 }
 
+/// An address that only the default route reaches (documentation ranges, RFC 5737 and 3849).
+fn default_route_probe(v6: bool) -> std::net::IpAddr {
+    if v6 {
+        std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into()
+    } else {
+        std::net::Ipv4Addr::new(192, 0, 2, 1).into()
+    }
+}
+
 /// A STUN Binding request (RFC 8489: type 0x0001, the magic cookie, a length that fits).
 fn is_binding_request(d: &[u8]) -> bool {
     d.len() >= 20
@@ -844,8 +870,6 @@ async fn host_socket(
     out: mpsc::Sender<NetMsg>,
 ) {
     use std::time::Duration;
-    // The local address that reaches the first STUN server, else a public address, so the
-    // socket sits on the interface of the default route.
     let mut servers: Vec<(SocketAddr, whinchat_stun::TxId)> = Vec::new();
     let mut resolved = Vec::new();
     for t in &stun {
@@ -853,10 +877,10 @@ async fn host_socket(
             resolved.push(addr);
         }
     }
-    let toward = resolved.first().map_or_else(
-        || "192.0.2.1".parse().unwrap_or([0, 0, 0, 0].into()),
-        SocketAddr::ip,
-    );
+    // The socket sits on the interface of the default route (of the first STUN server's family),
+    // never on the one that happens to reach a server, such as a container bridge: its address
+    // is the only local one the peer is offered.
+    let toward = default_route_probe(resolved.first().is_some_and(SocketAddr::is_ipv6));
     let Ok(sock) = dialer.udp_socket(toward).await else {
         let _ = out
             .send(NetMsg::Failed {

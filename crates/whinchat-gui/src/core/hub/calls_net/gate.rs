@@ -10,8 +10,10 @@
 //!    where a proxy applies only TCP and TLS (a TURN relay over `CONNECT`) are possible, and a
 //!    datagram to a peer is never sent from this device;
 //! 4. the address class: a host that a proxy will resolve must be a plain public name or a public
-//!    address literal; a host that is resolved here must resolve to public addresses only. A
-//!    datagram is never sent to a loopback, link-local, unspecified or multicast address.
+//!    address literal; a host that is resolved here must resolve to public addresses only, or to
+//!    private ones when the account's own server is in a private network
+//!    ([`Gate::private_servers`]). A server or a datagram is never at a loopback, link-local,
+//!    unspecified or multicast address.
 //!
 //! There is no fallback: a refusal is a refusal, never a direct connection.
 
@@ -151,6 +153,8 @@ pub struct Gate {
     /// Which class of address a datagram may go to. The program refuses [`Class::Never`]; tests
     /// that run on the loopback replace it.
     peer_class_ok: fn(Class) -> bool,
+    /// The account's own server is in a private network: its STUN and TURN servers may be too.
+    private_servers: bool,
 }
 
 impl std::fmt::Debug for Gate {
@@ -178,7 +182,17 @@ impl Gate {
             relay_only,
             server_addr_ok: is_public,
             peer_class_ok: |c| c != Class::Never,
+            private_servers: false,
         }
+    }
+
+    /// Lets STUN and TURN servers be in a private network (RFC 1918, carrier NAT, unique-local),
+    /// for an account whose own server is in one. Loopback and link-local stay refused, and
+    /// `deny_hosts` and the proxy rules apply as always.
+    #[must_use]
+    pub fn private_servers(mut self, on: bool) -> Self {
+        self.private_servers = on;
+        self
     }
 
     /// For tests that talk to servers on the loopback: lets every address through. Never used
@@ -242,7 +256,10 @@ impl Gate {
             if self.egress.is_denied(&ip.to_string()) {
                 return Err(NetBlock::DeniedHost);
             }
-            if !(self.server_addr_ok)(ip.to_canonical()) {
+            let ip = ip.to_canonical();
+            let allowed = (self.server_addr_ok)(ip)
+                || (self.private_servers && class_of(ip) == Class::Private);
+            if !allowed {
                 return Err(NetBlock::Address);
             }
         }
@@ -382,6 +399,46 @@ mod tests {
             Err(NetBlock::Address)
         );
         assert_eq!(g.addresses(&[]), Err(NetBlock::Address));
+    }
+
+    #[test]
+    fn servers_in_a_private_network_only_with_a_private_account_server() {
+        let deny = egress(ProxyMode::Direct, false, &["10.0.0.9"]);
+        let g = Gate::with(deny.clone(), false).private_servers(true);
+        assert_eq!(g.server(&t("turn:10.0.0.5")), Ok(Plan::Direct));
+        assert_eq!(g.server(&t("turn:[fd00::1]")), Ok(Plan::Direct));
+        assert_eq!(
+            g.addresses(&[
+                "192.168.1.5".parse().unwrap(),
+                "100.64.0.9".parse().unwrap()
+            ]),
+            Ok(())
+        );
+        // Loopback, link-local and metadata services never; the deny list still holds.
+        for bad in [
+            "turn:127.0.0.1",
+            "turn:[::1]",
+            "turn:169.254.1.1",
+            "turn:169.254.169.254",
+            "turn:[fe80::1]",
+            "turn:100.100.100.200",
+        ] {
+            assert_eq!(g.server(&t(bad)), Err(NetBlock::Address), "{bad}");
+        }
+        assert_eq!(g.server(&t("turn:10.0.0.9")), Err(NetBlock::DeniedHost));
+        assert_eq!(
+            g.addresses(&["10.0.0.9".parse().unwrap()]),
+            Err(NetBlock::DeniedHost)
+        );
+        // Without it a private server is refused.
+        let g = Gate::with(deny, false);
+        assert_eq!(g.server(&t("turn:10.0.0.5")), Err(NetBlock::Address));
+        // The proxy rules hold: no UDP through a proxy, require_proxy refuses direct.
+        let g = Gate::with(egress(manual(), false, &[]), false).private_servers(true);
+        assert_eq!(g.server(&t("turn:10.0.0.5")), Err(NetBlock::ProxyNoUdp));
+        assert!(matches!(g.server(&t("turns:10.0.0.5")), Ok(Plan::Proxy(_))));
+        let g = Gate::with(egress(ProxyMode::Direct, true, &[]), false).private_servers(true);
+        assert_eq!(g.server(&t("turns:10.0.0.5")), Err(NetBlock::ProxyRequired));
     }
 
     #[test]

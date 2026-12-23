@@ -31,6 +31,8 @@ const S: SessionId = SessionId(1);
 #[derive(Debug, Default)]
 struct Loopback {
     log: Mutex<Vec<String>>,
+    /// The address each datagram socket was asked to sit toward (its interface).
+    towards: Mutex<Vec<IpAddr>>,
 }
 
 impl Loopback {
@@ -53,9 +55,10 @@ impl Dialer for Loopback {
             }
         })
     }
-    fn udp_socket(&self, _: IpAddr) -> BoxFut<'_, io::Result<Arc<dyn Datagram>>> {
+    fn udp_socket(&self, toward: IpAddr) -> BoxFut<'_, io::Result<Arc<dyn Datagram>>> {
         Box::pin(async move {
             self.note("udp".into());
+            self.towards.lock().unwrap().push(toward);
             let s = UdpSocket::bind("127.0.0.1:0").await?;
             Ok(Arc::new(Udp(s)) as Arc<dyn Datagram>)
         })
@@ -1139,6 +1142,50 @@ async fn a_reflexive_address_is_learnt_from_a_stun_server_on_the_direct_socket()
         "{line}"
     );
     t.abort();
+}
+
+#[tokio::test]
+async fn the_direct_socket_sits_on_the_default_route_not_on_the_way_to_the_stun_server() {
+    // A STUN server reached through another interface (here the loopback; in life a container
+    // bridge or a VPN) must not choose the local address the peer is offered.
+    for (url, probe) in [
+        ("stun:127.0.0.1:9", "192.0.2.1"),
+        ("stun:[::1]:9", "2001:db8::1"),
+    ] {
+        let (mut p, mut rx, d) = pump_with(direct(), true, true);
+        p.open_session(S, &[ice(&[url], None)], false).unwrap();
+        open_host(&mut p, &mut rx, 1).await;
+        let towards = d.towards.lock().unwrap().clone();
+        assert_eq!(towards, [probe.parse::<IpAddr>().unwrap()], "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_private_account_server_lets_its_relay_be_in_the_private_network() {
+    // The gate of the program: the address classes count. Literals, so nothing is resolved.
+    let (mut p, _rx, d) = pump_with(direct(), false, false);
+    let lan = [ice(&["turns:10.0.0.5:5349"], Some("u"))];
+    assert_eq!(p.open_session(S, &lan, true), Err(NetBlock::Address));
+    let plan = p.open_session_with(S, &lan, true, true).unwrap();
+    assert!(plan.relays == 1 && plan.note.is_none(), "{plan:?}");
+    // Loopback and link-local never, and the deny list holds.
+    for url in ["turns:127.0.0.1:5349", "turns:[fe80::1]:5349"] {
+        assert_eq!(
+            p.open_session_with(S, &[ice(&[url], Some("u"))], true, true),
+            Err(NetBlock::Address),
+            "{url}"
+        );
+    }
+    let (mut p, _rx, _d) = pump_with(
+        egress(ProxyMode::Direct, false, &["10.0.0.5"]),
+        false,
+        false,
+    );
+    assert_eq!(
+        p.open_session_with(S, &lan, true, true),
+        Err(NetBlock::DeniedHost)
+    );
+    assert!(d.attempts().is_empty(), "{:?}", d.attempts());
 }
 
 #[tokio::test]

@@ -184,6 +184,9 @@ struct Actor {
     /// Calls that accept candidates of the other side in a private network (the account's
     /// server is in one, or the person allowed it for the account).
     private_peers: std::collections::HashSet<CallKey>,
+    /// Calls whose STUN and TURN servers may be in a private network (only because the
+    /// account's server is in one).
+    private_servers: std::collections::HashSet<CallKey>,
     next_session: u32,
     /// Sessions whose route is lost: the token of the outage and whether the restart was
     /// already asked for (once per outage; the outage ends when the route is back).
@@ -228,6 +231,7 @@ impl Inner {
             offered: std::collections::HashSet::new(),
             ice: HashMap::new(),
             private_peers: std::collections::HashSet::new(),
+            private_servers: std::collections::HashSet::new(),
             next_session: 1,
             ice_down: HashMap::new(),
             restarting: std::collections::HashSet::new(),
@@ -1613,17 +1617,22 @@ impl Actor {
             .dialer
             .clone()
             .unwrap_or_else(|| Arc::new(super::calls_net::SystemDialer));
-        if allowed
-            || super::calls_net::peers::server_is_private(server.as_deref(), &egress, &*dialer)
-                .await
-        {
+        let server_private =
+            super::calls_net::peers::server_is_private(server.as_deref(), &egress, &*dialer).await;
+        if allowed || server_private {
             self.private_peers.insert((key.to_string(), call.clone()));
+        }
+        if server_private {
+            self.private_servers.insert((key.to_string(), call.clone()));
         }
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
         // "Hide my IP address": only relays, and no call without one.
         let relay_only = inner.calls_hide_ip();
-        match self.pump.open_session(session, &ice, relay_only) {
+        match self
+            .pump
+            .open_session_with(session, &ice, relay_only, server_private)
+        {
             Ok(plan) => {
                 if let Some(r) = lock(&inner.calls.book).get_mut(key, call) {
                     r.hide_ip = relay_only;
@@ -1706,7 +1715,12 @@ impl Actor {
         self.next_session = self.next_session.wrapping_add(1).max(1);
         // The same rules as for the call's own session: the pump opens every socket of it.
         let relay_only = inner.calls_hide_ip();
-        if self.pump.open_session(session, &ice, relay_only).is_err() {
+        let private_servers = self.private_servers.contains(&ck);
+        if self
+            .pump
+            .open_session_with(session, &ice, relay_only, private_servers)
+            .is_err()
+        {
             tracing::info!(target: "whinchat::calls", "a participant is not received: the network rules allow no route");
             return;
         }
@@ -1896,6 +1910,7 @@ impl Actor {
         self.media_servers.remove(&ck);
         self.ice.remove(&ck);
         self.private_peers.remove(&ck);
+        self.private_servers.remove(&ck);
         let sessions: Vec<(String, SessionId)> = self
             .routes
             .iter()

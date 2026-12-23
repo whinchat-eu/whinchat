@@ -63,11 +63,28 @@ async fn up(
     ice: Vec<IceServer>,
     policy: Option<&[(&str, &str)]>,
 ) -> (Harness, Arc<Fake>) {
+    up_at(name, None, e, ice, policy).await
+}
+
+/// [`up`] with the account's server (as the sign-in stored it).
+async fn up_at(
+    name: &str,
+    server: Option<&str>,
+    e: Egress,
+    ice: Vec<IceServer>,
+    policy: Option<&[(&str, &str)]>,
+) -> (Harness, Arc<Fake>) {
     let factory = FakeFactory::new(&["p1"]);
     *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
         *f.ice.lock().unwrap() = ice.clone();
     }));
     let dir = temp_dir(name);
+    if let Some(server) = server {
+        let accounts = serde_json::json!({"accounts": [
+            {"backend": "corp", "profile": "p1", "server": server}
+        ]});
+        std::fs::write(dir.join("gui-accounts.json"), accounts.to_string()).unwrap();
+    }
     let pol = policy.map(|files| policy_of(&dir, files));
     let h = start_in(dir, &factory, move |c, _| {
         c.calls = CallsConfig {
@@ -140,6 +157,39 @@ async fn hide_my_address_with_a_relay_goes_on_relayed_and_says_so() {
     assert!(row.hide_ip);
     // Without a switch the other side may see this device's address; with it never.
     assert_ne!(row.route, CallRoute::Direct);
+}
+
+#[tokio::test]
+async fn a_relay_in_a_private_network_only_for_an_account_server_in_one() {
+    // "Hide my IP address" needs the relay, so whether it was taken decides the call.
+    let lan = || vec![turn("10.0.0.5")];
+    let (h, _f) = up_at("net-lan-public", None, egress(false, &[]), lan(), None).await;
+    h.send(Command::SetCallsHideIp(true));
+    start(&h);
+    until_ok("blocked", || blocked_with(&h).is_some()).await;
+    assert_eq!(
+        blocked_with(&h),
+        Some((
+            LogOutcome::Ended(EndReason::NetworkBlocked),
+            Some(NetBlock::Address)
+        ))
+    );
+    let (h, _f) = up_at(
+        "net-lan-private",
+        Some("https://10.0.0.2/"),
+        egress(false, &[]),
+        lan(),
+        None,
+    )
+    .await;
+    h.send(Command::SetCallsHideIp(true));
+    start(&h);
+    until_ok("calling", || {
+        h.core.calls_view().calls.first().map(|c| c.state) == Some(CallState::Calling)
+    })
+    .await;
+    assert!(blocked_with(&h).is_none());
+    assert!(h.core.calls_view().calls[0].hide_ip);
 }
 
 #[tokio::test]
