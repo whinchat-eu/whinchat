@@ -31,6 +31,7 @@
 //! `Retry-After`, or a backoff (5 s doubling to 5 min) when it gave none.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -378,7 +379,7 @@ async fn sync(client: &TeamsClient, token: Option<&str>) -> Result<serde_json::V
     let status = resp.status();
     if !status.is_success() {
         let retry_after = super::client::retry_after(resp.headers());
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text_capped().await.unwrap_or_default();
         return Err(super::client::HttpError {
             status: status.as_u16(),
             url: url.split('?').next().unwrap_or_default().to_string(),
@@ -387,7 +388,7 @@ async fn sync(client: &TeamsClient, token: Option<&str>) -> Result<serde_json::V
         }
         .into());
     }
-    Ok(resp.json().await?)
+    resp.json_capped().await
 }
 
 /// The backroom kind of each of `wanted` (titled meeting chats) that a

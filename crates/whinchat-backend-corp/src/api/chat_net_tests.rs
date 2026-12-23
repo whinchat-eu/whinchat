@@ -841,6 +841,38 @@ async fn the_command_line_reads_and_sends_through_the_signed_in_profile() {
 }
 
 #[tokio::test]
+async fn a_message_page_past_the_body_cap_is_refused() {
+    let server = MockServer::start();
+    let client = server.sign_in();
+    let chat = "19:read-cap1224@thread.v2";
+    let url = format!(
+        "{CHAT_SVC}/v1/users/ME/conversations/{}/messages",
+        super::super::path_segment(chat)
+    );
+    // Valid JSON, one byte too many: buffered whole, it would be read.
+    let page = |len: usize| {
+        let head = r#"{"messages":[],"pad":""#;
+        let pad = "x".repeat(len - head.len() - 2);
+        format!("{head}{pad}\"}}")
+    };
+    let big = page(crate::net::MAX_BODY + 1);
+    server.on("GET", &url, move |_| Reply::text(200, &big));
+    let Err(e) = read_messages_data(&client, chat, 3).await else {
+        panic!("a page past the cap was read");
+    };
+    assert!(format!("{e:#}").contains("larger than"), "{e:#}");
+    // A page under the cap still reads.
+    let fine = page(1 << 20);
+    server.on("GET", &url, move |_| Reply::text(200, &fine));
+    assert!(
+        read_messages_data(&client, chat, 3)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn a_chats_messages_are_read_back_page_by_page() {
     let server = MockServer::start();
     let client = server.sign_in();

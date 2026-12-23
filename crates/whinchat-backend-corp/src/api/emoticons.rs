@@ -10,6 +10,7 @@
 //! - image: `{base}/{id}/default/{size}[_anim]_f[_s{tone+1}].png?v={etag}`.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -352,7 +353,10 @@ impl ReactionPrefs {
 pub async fn reaction_prefs(client: &super::client::TeamsClient) -> ReactionPrefs {
     let url = format!("{}/v1/users/ME/properties", client.chat_service_url());
     let v = match client.chat_get(&url).await {
-        Ok(r) => r.json::<serde_json::Value>().await.unwrap_or_default(),
+        Ok(r) => r
+            .json_capped::<serde_json::Value>()
+            .await
+            .unwrap_or_default(),
         Err(_) => serde_json::Value::Null,
     };
     ReactionPrefs::from_properties(&v)

@@ -7,6 +7,7 @@
 //! pictures on AMS (uploaded readable by the whole tenant, served from the
 //! asyncgw `imgt2` views).
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 
 use super::client::TeamsClient;
@@ -161,7 +162,7 @@ pub async fn list(client: &TeamsClient) -> Result<Vec<CustomEmoji>> {
         resp.status().as_u16()
     );
     Ok(parse_list(
-        &resp.json().await.context("Custom emoji reply")?,
+        &resp.json_capped().await.context("Custom emoji reply")?,
     ))
 }
 
@@ -202,7 +203,7 @@ pub async fn add(
         .await
         .map_err(|e| AddError::Other(format!("{e:#}")))?;
     let status = resp.status().as_u16();
-    let body = resp.text().await.unwrap_or_default();
+    let body = resp.text_capped().await.unwrap_or_default();
     match status {
         200..=299 => {
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
@@ -244,7 +245,7 @@ pub async fn delete(client: &TeamsClient, id: &str) -> Result<()> {
         .context("Custom emoji delete")?;
     let status = resp.status();
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text_capped().await.unwrap_or_default();
         anyhow::bail!(
             "HTTP {} deleting the emoji: {}",
             status.as_u16(),
@@ -290,7 +291,7 @@ pub async fn effective_policies(
         .await
         .context("Effective policies")?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     anyhow::ensure!(
         status.is_success(),
         "HTTP {} for effective policies: {}",

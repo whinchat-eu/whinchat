@@ -7,6 +7,7 @@
 //! record format here mirrors what the Teams desktop client sends. (A
 //! channel's files go to the channel's folder: `channel_upload`.)
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
@@ -251,7 +252,7 @@ pub async fn upload_for_chat(
                 "application/octet-stream",
             )
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Upload reply")?
     } else {
@@ -295,7 +296,7 @@ pub(crate) async fn finish_chat_upload(
                 }),
             )
             .await?
-            .json()
+            .json_capped()
             .await
             .unwrap_or_default();
         share_url = invite
@@ -311,7 +312,7 @@ pub(crate) async fn finish_chat_upload(
             "/me/drive/items/{item_id}?$select=id,name,webUrl,sharepointIds"
         ))
         .await?
-        .json()
+        .json_capped()
         .await
         .context("File details")?;
     let web_url = full["webUrl"].as_str().unwrap_or_default().to_string();
@@ -498,7 +499,7 @@ pub(crate) async fn upload_in_session(
             &serde_json::json!({ "item": { "@microsoft.graph.conflictBehavior": conflict } }),
         )
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Upload session reply")?;
     let url = session["uploadUrl"]
@@ -547,7 +548,7 @@ pub(crate) async fn upload_in_session(
         sent(end as u64);
         if end == total {
             session_guard.done();
-            return resp.json().await.context("Upload reply");
+            return resp.json_capped().await.context("Upload reply");
         }
         start = end;
     }
@@ -604,7 +605,7 @@ pub async fn member_mris(client: &TeamsClient, chat_id: &str) -> Result<Vec<Stri
         let v: serde_json::Value = client
             .chat_get(&url)
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Thread reply")?;
         v.get("members")
@@ -782,8 +783,8 @@ pub async fn thumbnail(client: &TeamsClient, url: &str) -> Result<Option<Vec<u8>
     }
     let resp = client.graph_get_opt(&thumbnail_path(url)).await?;
     let Some(resp) = resp else { return Ok(None) };
-    let bytes = resp.bytes().await.context("Thumbnail")?;
-    Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
+    let bytes = resp.bytes_capped().await.context("Thumbnail")?;
+    Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 /// Graph's address for a file's c960x540 thumbnail, from its link.

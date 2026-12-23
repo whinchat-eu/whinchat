@@ -55,6 +55,7 @@
 //! `Unsupported`. The message carries no caption: the trait's call has no
 //! text.
 
+use crate::net::Capped as _;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -392,7 +393,7 @@ pub(crate) async fn send(
             )
             .await
             .map_err(|e| map_error(&e))?
-            .json()
+            .json_capped()
             .await
             .map_err(|_| Error::new(ErrorKind::Service, "The upload's answer was not understood"))?
     } else {

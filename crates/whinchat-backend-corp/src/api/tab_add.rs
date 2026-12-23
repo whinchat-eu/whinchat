@@ -5,6 +5,7 @@
 //! channel (`tab::{guid}`): the part of the app's tab adding that reading and
 //! removing tabs need. Adding tabs is not taken over.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 
 use super::client::TeamsClient;
@@ -49,7 +50,7 @@ pub async fn thread_properties(client: &TeamsClient, thread_id: &str) -> Result<
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Thread")?;
     Ok(v.get("properties").cloned().unwrap_or_default())

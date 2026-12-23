@@ -17,6 +17,7 @@
 //!   {mt}/beta/teams/find`, `POST {mt}/beta/teams/joinRequest/{group}`, and
 //!   `POST {mt}/beta/teams/joinByCode` with the code as a JSON string.
 
+use crate::net::Capped as _;
 use anyhow::Result;
 
 use super::channels::{middle_tier, provisioning};
@@ -81,7 +82,7 @@ fn created_from(v: &serde_json::Value) -> Created {
 async fn send(req: reqwest::RequestBuilder, what: &str) -> Result<serde_json::Value> {
     let resp = req.send().await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         anyhow::bail!(
             "{what}: {status} {}",

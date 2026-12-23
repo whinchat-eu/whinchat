@@ -3,6 +3,7 @@
 
 //! Trouter v4 session negotiation
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde::de;
@@ -149,12 +150,12 @@ pub async fn negotiate_at(
 
     let status = resp.status();
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text_capped().await.unwrap_or_default();
         anyhow::bail!("Trouter session negotiation failed: {status} — {body}");
     }
 
     let session: SessionResponse = resp
-        .json()
+        .json_capped()
         .await
         .context("Failed to parse trouter session response")?;
 
@@ -205,7 +206,7 @@ pub async fn get_session_id(
         .context("Socket.io session request failed")?;
 
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
 
     if !status.is_success() {
         anyhow::bail!("Socket.io session request failed: {status} — {text}");

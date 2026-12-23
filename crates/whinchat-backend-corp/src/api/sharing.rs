@@ -3,6 +3,7 @@
 
 //! The part of the app's `SharePoint` sharing that people's pictures need.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 
 /// Graph's address of someone's picture, by sign-in address (96 px).
@@ -20,8 +21,8 @@ pub async fn user_photo(
 ) -> Result<Option<Vec<u8>>> {
     match client.graph_get(&user_photo_path(address)).await {
         Ok(resp) => {
-            let bytes = resp.bytes().await.context("Picture download")?;
-            Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
+            let bytes = resp.bytes_capped().await.context("Picture download")?;
+            Ok((!bytes.is_empty()).then_some(bytes))
         }
         Err(e)
             if e.downcast_ref::<super::client::HttpError>()

@@ -11,6 +11,7 @@
 //! Contacts.Read, so Graph's `/me/contacts` answers 403. Favorites are the
 //! "`SfbFavorites`" system tag and categories the contacts' own tags.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -246,7 +247,7 @@ async fn fetch_all(client: &TeamsClient) -> Result<Vec<Value>> {
         if !resp.status().is_success() {
             bail!("HTTP {} for contacts", resp.status().as_u16());
         }
-        let v: Value = resp.json().await.context("Contacts reply")?;
+        let v: Value = resp.json_capped().await.context("Contacts reply")?;
         out.extend(contacts_of(&v));
         skip = v["skipToken"]
             .as_str()
@@ -380,13 +381,13 @@ pub async fn create(client: &TeamsClient, c: &NewContact) -> Result<Contact> {
         .context("Add contact")?;
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
-        let text = resp.text().await.unwrap_or_default();
+        let text = resp.text_capped().await.unwrap_or_default();
         bail!(
             "HTTP {code} adding the contact: {}",
             text.chars().take(300).collect::<String>()
         );
     }
-    let v: Value = resp.json().await.context("Add contact reply")?;
+    let v: Value = resp.json_capped().await.context("Add contact reply")?;
     parse(&v).context("The new contact came back empty")
 }
 
@@ -849,7 +850,7 @@ async fn search_v2(client: &TeamsClient, flags: &str, body: &str) -> Result<Vec<
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await
         .context("Search")?;
     Ok(v["value"]
@@ -1456,7 +1457,7 @@ pub async fn tagged(client: &TeamsClient) -> Result<Vec<(String, String, String)
             .await?
             .error_for_status()
             .context("Contacts")?
-            .json()
+            .json_capped()
             .await?;
         out.extend(tagged_from(&v));
         skip = v["skipToken"]
@@ -1500,7 +1501,7 @@ pub async fn notify_when_available(client: &TeamsClient, mri: &str) -> Result<St
         .await?
         .error_for_status()
         .context("Notify when available")?
-        .json()
+        .json_capped()
         .await?;
     Ok(v["id"].as_str().unwrap_or_default().to_string())
 }
@@ -1594,7 +1595,7 @@ pub async fn people_list(client: &TeamsClient, list: PeopleList) -> Result<Vec<S
     if !resp.status().is_success() {
         bail!("HTTP {} for {}", resp.status().as_u16(), list.path());
     }
-    let v: serde_json::Value = resp.json().await.context("people list reply")?;
+    let v: serde_json::Value = resp.json_capped().await.context("people list reply")?;
     Ok(list_mris(&v))
 }
 

@@ -20,6 +20,7 @@
 //! - Errors are classified by HTTP status (also those of `error_for_status`),
 //!   and say nothing of the message.
 
+use crate::net::Capped as _;
 use serde_json::Value;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
@@ -504,7 +505,7 @@ impl CorpBackend {
                 .chat_get(&url)
                 .await
                 .map_err(|e| action_error(&e))?
-                .json()
+                .json_capped()
                 .await
                 .map_err(|_| {
                     Error::new(ErrorKind::Service, "The service's answer is not a message")

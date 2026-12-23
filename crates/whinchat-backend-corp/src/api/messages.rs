@@ -5,6 +5,7 @@
 //! edits and deletions, and call events in the timeline.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 
 use super::client::TeamsClient;
@@ -1184,7 +1185,7 @@ pub async fn call_recap(
         let v: serde_json::Value = client
             .chat_get(&url)
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Messages reply")?;
         let page = v
@@ -2236,7 +2237,7 @@ pub async fn read_message(
         super::path_segment(chat_id),
         super::path_segment(message_id)
     );
-    let m: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let m: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let me = client.self_mri().unwrap_or_default();
     let name = client.display_name().unwrap_or_default();
     view_of(&m, &me, &name).ok_or_else(|| anyhow::anyhow!("not a message Teams shows"))
@@ -2317,7 +2318,7 @@ pub async fn read_timeline_page(
         Err(e) => return Err(e),
     };
     let body_start = std::time::Instant::now();
-    let v: serde_json::Value = resp.json().await.context("Messages reply")?;
+    let v: serde_json::Value = resp.json_capped().await.context("Messages reply")?;
     let body_ms = body_start.elapsed().as_secs_f64() * 1000.0;
     let views_start = std::time::Instant::now();
     let me = client.self_mri().unwrap_or_default();
@@ -5481,7 +5482,11 @@ pub async fn reaction_users_page(
     } else {
         vec![("cursor", cursor)]
     };
-    let v: serde_json::Value = client.chat_get_with(&url, &headers).await?.json().await?;
+    let v: serde_json::Value = client
+        .chat_get_with(&url, &headers)
+        .await?
+        .json_capped()
+        .await?;
     let page = reaction_users_page_of(&v);
     tracing::debug!(
         "who reacted page: fields {:?}, {} people, more {}",
@@ -5656,7 +5661,7 @@ pub async fn edit_message_html(
         super::path_segment(chat_id),
         super::path_segment(message_id)
     );
-    let original: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let original: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or_default(|d| d.as_millis() as i64);
@@ -5766,7 +5771,7 @@ pub async fn cross_post_channels(client: &TeamsClient, cross_post_id: &str) -> R
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await?;
     Ok(v.get("successfulChannelIds")
         .and_then(|a| a.as_array())
@@ -5793,7 +5798,7 @@ async fn cross_post_request(
         .send()
         .await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     anyhow::ensure!(
         status.is_success(),
         "Cross-post: {status} {}",
@@ -6092,7 +6097,7 @@ pub async fn edit_message_with(
         super::path_segment(chat_id),
         super::path_segment(message_id)
     );
-    let original: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let original: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or_default(|d| d.as_millis() as i64);
@@ -6119,7 +6124,7 @@ pub async fn edit_message(
         super::path_segment(chat_id),
         super::path_segment(message_id)
     );
-    let original: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let original: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let (quote, _) = split_quote(original["content"].as_str().unwrap_or_default());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -6216,7 +6221,7 @@ pub async fn peer_read_horizon(client: &TeamsClient, chat_id: &str) -> Result<Op
     let text = client
         .chat_get(&url)
         .await?
-        .text()
+        .text_capped()
         .await
         .context("Consumption horizons reply")?;
     let me = client.self_mri().unwrap_or_default();
@@ -6410,7 +6415,7 @@ pub async fn thread_modality(client: &TeamsClient, thread_id: &str) -> Result<Op
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Thread reply")?;
     Ok(v.pointer("/properties/chatModalityType")
@@ -6428,7 +6433,7 @@ pub async fn conversation_facts(client: &TeamsClient, chat_id: &str) -> Result<C
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Conversation reply")?;
     Ok(ConversationFacts::from_reply(&v))
@@ -6452,7 +6457,7 @@ pub async fn conversation_state(
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Conversation reply")?;
     let position = read_position(
@@ -6595,7 +6600,7 @@ async fn latest_message(client: &TeamsClient, chat_id: &str) -> Result<(String, 
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Conversation reply")?;
     let last = v.get("lastMessage").context("Chat has no messages")?;
@@ -6631,7 +6636,7 @@ pub async fn read_receipts_enabled(client: &TeamsClient) -> Result<bool> {
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("User properties reply")?;
     Ok(v.get("readReceiptsEnabled")
@@ -7370,7 +7375,7 @@ pub async fn favorites(client: &TeamsClient) -> Result<Vec<String>> {
     let text = client
         .chat_get(&url)
         .await?
-        .text()
+        .text_capped()
         .await
         .context("User properties reply")?;
     Ok(favorites_from_properties(&text))
@@ -7437,7 +7442,7 @@ async fn chat_unread_pages(client: &TeamsClient, pages: usize) -> Result<Vec<(St
             client
                 .chat_get(&url)
                 .await?
-                .json::<serde_json::Value>()
+                .json_capped::<serde_json::Value>()
                 .await
                 .context("Conversations reply")
         }

@@ -4,6 +4,7 @@
 //! Presence API for Microsoft Teams
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -153,7 +154,7 @@ pub struct PresenceInfo {
 pub async fn get_presence_data(client: &TeamsClient) -> Result<PresenceInfo> {
     let resp = client.graph_get("/me/presence").await?;
     let presence: PresenceResponse = resp
-        .json()
+        .json_capped()
         .await
         .context("Failed to parse presence response")?;
 
@@ -541,7 +542,7 @@ async fn subscribe(http: &reqwest::Client, epid: &str, body: &serde_json::Value)
         .context("Presence subscription failed to send")?;
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = resp.text_capped().await.unwrap_or_default();
         bail!(
             "Presence subscription failed: HTTP {status} {}",
             text.chars().take(300).collect::<String>()
@@ -1424,7 +1425,7 @@ async fn presence_batch(
     if !status.is_success() {
         bail!("Presence lookup failed: HTTP {status}");
     }
-    let v: serde_json::Value = resp.json().await.context("Presence lookup reply")?;
+    let v: serde_json::Value = resp.json_capped().await.context("Presence lookup reply")?;
     Ok(parse_presences(&v, target.skype.is_some()))
 }
 

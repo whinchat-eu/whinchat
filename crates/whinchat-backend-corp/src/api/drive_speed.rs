@@ -9,6 +9,7 @@
 //! (`RUST_LOG=warn,ost_drive=debug`) and name the operation and how many
 //! rows it had, never a file name, an id or a token.
 
+use crate::net::Capped as _;
 use std::future::Future;
 use std::time::Instant;
 
@@ -95,7 +96,7 @@ pub async fn graph_gets(client: &TeamsClient, paths: &[String]) -> Vec<Option<Va
     ordered(chunks, IN_FLIGHT, |chunk| async move {
         let n = chunk.len();
         match client.graph_post("/$batch", &batch_body(&chunk)).await {
-            Ok(r) => batch_answers(&r.json().await.unwrap_or_default(), n),
+            Ok(r) => batch_answers(&r.json_capped().await.unwrap_or_default(), n),
             Err(e) => {
                 tracing::warn!("Graph batch: {e:#}");
                 vec![None; n]
