@@ -933,7 +933,6 @@ impl Ctx {
                 biased;
                 permit = credit.acquire(), if have_output => {
                     let Ok(permit) = permit else { return };
-                    permit.forget();
                     let event = if resync {
                         resync = false;
                         WireEvent::Resync { dropped: std::mem::take(&mut lost) }
@@ -946,10 +945,12 @@ impl Ctx {
                     let frame = Frame::Data { id, data: Data::Event(event) };
                     if encode_checked(&frame).is_err() {
                         // An event too large to send, or one the client would refuse:
-                        // tell the client to fetch.
+                        // tell the client to fetch. Nothing went out, so the permit
+                        // goes back (the client returns credit only for frames it got).
                         resync = true;
                         lost += 1;
                     } else {
+                        permit.forget();
                         self.send(&frame).await;
                     }
                 }

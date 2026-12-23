@@ -10,8 +10,8 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use whinchat_ipc::testing::{FAKE_ACCOUNT, FakeBackend, FakeFactory};
 use whinchat_ipc::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS, Request,
-    Response, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, EVENT_WINDOW, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS,
+    Request, Response, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame, write_encoded,
 };
 use whinchat_ipc::{
     BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend, ServeOptions, serve_with,
@@ -732,6 +732,40 @@ async fn an_event_the_client_would_refuse_becomes_a_resync_and_keeps_the_connect
             .collect::<Vec<_>>()
     );
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn refused_events_do_not_use_up_the_credit_window() {
+    let (backend, r, _s) = default_pair().await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    // More refused events than the window holds: each one must give its credit back.
+    let refused = EVENT_WINDOW as usize + 44;
+    for _ in 0..refused {
+        backend.push_event(&Event::Call(CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c".repeat(calls::MAX_CALL_TEXT + 1)),
+            kind: CallKind::Audio,
+            peer: String::new(),
+            what: NoticeKind::InProgress,
+        })));
+    }
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 1,
+    });
+    let mut resyncs = 0;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
+            Ok(Some(Event::Unread { .. })) => break,
+            Ok(Some(Event::Connection(ConnectionState::Reconnecting))) => resyncs += 1,
+            Ok(Some(Event::Connection(ConnectionState::Connected))) => {}
+            other => panic!("no event after {resyncs} resyncs: {other:?}"),
+        }
+    }
+    assert_eq!(resyncs, refused);
 }
 
 // --- raw protocol ------------------------------------------------------------
