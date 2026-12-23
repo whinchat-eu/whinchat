@@ -480,12 +480,11 @@ fn a_process_killed_at_every_step_is_resumed_at_the_next_start() {
             )
             .status()
             .unwrap();
-            match status.signal() {
-                Some(libc::SIGKILL) => true,
-                _ => {
-                    assert!(status.success(), "{backend} step {at}: {status}");
-                    false
-                }
+            if status.signal() == Some(libc::SIGKILL) {
+                true
+            } else {
+                assert!(status.success(), "{backend} step {at}: {status}");
+                false
             }
         });
         assert!(at > 5, "{backend}: steps were counted ({at})");
