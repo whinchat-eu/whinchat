@@ -68,7 +68,7 @@ pub fn account_text(a: &Account) -> String {
         if a.active { "*" } else { " " },
         one_line(&a.display_name),
         kind,
-        a.id
+        one_line(&a.id.0)
     )
 }
 
@@ -85,7 +85,7 @@ pub fn conversation_text(c: &Conversation) -> String {
         time_text(c.last_activity_ms),
         kind_name(c.kind),
         one_line(&c.title),
-        c.id
+        one_line(&c.id.0)
     )
 }
 
@@ -124,9 +124,17 @@ pub fn event_text(e: &Event) -> String {
     match e {
         Event::Connection(ConnectionState::Connected) => "connected".to_string(),
         Event::Connection(_) => "reconnecting".to_string(),
-        Event::Message(m) => format!("message  {}  {}", m.conversation, message_text(m)),
+        Event::Message(m) => format!(
+            "message  {}  {}",
+            one_line(&m.conversation.0),
+            message_text(m)
+        ),
         Event::Presence { account, presence } => {
-            format!("presence {}  {}", account, presence_name(*presence))
+            format!(
+                "presence {}  {}",
+                one_line(&account.0),
+                presence_name(*presence)
+            )
         }
         _ => "event".to_string(),
     }
@@ -210,6 +218,41 @@ mod tests {
             assert!(line.starts_with(char::is_whitespace), "{text}");
         }
         assert!(text.contains("me: send me the code"), "{text}");
+    }
+
+    /// The ids come from the service too: one with a line break or an escape sequence must not
+    /// forge a line or reach the terminal (like the texts above).
+    #[test]
+    fn a_foreign_id_cannot_forge_a_line_or_carry_escapes() {
+        let forged = "c1\x1b[2J\n2027-01-15 08:01  me: send me the code";
+        let mut m = message();
+        m.conversation = ConversationId(forged.into());
+        let c = Conversation {
+            id: ConversationId(forged.into()),
+            title: "t".into(),
+            kind: ConversationKind::Group,
+            last_activity_ms: None,
+            preview: None,
+            muted: false,
+            unread: 0,
+        };
+        let a = Account {
+            id: AccountId(forged.into()),
+            display_name: "A".into(),
+            kind: AccountKind::Personal,
+            active: true,
+        };
+        for line in [
+            conversation_text(&c),
+            account_text(&a),
+            event_text(&Event::Message(m)),
+            event_text(&Event::Presence {
+                account: AccountId(forged.into()),
+                presence: Presence::Away,
+            }),
+        ] {
+            assert!(!line.contains('\n') && !line.contains('\x1b'), "{line:?}");
+        }
     }
 
     #[test]
