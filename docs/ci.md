@@ -265,12 +265,17 @@ Tests never read or write the real profile, the keyring or the session bus:
   way out is pasta in there (Janus, the interop browser); the test processes run in it too, cargo
   offline. Before the tests, `egress_check` proves it: the namespace has no interface but `lo`,
   and from the namespace of every running container of the run (nsenter) a TCP connect to
-  1.1.1.1:443 and to 9.9.9.9:53 fails; one that succeeds fails the run. The interop browser also
+  1.1.1.1:443 and to 9.9.9.9:53 fails; one that succeeds fails the run. Name lookups fail
+  too: the namespace has a mount namespace of its own in which a tmpfs hides
+  `/run/systemd/resolve` (the varlink socket of systemd-resolved, a file that a network
+  namespace does not cut off) and `/etc/resolv.conf` names only 127.0.0.1; `egress_check` fails
+  the run when `example.com` resolves or `localhost` does not. The interop browser also
   fails the test when Chromium's network log shows a request to any host but `localhost`. Only
   rootless podman can do this; `CONTAINER=docker` is refused. Without it, measured on the
   development machine, every container (host networking or pasta) reached both addresses.
   `tools/test-egress.sh` tests the check itself without the internet (it lets 1.1.1.1 and
-  9.9.9.9 answer on the loopback of a namespace of its own).
+  9.9.9.9 answer on the loopback of a namespace of its own, and `example.com` resolve through
+  `/etc/hosts`).
   `tools/run-gui-tests-container.sh` runs with `--network none` already.
 - **Test folders are removed.** The interface's `settings::temp_dir` returns a guard that removes
   the folder when it is dropped, also when the test fails.
