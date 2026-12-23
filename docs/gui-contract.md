@@ -1093,7 +1093,7 @@ others it holds no state of its own. `init()` is called once by `Main.qml`.
 | `laterJson` | `[{key, accountId, convId, message, title, accountName, accountColor, accountAbbr, dueMs, due, createdMs, gone}]`, due ones first; `gone` when the conversation is not known (any more) |
 | `marksJson` | `{"<account>\|<conversation>": "due" or "set"}` for the markers of the conversation list |
 | `dueCount` | how many marks are due (the rail badge) |
-| `snippetsJson` | `[{id, name, text}]`, by name |
+| `snippetsJson` | `[{id, name, abbr, text}]`, by name; `abbr` is `""` for a snippet without an abbreviation |
 | `tagsJson` | the tags of the bookmarks, sorted |
 | `bookmarkCount` | number of bookmarks |
 | `uiActionJson` | `{n, action, arg}`: the last command that is for the interface (`n` grows); `Main.qml` runs it |
@@ -1106,8 +1106,8 @@ or `""`); `bookmarkSave(accountId, convId, messageId, note, tag, keepCopy, text,
 `bookmarkDropCopy(id)`, `bookmarkRemove(id)`, `bookmarks(query, tag, accountId)` and
 `bookmarkOf(accountId, convId, messageId)` (rows `{id, accountId, convId, message, title,
 accountName, accountColor, accountAbbr, note, tag, copy, sender, sentMs, createdMs}`; `copy` and
-`sender` are `null` for a bookmark that is a reference only); `snippetSave(id, name, text)` (empty
-`id` adds), `snippetRemove(id)`, `snippetImport(path)`, `snippetExport(path)` (paths come from a
+`sender` are `null` for a bookmark that is a reference only); `snippetSave(id, name, abbr, text)` (empty
+`id` adds, empty `abbr` is none; refusals `quick-error-abbr-taken` and `quick-error-snippet-abbr-bad`), `snippetRemove(id)`, `snippetImport(path)`, `snippetExport(path)` (paths come from a
 file dialog), `expand(id, accountId, convId)` (the text with the placeholders filled in);
 `commands(query, limit)` (`[{id, title}]`, best first) and `runCommand(id)`; `dismissResult()`.
 `when` is `10m`, `1h`, `3h`, `evening`, `tomorrow`, `custom` (then `atMs`) or `none`.

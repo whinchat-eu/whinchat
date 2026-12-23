@@ -326,6 +326,7 @@ async fn snippets_are_expanded_with_the_conversation_and_the_clock() {
     r.h.send(Command::Quick(QuickCommand::SnippetSave {
         id: String::new(),
         name: "Hello".into(),
+        abbr: String::new(),
         text: "Hi {name}, today is {date} at {time}. {{keep}}".into(),
     }));
     until_ok("saved", || {
@@ -350,10 +351,11 @@ async fn snippets_are_expanded_with_the_conversation_and_the_clock() {
 #[tokio::test]
 async fn snippets_go_through_a_file_the_person_chose() {
     let r = rig("quick-snippet-io").await;
-    for (n, t) in [("One", "first"), ("Two", "second {me}")] {
+    for (n, a, t) in [("One", "", "first"), ("Two", "tw", "second {me}")] {
         r.h.send(Command::Quick(QuickCommand::SnippetSave {
             id: String::new(),
             name: n.into(),
+            abbr: a.into(),
             text: t.into(),
         }));
     }
@@ -370,6 +372,8 @@ async fn snippets_go_through_a_file_the_person_chose() {
         file.to_string_lossy().into_owned(),
     )));
     until_ok("written", || file.exists()).await;
+    let exported = std::fs::read_to_string(&file).unwrap();
+    assert!(exported.contains(r#""abbr": "tw""#), "{exported}");
     for id in json(&r.h.core.quick_view().snippets_json)
         .as_array()
         .unwrap()
@@ -397,6 +401,13 @@ async fn snippets_go_through_a_file_the_person_chose() {
             == 2
     })
     .await;
+    let abbrs: Vec<String> = json(&r.h.core.quick_view().snippets_json)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["abbr"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(abbrs, ["", "tw"]);
     // A file that is not ours is refused and changes nothing.
     let junk = r.h.dir.join("junk.json");
     std::fs::write(&junk, b"{\"hello\": 1}").unwrap();
@@ -411,6 +422,61 @@ async fn snippets_go_through_a_file_the_person_chose() {
             .len(),
         2
     );
+}
+
+#[tokio::test]
+async fn an_abbreviation_is_unique_and_an_import_drops_one_that_is_taken() {
+    let r = rig("quick-snippet-abbr").await;
+    let save = |name: &str, abbr: &str| {
+        Command::Quick(QuickCommand::SnippetSave {
+            id: String::new(),
+            name: name.into(),
+            abbr: abbr.into(),
+            text: "t".into(),
+        })
+    };
+    r.h.send(save("Greeting", "gr"));
+    until_ok("saved", || {
+        r.h.core
+            .quick_view()
+            .snippets_json
+            .contains(r#""abbr":"gr""#)
+    })
+    .await;
+    for (abbr, key) in [
+        ("GR", "quick-error-abbr-taken"),
+        ("g r", "quick-error-snippet-abbr-bad"),
+    ] {
+        r.h.send(save("Other", abbr));
+        r.h.idle().await;
+        let v = r.h.core.quick_view();
+        assert!(v.result_json.contains(key), "{}", v.result_json);
+        assert_eq!(json(&v.snippets_json).as_array().unwrap().len(), 1);
+    }
+    // An import whose abbreviation is taken brings the snippet without it.
+    let file = r.h.dir.join("other.json");
+    std::fs::write(
+        &file,
+        r#"{"format":"whinchat-snippets","version":1,"snippets":[{"name":"Other","abbr":"Gr","text":"x"}]}"#,
+    )
+    .unwrap();
+    r.h.send(Command::Quick(QuickCommand::SnippetImport(
+        file.to_string_lossy().into_owned(),
+    )));
+    until_ok("imported", || {
+        json(&r.h.core.quick_view().snippets_json)
+            .as_array()
+            .unwrap()
+            .len()
+            == 2
+    })
+    .await;
+    let list = json(&r.h.core.quick_view().snippets_json);
+    assert_eq!(
+        (list[1]["name"].as_str(), list[1]["abbr"].as_str()),
+        (Some("Other"), Some(""))
+    );
+    assert!(r.h.core.quick_view().result_json.contains("\"added\":1"));
 }
 
 #[tokio::test]
@@ -488,6 +554,7 @@ async fn the_lists_survive_a_restart_encrypted_and_a_removed_account_takes_its_m
     r.h.send(Command::Quick(QuickCommand::SnippetSave {
         id: String::new(),
         name: "Sig".into(),
+        abbr: "sig".into(),
         text: "Regards, {me}".into(),
     }));
     until_ok("all there", || {
@@ -517,6 +584,7 @@ async fn the_lists_survive_a_restart_encrypted_and_a_removed_account_takes_its_m
     assert_eq!(v.status, "stored");
     assert_eq!(v.bookmark_count, 1);
     assert!(v.snippets_json.contains("Regards"));
+    assert_eq!(json(&v.snippets_json)[0]["abbr"], "sig");
     assert!(v.later_json.contains("c2"));
 }
 

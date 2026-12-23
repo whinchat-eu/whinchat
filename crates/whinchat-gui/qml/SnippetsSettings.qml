@@ -6,7 +6,7 @@ import eu.whinchat.app
 
 // Text snippets: named texts with the placeholders {date}, {time}, {name} (the conversation) and
 // {me} (the account), filled in on this computer when one is inserted (type / in an empty message,
-// the button beside the message field, or Ctrl+K). They are kept in the encrypted local file. The
+// then the abbreviation or a part of the name; the button beside the message field; or Ctrl+K). They are kept in the encrypted local file. The
 // export is a plain JSON file the person chooses where to write; an import adds, it never overwrites.
 Item {
     id: root
@@ -17,7 +17,9 @@ Item {
     property bool editing: false
     // "", "name", "text", "duplicate", "full": what the last save was refused for.
     readonly property alias nameInput: nameField
+    readonly property alias abbrInput: abbrField
     readonly property alias textInput: textField
+    readonly property alias saveButton: saveButton
     readonly property alias list: view
     function closePopups() {
         importDialog.close()
@@ -26,6 +28,7 @@ Item {
     function startNew() {
         editId = ""
         nameField.text = ""
+        abbrField.text = ""
         textField.text = ""
         editing = true
         nameField.forceActiveFocus()
@@ -33,23 +36,26 @@ Item {
     function startEdit(s) {
         editId = s.id
         nameField.text = s.name
+        abbrField.text = s.abbr || ""
         textField.text = s.text
         editing = true
         nameField.forceActiveFocus()
     }
     function save() {
-        Quick.snippetSave(editId, nameField.text, textField.text)
+        Quick.snippetSave(editId, nameField.text, abbrField.text, textField.text)
     }
     // The form closes when the core took the snippet; a refusal stays visible below it.
     Connections {
         target: Quick
         function onRevisionChanged() {
-            if (root.editing && root.saved(nameField.text, textField.text))
+            if (root.editing && root.saved(nameField.text, abbrField.text, textField.text))
                 root.editing = false
         }
     }
-    function saved(name, text) {
-        return root.snippets.some(s => s.name === name.trim() && s.text === text)
+    // (the core keeps the abbreviation trimmed and without a leading "/")
+    function saved(name, abbr, text) {
+        const a = abbr.trim().replace(/^\/+/, "")
+        return root.snippets.some(s => s.name === name.trim() && (s.abbr || "") === a && s.text === text)
     }
 
     FileDialog {
@@ -157,6 +163,24 @@ Item {
                     Accessible.name: App.tr("snippets-name", App.revision)
                 }
                 Txt {
+                    text: App.tr("snippets-abbr", App.revision)
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                }
+                InputField {
+                    id: abbrField
+                    Layout.fillWidth: true
+                    maximumLength: 16
+                    Accessible.name: App.tr("snippets-abbr", App.revision)
+                    Accessible.description: App.tr("snippets-abbr-hint", App.revision)
+                }
+                Txt {
+                    text: App.tr("snippets-abbr-hint", App.revision)
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                    Layout.fillWidth: true
+                }
+                Txt {
                     text: App.tr("snippets-text", App.revision)
                     color: Theme.muted
                     font.pixelSize: Theme.fontSmall
@@ -172,6 +196,10 @@ Item {
                         font.pixelSize: Theme.fontBody
                         color: Theme.text
                         Accessible.name: App.tr("snippets-text", App.revision)
+                        // Tab and Shift+Tab leave the text (a tab character is no use in a message).
+                        KeyNavigation.priority: KeyNavigation.BeforeItem
+                        KeyNavigation.tab: saveButton.enabled ? saveButton : cancelButton
+                        KeyNavigation.backtab: abbrField
                         background: Rectangle {
                             radius: Theme.radiusM
                             color: Theme.card
@@ -183,12 +211,14 @@ Item {
                 RowLayout {
                     spacing: Theme.s2
                     AppButton {
+                        id: saveButton
                         text: App.tr("snippets-save", App.revision)
                         kind: "primary"
                         enabled: nameField.text.trim() !== "" && textField.text.trim() !== ""
                         onClicked: root.save()
                     }
                     AppButton {
+                        id: cancelButton
                         text: App.tr("snippets-cancel", App.revision)
                         onClicked: {
                             root.editing = false
@@ -223,18 +253,28 @@ Item {
                 color: Theme.card
                 border.color: Theme.line
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.name
+                Accessible.name: modelData.abbr ? modelData.name + ", /" + modelData.abbr : modelData.name
                 ColumnLayout {
                     id: rowCol
                     anchors.fill: parent
                     anchors.margins: Theme.s3
                     spacing: Theme.s1
-                    Txt {
-                        text: row.modelData.name
-                        font.bold: true
+                    RowLayout {
+                        spacing: Theme.s2
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        wrapMode: Text.NoWrap
+                        Txt {
+                            text: row.modelData.name
+                            font.bold: true
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
+                        Txt {
+                            visible: !!row.modelData.abbr
+                            text: "/" + (row.modelData.abbr || "")
+                            color: Theme.muted
+                            wrapMode: Text.NoWrap
+                        }
                     }
                     Txt {
                         text: row.modelData.text

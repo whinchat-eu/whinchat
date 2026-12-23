@@ -149,15 +149,21 @@ QtObject {
         return b ? JSON.stringify(decorate(b)) : ""
     }
 
-    function snippetSave(id, name, text) {
-        log({ op: "snippetSave", id: id, name: name, text: text })
+    function snippetSave(id, name, abbr, text) {
+        log({ op: "snippetSave", id: id, name: name, abbr: abbr, text: text })
         const n = name.trim()
-        if (n === "" || text.trim() === "" || snippetList.some(s => s.id !== id && s.name.toLowerCase() === n.toLowerCase())) {
-            resultJson = JSON.stringify({ n: ++seq, kind: "error", key: n === "" ? "quick-error-snippet-name" : "quick-error-duplicate" })
+        const a = abbr.trim().replace(/^\/+/, "")
+        const key = n === "" ? "quick-error-snippet-name"
+            : /\s/.test(a) || a.length > 16 ? "quick-error-snippet-abbr-bad"
+            : a !== "" && snippetList.some(s => s.id !== id && (s.abbr || "").toLowerCase() === a.toLowerCase()) ? "quick-error-abbr-taken"
+            : text.trim() === "" ? "quick-error-snippet-empty"
+            : snippetList.some(s => s.id !== id && s.name.toLowerCase() === n.toLowerCase()) ? "quick-error-duplicate" : ""
+        if (key !== "") {
+            resultJson = JSON.stringify({ n: ++seq, kind: "error", key: key })
             return
         }
         const old = snippetList.find(s => s.id === id)
-        snippetList = snippetList.filter(s => s !== old).concat([{ id: old ? id : "s" + (++seq), name: n, text: text }])
+        snippetList = snippetList.filter(s => s !== old).concat([{ id: old ? id : "s" + (++seq), name: n, abbr: a, text: text }])
         touch()
     }
     function snippetRemove(id) {

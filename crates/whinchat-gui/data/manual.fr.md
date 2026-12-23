@@ -61,6 +61,11 @@ groupes comme Travail et Privé.
   lettres filtrent seulement la liste. Ctrl+K ouvre la palette de commandes : tape quelques lettres
   d'une conversation, d'une personne ou d'une commande.
 - **Répondre plus tard et signets.** Marque un message pour y revenir, avec un rappel si tu veux.
+- **Modèles de texte.** Des textes prêts à l'emploi avec des variables comme `{name}` et `{date}`,
+  chacun avec une courte abréviation si tu veux (**Paramètres > Modèles de texte**). Tape `/` dans un
+  champ de message vide, puis l'abréviation ou une partie du nom : un aperçu te montre le texte
+  rempli, et Entrée le met dans le champ. Un clic choisit un modèle, un second clic l'insère. Il
+  n'est jamais envoyé tout seul.
 - **Fenêtres et vue partagée.** Une discussion peut s'ouvrir dans sa propre fenêtre
   (Ctrl+Maj+N) ou à côté d'une autre (Ctrl+Alt+Droite).
 - **Notifications.** Le bureau les affiche. Mets-les en pause avec la cloche de la barre de gauche,

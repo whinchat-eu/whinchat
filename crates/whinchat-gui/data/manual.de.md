@@ -62,6 +62,11 @@ wie Arbeit und Privat.
   einer Unterhaltung, einer Person oder eines Befehls.
 - **Später antworten und Lesezeichen.** Markiere eine Nachricht, um zu ihr zurückzukommen, wenn du
   willst mit Erinnerung.
+- **Textbausteine.** Fertige Texte mit Platzhaltern wie `{name}` und `{date}`, jeder auf Wunsch mit
+  einem kurzen Kürzel (**Einstellungen > Textbausteine**). Tippe `/` in ein leeres Nachrichtenfeld,
+  dann das Kürzel oder einen Teil des Namens: Eine Vorschau zeigt dir den ausgefüllten Text, und die
+  Eingabetaste setzt ihn ins Feld. Ein Klick wählt einen Baustein, ein zweiter Klick fügt ihn ein.
+  Gesendet wird er nie von allein.
 - **Fenster und geteilte Ansicht.** Ein Chat kann in einem eigenen Fenster (Strg+Umschalt+N) oder
   neben einem anderen Chat (Strg+Alt+Rechts) öffnen.
 - **Benachrichtigungen.** Der Desktop zeigt sie. Pausiere sie über die Glocke in der linken Leiste,

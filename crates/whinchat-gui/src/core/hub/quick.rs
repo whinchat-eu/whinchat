@@ -102,6 +102,7 @@ fn refused_key(r: Refused) -> &'static str {
         Refused::Invalid | Refused::Unknown => "quick-error-invalid",
         Refused::Full => "quick-error-full",
         Refused::Duplicate => "quick-error-duplicate",
+        Refused::AbbrTaken => "quick-error-abbr-taken",
         Refused::Time => "quick-error-time",
         Refused::Snippet(snippet::Problem::EmptyName) => "quick-error-snippet-name",
         Refused::Snippet(snippet::Problem::LongName | snippet::Problem::ControlInName) => {
@@ -109,6 +110,7 @@ fn refused_key(r: Refused) -> &'static str {
         }
         Refused::Snippet(snippet::Problem::EmptyText) => "quick-error-snippet-empty",
         Refused::Snippet(snippet::Problem::LongText) => "quick-error-snippet-long",
+        Refused::Snippet(snippet::Problem::BadAbbr) => "quick-error-snippet-abbr-bad",
     }
 }
 
@@ -384,11 +386,16 @@ impl Inner {
                 });
                 Ok(())
             }
-            QuickCommand::SnippetSave { id, name, text } => self
+            QuickCommand::SnippetSave {
+                id,
+                name,
+                abbr,
+                text,
+            } => self
                 .quick
                 .store
                 .edit(|d| {
-                    let r = d.snippet_save(&id, &new_id(), &name, &text);
+                    let r = d.snippet_save(&id, &new_id(), &name, &abbr, &text);
                     let changed = r.is_ok();
                     (r, changed)
                 })
@@ -441,9 +448,14 @@ impl Inner {
         };
         let (mut added, mut skipped) = (0usize, 0usize);
         self.quick.store.edit(|d| {
-            for (name, body) in &items {
-                // A name that exists is left as it is: an import never overwrites.
-                match d.snippet_save("", &new_id(), name, body) {
+            for (name, abbr, body) in &items {
+                // A name that exists is left as it is: an import never overwrites. An
+                // abbreviation that another snippet has is dropped, the snippet comes in.
+                let r = match d.snippet_save("", &new_id(), name, abbr, body) {
+                    Err(Refused::AbbrTaken) => d.snippet_save("", &new_id(), name, "", body),
+                    r => r,
+                };
+                match r {
                     Ok(_) => added += 1,
                     Err(_) => skipped += 1,
                 }
@@ -461,10 +473,10 @@ impl Inner {
         let Some(p) = crate::core::attach::path_of(path) else {
             return self.quick_error("quick-error-file");
         };
-        let items: Vec<(String, String)> = self.quick.store.read(|d| {
+        let items: Vec<snippet::Item> = self.quick.store.read(|d| {
             d.snippets_matching("")
                 .iter()
-                .map(|s| (s.name.clone(), s.text.clone()))
+                .map(|s| (s.name.clone(), s.abbr.clone(), s.text.clone()))
                 .collect()
         });
         let text = snippet::export(&items);
@@ -659,7 +671,7 @@ impl Inner {
                 let snippets: Vec<Value> = d
                     .snippets_matching("")
                     .iter()
-                    .map(|s| json!({"id": s.id, "name": s.name, "text": s.text}))
+                    .map(|s| json!({"id": s.id, "name": s.name, "abbr": s.abbr, "text": s.text}))
                     .collect();
                 (
                     Value::Array(rows).to_string(),

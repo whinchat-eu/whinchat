@@ -99,10 +99,10 @@ pub mod qobject {
             message_id: &QString,
         ) -> QString;
 
-        /// Saves a snippet; an empty `id` adds one.
+        /// Saves a snippet; an empty `id` adds one, an empty `abbr` is none.
         #[qinvokable]
         #[cxx_name = "snippetSave"]
-        fn snippet_save(self: &Quick, id: &QString, name: &QString, text: &QString);
+        fn snippet_save(self: &Quick, id: &QString, name: &QString, abbr: &QString, text: &QString);
         #[qinvokable]
         #[cxx_name = "snippetRemove"]
         fn snippet_remove(self: &Quick, id: &QString);
@@ -297,10 +297,11 @@ impl qobject::Quick {
         })
     }
 
-    pub fn snippet_save(&self, id: &QString, name: &QString, text: &QString) {
+    pub fn snippet_save(&self, id: &QString, name: &QString, abbr: &QString, text: &QString) {
         send(QuickCommand::SnippetSave {
             id: s(id),
             name: s(name),
+            abbr: s(abbr),
             text: s(text),
         });
     }
