@@ -140,14 +140,15 @@ pub fn clean(s: &str, max: usize) -> Option<String> {
             }
             continue;
         }
+        // The space before a character counts too: no more than `max`, no space at the end.
+        if out.chars().count() + usize::from(space) >= max {
+            break;
+        }
         if space {
             out.push(' ');
             space = false;
         }
         out.push(c);
-        if out.chars().count() >= max {
-            break;
-        }
     }
     (!out.is_empty()).then_some(out)
 }
@@ -296,6 +297,24 @@ mod tests {
         // Markup in an attribute value is only text.
         let q = extract(br#"<meta property="og:title" content="<img src=x onerror=alert(1)>">"#);
         assert_eq!(q.title.as_deref(), Some("<img src=x onerror=alert(1)>"));
+    }
+
+    #[test]
+    fn a_space_at_the_cut_does_not_go_over_the_limit() {
+        // Found by fuzzing: the space was added before the character and the limit checked
+        // after it, so a cut after a space gave max + 1 characters, and with four-byte
+        // characters an answer that the interface takes for a crash of the decoder.
+        let wide = format!("{} \u{1d538}\u{1d538}", "\u{1d538}".repeat(MAX_TITLE - 1));
+        let t = clean(&wide, MAX_TITLE).unwrap();
+        assert_eq!(t.chars().count(), MAX_TITLE - 1);
+        assert!(t.len() <= MAX_TITLE * 4 && !t.ends_with(' '));
+        let ascii = format!("{} b", "a".repeat(MAX_TITLE - 1));
+        assert_eq!(clean(&ascii, MAX_TITLE).unwrap(), "a".repeat(MAX_TITLE - 1));
+        let fits = format!("{} bc", "a".repeat(MAX_TITLE - 2));
+        assert_eq!(
+            clean(&fits, MAX_TITLE).unwrap(),
+            format!("{} b", "a".repeat(MAX_TITLE - 2))
+        );
     }
 
     #[test]

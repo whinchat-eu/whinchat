@@ -929,6 +929,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Fixed
 
+- Link previews: a title, description or site name cut after a space could be one character
+  longer than its limit. With wide characters the answer of the decoder was then larger than
+  the interface allows, so the preview failed and a decoder crash was noted. Found by fuzzing.
 - Network settings: a CA file that is missing or cannot be read is no longer called "too big";
   only a file that exists and is too large is, every other case names the read error.
 - Manual: searching jumps to the hit again. Typing chooses the first hit, and the reader no
