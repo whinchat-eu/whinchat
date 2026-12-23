@@ -239,7 +239,13 @@ pub fn check_proxy_url(text: &str, with_credentials: bool) -> Result<String, Pro
     }
     let host = url.host_str().unwrap_or_default();
     let port = url.port_or_known_default().ok_or(ProxyError::Url)?;
-    Ok(format!("{}://{host}:{port}", url.scheme()))
+    let normal = format!("{}://{host}:{port}", url.scheme());
+    // The stored form is checked again on every read; punycode and the port can make it
+    // longer than the text, and a form that fails then would block the proxy silently.
+    if normal.len() > 300 {
+        return Err(ProxyError::Url);
+    }
+    Ok(normal)
 }
 
 /// A `NO_PROXY` list: host names, suffixes, addresses and networks, comma
@@ -409,8 +415,10 @@ impl NetConf {
                 let with_credentials = match (auth, credentials, url::Url::parse(url)) {
                     (true, Some(c), Ok(mut u)) => {
                         let (user, pass) = c.split_once(':').unwrap_or((c, ""));
-                        let _ = u.set_username(user);
-                        let _ = u.set_password(Some(pass));
+                        // The setters leave `%` as it is, yet every reader of the variable
+                        // percent-decodes the user and password: `%` must go in as `%25`.
+                        let _ = u.set_username(&user.replace('%', "%25"));
+                        let _ = u.set_password(Some(&pass.replace('%', "%25")));
                         u.as_str().trim_end_matches('/').to_string()
                     }
                     _ => url.clone(),
