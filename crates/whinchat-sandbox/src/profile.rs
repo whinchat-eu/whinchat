@@ -368,6 +368,8 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "devices.json",
     "mentions-seen.json",
     "mls-state.bin",
+    // The lock of the running interface: a host that took it would keep the program from starting.
+    ".instance.lock",
 ];
 
 fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
@@ -387,6 +389,12 @@ fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     while let Some(rest) = [".unreadable", ".rejected", ".bak", ".new"]
         .iter()
         .find_map(|s| base.strip_suffix(s))
+        // `<name>.unreadable-2`, ...: the further copies of a file set aside.
+        .or_else(|| {
+            base.rsplit_once(".unreadable-")
+                .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .map(|(b, _)| b)
+        })
     {
         base = rest;
     }
@@ -657,6 +665,8 @@ mod tests {
             "running.marker",
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
+            "gui-accounts.json.unreadable-2",
+            ".instance.lock",
         ] {
             std::fs::write(base.join(f), "x").unwrap();
         }
@@ -699,6 +709,8 @@ mod tests {
             "running.marker",
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
+            "gui-accounts.json.unreadable-2",
+            ".instance.lock",
         ] {
             assert!(!p.rw_files.contains(&base.join(name)), "{name}");
         }
