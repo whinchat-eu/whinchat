@@ -368,8 +368,9 @@ A call opens its sockets in the interface, never in the media process (see
 
 The servers of a call come from the account's server (their addresses and credentials
 are not logged). The pump contacts only those, plus the peer addresses the other side
-sends. Servers on a private address (a TURN server inside a company network) are not
-supported yet: ICE servers must be public addresses.
+sends. Servers on a private address (a TURN server inside a company network) are used only
+when the account's own server is in a private network too; otherwise ICE servers must be public
+addresses. Loopback and link-local addresses are never used.
 
 ### Residual risk
 

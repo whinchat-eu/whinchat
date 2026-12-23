@@ -149,8 +149,24 @@ are public (the server shows who voted), Telegram polls are anonymous, Matrix po
 A call contacts only the STUN and TURN servers that the account's own server hands out and the
 addresses of the peer's candidates, through the interface's network pump, which applies
 `deny_hosts` and `require_proxy` to every socket and every datagram destination
-(`docs/calls-architecture.md`, section 5). TURN credentials are not logged. By default a direct
+(`docs/calls-architecture.md`, section 5). No STUN or TURN server is built in. STUN and TURN
+servers in a private network are used only when the account's own server is in a private network
+too; loopback and link-local addresses never. TURN credentials are not logged. By default a direct
 connection shows the peer this device's address; the call list says whether the connection is
 direct or relayed. "Hide my IP address" (off by default; an organisation can force it with the
 policy key `calls_hide_ip`) allows only the relay, so the peer sees the relay's address and the
 call does not start when the server offers no relay.
+
+Who sees which address (the data sheet of an account with calls says the same):
+
+| Who | Without "Hide my IP address" | With it |
+|---|---|---|
+| The account's server (Talk, Matrix, ...) | This device's public IP address, as with every request | The same |
+| The STUN servers it names | This device's public IP address | Not contacted |
+| The TURN servers it names | This device's public IP address, when a relay is used | This device's public IP address |
+| The other participants, or the media server of a group call | This device's public IP address (the reflexive candidate) and its address in the local network: only the address of the interface of the default route, never that of a container bridge, a VPN or another interface | Only the relay's address |
+
+The STUN and TURN servers are whatever the account's server announces. A Nextcloud Talk server
+announces `stun.nextcloud.com:443` (a public service run by Nextcloud) unless its administrator
+changed the setting; that service then sees this device's public IP address when a call starts.
+Without a TURN server, a call under "Hide my IP address" does not start and says why.

@@ -498,6 +498,16 @@ mod tests {
     }
 
     #[test]
+    fn a_server_without_stun_and_turn_gets_no_built_in_ones() {
+        for data in [
+            r#"{"signalingMode":"internal"}"#,
+            r#"{"stunservers":[],"turnservers":[]}"#,
+        ] {
+            assert!(parse_settings(&ocs(data)).unwrap().ice.is_empty(), "{data}");
+        }
+    }
+
+    #[test]
     fn settings_drop_what_cannot_be_used() {
         let s = parse_settings(&ocs(
             r#"{"stunservers":[{"urls":["javascript:alert(1)","stun:ok.example.invalid"]},{"urls":["http://x"]}],

@@ -379,6 +379,7 @@ sheet-optional = Diese Funktion nutzen
 sheet-optional-hint = Optional. Wenn du sie ausschaltest, wird dafür nichts gesendet.
 sheet-required = Nötig, damit das Konto funktioniert.
 sheet-note-matrix-read-receipts = Optional. Wenn du sie ausschaltest, sehen andere Teilnehmer nicht, was du gelesen hast. Dein Homeserver speichert deinen Lesestand weiterhin, damit deine Geräte synchron bleiben.
+sheet-note-calls = Wer welche Adresse sieht: Dein Server und die STUN- und TURN-Server, die er nennt (womöglich ein öffentlicher wie stun.nextcloud.com), sehen deine öffentliche IP-Adresse. Ohne „Meine IP-Adresse verbergen“ sehen auch die anderen Teilnehmer sie und deine Adresse im lokalen Netz (nur die der Standardroute). Mit der Einstellung sehen sie nur die Adresse des TURN-Relays, kein STUN-Server wird gefragt, und ohne TURN startet der Anruf nicht.
 feature-account = Konto und Anmeldung
 feature-messages = Nachrichten
 feature-contacts = Kontakte

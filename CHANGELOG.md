@@ -1129,6 +1129,12 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Security
 
+- Calls: the one local address this device offers the other side is that of the interface of
+  the default route; before, the direct socket sat on the interface that reaches the first STUN
+  server, which could be a container bridge or a VPN. STUN and TURN servers in a private network
+  are used when the account's own server is in a private network too (before never; loopback and
+  link-local stay refused, `deny_hosts` and the proxy rules apply). The data sheet of the calls
+  says who sees which address, with and without "Hide my IP address" (`docs/privacy-features.md`).
 - Foreign text is never Qt rich text outside the message body: a reaction (any text the sender
   chose) was shown with Qt's `AutoText`, so `<img src>` in it made the client contact a host of
   the sender's choice as soon as the message was on screen, and an `<img>` in a pinned message
