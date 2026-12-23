@@ -90,7 +90,9 @@ pub fn check_open_url(raw: &[u8]) -> Option<Url> {
     }
     url.set_host(Some(&host)).ok()?;
     url.set_fragment(None);
-    Some(url)
+    // Percent-encoding and punycode make the normal form longer: it must fit the limit too, or
+    // the URL that is passed on would not pass these rules again.
+    (url.as_str().len() <= MAX_URL_BYTES).then_some(url)
 }
 
 /// The URL of a redirect, read against the URL that was requested; `None` when it breaks the
@@ -217,6 +219,26 @@ mod tests {
         assert!(check_open_url(&[0xff, 0xfe]).is_none());
         let long = format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES));
         assert!(check_open_url(long.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn the_normal_form_passes_the_rules_again() {
+        // Found by fuzzing: a URL within the limit whose percent-encoded normal form was not
+        // was accepted, and the URL passed on was then refused by these same rules.
+        let quoted = format!("https://example.com/{}", "\"".repeat(MAX_URL_BYTES / 2));
+        assert!(quoted.len() <= MAX_URL_BYTES);
+        assert!(check_open_url(quoted.as_bytes()).is_none());
+        let wide = format!("https://example.com/{}", "\u{fc}".repeat(MAX_URL_BYTES / 4));
+        assert!(check_open_url(wide.as_bytes()).is_none());
+        for ok in [
+            format!("https://example.com/{}", "\"".repeat(100)),
+            "https://B\u{fc}cher.example/\u{fc}?q=\u{fc}#f".to_string(),
+            format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES - 20)),
+        ] {
+            let u = check_open_url(ok.as_bytes()).expect(&ok);
+            assert!(u.as_str().len() <= MAX_URL_BYTES);
+            assert_eq!(check_open_url(u.as_str().as_bytes()), Some(u));
+        }
     }
 
     #[test]
