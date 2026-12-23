@@ -513,15 +513,32 @@ async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connec
     assert_eq!(total, 250);
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
 
-    // A message above the limit on its own is an error, and the connection stays.
+    // A message above the limit on its own is left out, and the connection stays.
     let backend = Arc::new(FakeBackend {
         nested: MAX_NESTED_ITEMS,
         ..FakeBackend::default()
     });
     let (r, _s) = pair(backend, ServeOptions::default()).await;
-    let err = r.messages(&acct(), &conv(), 5).await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Service);
+    assert!(r.messages(&acct(), &conv(), 5).await.unwrap().is_empty());
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn one_message_above_the_limit_does_not_cost_the_rest_of_the_list() {
+    let backend = Arc::new(FakeBackend {
+        list_size: 3,
+        huge_message: Some(1),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let ids: Vec<_> = r
+        .messages(&acct(), &conv(), 3)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id.0)
+        .collect();
+    assert_eq!(ids, ["m0", "m2"]);
 }
 
 #[tokio::test]

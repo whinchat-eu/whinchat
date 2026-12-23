@@ -24,6 +24,8 @@ use whinchat_protocol::{
     TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
+use crate::wire::MAX_NESTED_ITEMS;
+
 /// The account of [`FakeBackend`].
 pub const FAKE_ACCOUNT: &str = "acct-1@example.invalid";
 
@@ -51,6 +53,8 @@ pub struct FakeBackend {
     /// Reactions on each generated message, children of the space and `via` servers of the
     /// space room, for the tests of the element limit of a frame.
     pub nested: usize,
+    /// The generated message with this number gets more reactions than one frame holds.
+    pub huge_message: Option<usize>,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
     /// Calls of `hang` that were cancelled.
@@ -69,6 +73,7 @@ impl Default for FakeBackend {
             attachment_size: 3 * CHUNK_BYTES + 5,
             optional: true,
             nested: 0,
+            huge_message: None,
             calls: Mutex::new(Vec::new()),
             cancelled: Arc::new(AtomicUsize::new(0)),
             privacy: Mutex::new(None),
@@ -276,7 +281,11 @@ impl Backend for FakeBackend {
             let n = self.list_size.min(limit);
             Ok((self.list_size - n..self.list_size)
                 .map(|i| Message {
-                    reactions: vec![Reaction::default(); self.nested],
+                    reactions: if self.huge_message == Some(i) {
+                        vec![Reaction::default(); MAX_NESTED_ITEMS + 1]
+                    } else {
+                        vec![Reaction::default(); self.nested]
+                    },
                     ..Self::message(i)
                 })
                 .collect())

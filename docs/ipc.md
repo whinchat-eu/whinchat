@@ -164,7 +164,10 @@ future. A call that finishes before its `Cancel` arrives is harmless.
 
 `conversations`, `messages`, `list_events` and `search_people` do not travel as
 one value. The server sends `Data` frames of at most 100 items (and well below
-the frame limit, by encoded size), then `Response::Done { total }`. The client
+the frame limit, by encoded size), then `Response::Done { total }`. An item
+that does not fit into a frame on its own (more than 4 MiB, or more than
+`MAX_NESTED_ITEMS` nested elements) is left out; the rest of the list still
+arrives, and `total` counts what was sent. The client
 rejects more items than it asked for (capped at 100 000). The trait still
 returns a `Vec`; `RemoteBackend` has the chunk-aware helpers
 `conversations_chunked` and `messages_chunked`, which return a `Stream` of

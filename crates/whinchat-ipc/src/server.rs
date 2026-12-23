@@ -809,7 +809,8 @@ impl Ctx {
 
     /// Sends a list as chunks, then `Done`. Chunks hold at most
     /// `chunk_items` items and stay below the frame limit and the element
-    /// limit the client checks.
+    /// limit the client checks. An item above a limit on its own is left
+    /// out, so it does not cost the rest of the list.
     async fn send_list<T: serde::Serialize + ListItem>(
         &self,
         id: u64,
@@ -818,7 +819,7 @@ impl Ctx {
         wrap: fn(Vec<T>) -> Data,
     ) {
         items.truncate(limit);
-        let total = items.len() as u64;
+        let mut total = 0u64;
         let mut chunk = Vec::new();
         let mut bytes = 0;
         let mut nested = 0;
@@ -826,8 +827,7 @@ impl Ctx {
             let size = encoded_size(&item);
             let n = item.nested();
             if size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS {
-                let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
-                return self.respond(id, Response::Err(e)).await;
+                continue;
             }
             if !chunk.is_empty()
                 && (chunk.len() >= self.opts.chunk_items
@@ -844,6 +844,7 @@ impl Ctx {
             }
             bytes += size;
             nested += n;
+            total += 1;
             chunk.push(item);
         }
         if !chunk.is_empty() {
