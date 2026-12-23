@@ -197,18 +197,33 @@ fi
 mkdir -p "$T/fp-bin" "$T/fp-home"
 printf '#!/bin/sh\necho "HOME=$HOME FUD=${FLATPAK_USER_DIR:-unset} $*" >> %s/fp.log\n' "$T" > "$T/fp-bin/flatpak"
 chmod 755 "$T/fp-bin/flatpak"
+FPU=$T/pkg/flatpak-home/.local/share/flatpak REALU=$T/fp-home/.local/share/flatpak
 (cd "$ROOT" && HOME=$T/fp-home PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg \
-    scripts/package-check.sh --no-build --arch-only >"$T/pc-out" 2>&1) || true
+    timeout 120 scripts/package-check.sh --no-build --arch-only >"$T/pc-out" 2>&1) || true
 expect "package-check: flatpak gets a scratch HOME and a scratch installation" \
-    grep -qx "HOME=$T/pkg/flatpak-home FUD=$T/pkg/flatpak-user remote-add --user --if-not-exists flathub .*" "$T/fp.log"
-expect "package-check: the user's installation is only listed, with the real HOME" \
-    grep -qx "HOME=$T/fp-home FUD=unset list --user --columns=ref,active" "$T/fp.log"
-refuse "package-check: something but list touches the user's installation" \
-    grep -v -e "FUD=$T/pkg/flatpak-user" -e "FUD=unset list --user" "$T/fp.log"
-refuse "package-check refuses the user's own installation as its own" \
-    env HOME="$T/fp-home" PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg2 \
-    WHINCHAT_FLATPAK_USER_DIR="$T/fp-home/.local/share/flatpak" "$ROOT/scripts/package-check.sh" --no-build --arch-only
-expect "the refusal happens before anything runs" test ! -e "$T/pkg2/flatpak-shim"
+    grep -qx "HOME=$T/pkg/flatpak-home FUD=$FPU remote-add --user --if-not-exists flathub .*" "$T/fp.log"
+expect "package-check: the user's installation is only listed, by its own path" \
+    grep -qx "HOME=$T/fp-home FUD=$REALU list --user --columns=ref,active" "$T/fp.log"
+refuse "package-check: nothing but list and remotes touches the user's installation" \
+    grep -v -e "FUD=$FPU " -e "^HOME=$T/fp-home FUD=$REALU list --user --columns=ref,active\$" \
+    -e "^HOME=$T/fp-home FUD=$REALU remotes --user\$" "$T/fp.log"
+# A second run inside the first one's PATH must find the real flatpak, not the old shim.
+(cd "$ROOT" && HOME=$T/fp-home PATH="$T/pkg/flatpak-shim:$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg \
+    timeout 120 scripts/package-check.sh --no-build --arch-only >"$T/pc-out2" 2>&1) || true
+expect "package-check: the shim calls the real flatpak, also from inside an earlier shim's PATH" \
+    grep -qF "\"$T/fp-bin/flatpak\"" "$T/pkg/flatpak-shim/flatpak"
+refuse "package-check refuses a scratch dir inside the user's own installation" \
+    env HOME="$T/fp-home" PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK="$REALU/x" \
+    timeout 120 "$ROOT/scripts/package-check.sh" --no-build --arch-only
+expect "the refusal happens before anything runs" test ! -e "$REALU/x/flatpak-shim"
+if ! command -v flatpak-builder >/dev/null; then
+    # The fake Builder app sees nothing: package-check must stop before the Flatpak build.
+    st=0; env HOME="$T/fp-home" PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg3 \
+        timeout 120 "$ROOT/scripts/package-check.sh" --flatpak-only >"$T/pc-out3" 2>&1 || st=$?
+    refuse "package-check stops when the Builder app does not see the scratch installation" test "$st" = 0
+    expect "the stop names the reason and comes before any build" \
+        sh -c 'grep -q "does not see the scratch installation; no Flatpak build" "$1" && ! grep -q "== Flatpak build" "$1"' _ "$T/pc-out3"
+fi
 
 echo; [ "$fails" -eq 0 ] && echo "all release script tests passed" || echo "$fails FAILED"
 exit "$fails"
