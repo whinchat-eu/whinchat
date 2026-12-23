@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One run that builds both packages from the committed state (HEAD) and checks them.
 #   scripts/package-check.sh [--flatpak-only | --arch-only] [--keep] [--nocheck]
-#     --keep      leave the Flatpak installed (default: uninstall it at the end)
+#     --keep      leave the Flatpak in the scratch installation (default: uninstall it at the end)
 #     --nocheck   Arch: skip check() (the workspace tests; saves about 10 minutes)
 #     --no-build  only run the checks on what is already built/installed (scratch dir kept)
 # Needs no sudo. The Flatpak goes into an installation of its own in the scratch dir
@@ -36,44 +36,72 @@ FAILED=0
 step() { printf '\n== %s\n' "$*"; }
 clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS "$@"; }
 
+# Never a scratch dir in, above or equal to the user's own Flatpak installation or ~/.var
+# (symlinks resolved), checked before anything is created.
+WORK_REAL=$(realpath -m "$WHINCHAT_PKG_WORK")
+for p in ~/.local/share/flatpak ~/.var; do
+    r=$(realpath -m "$p")
+    case "$WORK_REAL/" in "$r"/*) echo "WHINCHAT_PKG_WORK must not lie in $p" >&2; exit 2 ;; esac
+    case "$r/" in "$WORK_REAL"/*) echo "WHINCHAT_PKG_WORK must not hold $p" >&2; exit 2 ;; esac
+done
 mkdir -p "$WHINCHAT_PKG_WORK"
 WHINCHAT_PKG_WORK=$(cd "$WHINCHAT_PKG_WORK" && pwd)
 
-# Flatpak isolation: own installation, own HOME, through a `flatpak` shim first in PATH, so
-# flatpak-build.sh, flatpak-lint.sh and the Builder app (its inner flatpak too) use them.
+# Flatpak isolation: own installation, HOME and runtime dir and no session bus, through a
+# `flatpak` shim first in PATH, so flatpak-build.sh, flatpak-lint.sh, a native flatpak-builder
+# and the Builder app (its inner flatpak too) use them. Without a session bus no portal and no
+# permission store of the user's session sees the scratch instances.
 # The real flatpak, not the shim of an earlier or an enclosing run.
 REAL_FLATPAK=$(type -aP flatpak | grep -v '/flatpak-shim/flatpak$' | head -1 || true)
 if [ -n "$REAL_FLATPAK" ]; then
     REAL_USER_DIR=$(realpath -m ~)/.local/share/flatpak
-    export WHINCHAT_FP_HOME=$WHINCHAT_PKG_WORK/flatpak-home
+    export WHINCHAT_FP_HOME=$WHINCHAT_PKG_WORK/flatpak-home WHINCHAT_FP_RUN=$WHINCHAT_PKG_WORK/flatpak-run
     # The default place under the scratch HOME: the Builder app's xdg-data/flatpak permission
     # shows exactly that folder in its sandbox; a FLATPAK_USER_DIR elsewhere would be hidden
     # there under an empty tmpfs.
     export FLATPAK_USER_DIR=$WHINCHAT_FP_HOME/.local/share/flatpak
-    case $(realpath -m "$FLATPAK_USER_DIR")/ in
-        "$REAL_USER_DIR"/*|"$(realpath -m ~)"/.var/*)
-            echo "WHINCHAT_PKG_WORK must not lie in the user's own Flatpak installation or ~/.var" >&2; exit 2 ;;
-    esac
-    mkdir -p "$FLATPAK_USER_DIR" "$WHINCHAT_PKG_WORK/flatpak-shim"
+    mkdir -p "$FLATPAK_USER_DIR" "$WHINCHAT_FP_RUN" "$WHINCHAT_PKG_WORK/flatpak-shim"
+    chmod 700 "$WHINCHAT_FP_RUN"
     cat > "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak" <<EOF
 #!/bin/sh
-# shim of scripts/package-check.sh: scratch HOME, scratch installation, also inside the sandbox
+# shim of scripts/package-check.sh: scratch HOME, installation and runtime dir, no session bus
 if [ "\$1" = run ]; then shift; set -- run --env=FLATPAK_USER_DIR="\$FLATPAK_USER_DIR" "\$@"; fi
-exec env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME \\
-    HOME="\$WHINCHAT_FP_HOME" FLATPAK_USER_DIR="\$FLATPAK_USER_DIR" "$REAL_FLATPAK" "\$@"
+exec env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME -u DBUS_SESSION_BUS_ADDRESS \\
+    XDG_RUNTIME_DIR="\$WHINCHAT_FP_RUN" HOME="\$WHINCHAT_FP_HOME" FLATPAK_USER_DIR="\$FLATPAK_USER_DIR" "$REAL_FLATPAK" "\$@"
 EOF
     chmod 755 "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak"
     export PATH=$WHINCHAT_PKG_WORK/flatpak-shim:$PATH
-    # What the user's own installation holds now (named explicitly: XDG_DATA_HOME may point
-    # elsewhere in an isolated run); compared again at the end.
-    real_list() {
-        env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" list --user --columns=ref,active 2>&1
-        env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" remotes --user 2>&1
+    # The user's own installation, named by its path (XDG_DATA_HOME may point elsewhere in an
+    # isolated run): refs, remotes and a stat fingerprint of its top two levels (db/ and
+    # overrides/ included, no file is read), and whether the two app data folders a run could
+    # create exist (their contents are not read). flatpak only runs on an existing repo: it
+    # would create one. A change made meanwhile by the user's own flatpak shows up as well.
+    real_state() {
+        if [ -d "$REAL_USER_DIR/repo" ]; then
+            env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" list --user --columns=ref,active 2>&1
+            env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" remotes --user --columns=name,url,options 2>&1
+        fi
+        find "$REAL_USER_DIR" -maxdepth 2 -not -path "$REAL_USER_DIR/repo/objects*" -printf '%p %T@ %s\n' 2>/dev/null | sort
+        for a in $ID org.flatpak.Builder; do
+            stat -c '%n %Y' ~/.var/app/$a 2>/dev/null || echo "~/.var/app/$a absent"
+        done
     }
-    real_var() { [ -e ~/.var/app/$ID ] && echo "~/.var/app/$ID present" || echo "~/.var/app/$ID absent"; }
-    REAL_BEFORE=$(real_list; real_var)
-    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    real_check() {
+        trap - EXIT
+        step "the user's own Flatpak installation"
+        REAL_AFTER=$(real_state)
+        if [ "$REAL_AFTER" = "$REAL_BEFORE" ]; then
+            ok "unchanged ($REAL_USER_DIR: refs, remotes, top two levels; ~/.var/app/$ID)"
+        else
+            fail "the user's own Flatpak installation or ~/.var/app changed during the run:"
+            diff <(echo "$REAL_BEFORE") <(echo "$REAL_AFTER") >&2 || true
+        fi
+    }
+    REAL_BEFORE=$(real_state)
+    # Also when the run stops early.
+    trap 'st=$?; real_check; [ "$FAILED" = 0 ] || [ "$st" != 0 ] || st=1; exit "$st"' EXIT
     if [ "$DO_FLATPAK" = 1 ] && ! command -v flatpak-builder >/dev/null; then
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
         flatpak info --user org.flatpak.Builder >/dev/null 2>&1 \
             || flatpak install --user -y --noninteractive flathub org.flatpak.Builder
         # Before any build: the Builder app must see this installation, not an empty tmpfs and
@@ -87,6 +115,8 @@ EOF
             exit 1
         fi
         echo "the Builder app sees the scratch installation ($FLATPAK_USER_DIR)"
+    elif [ "$DO_FLATPAK" = 1 ]; then
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     fi
 fi
 if [ "$BUILD" = 1 ]; then
@@ -108,7 +138,7 @@ fi
 if command -v flatpak-builder-lint >/dev/null || flatpak info org.flatpak.Builder >/dev/null 2>&1; then
     scripts/flatpak-lint.sh && ok "flatpak-builder-lint (manifest, appstream)" || fail "flatpak-builder-lint"
 else
-    echo "skip  flatpak-builder-lint is not installed (flatpak install --user flathub org.flatpak.Builder)"
+    echo "skip  flatpak-builder-lint: not installed, and no Builder app in the scratch installation yet (a run with the Flatpak installs it)"
 fi
 
 if [ "$DO_FLATPAK" = 1 ]; then
@@ -243,16 +273,7 @@ if [ "$DO_ARCH" = 1 ]; then
     fi
 fi
 
-if [ -n "$REAL_FLATPAK" ]; then
-    step "the user's own Flatpak installation"
-    REAL_AFTER=$(real_list; real_var)
-    if [ "$REAL_AFTER" = "$REAL_BEFORE" ]; then
-        ok "unchanged (flatpak list and remotes of $REAL_USER_DIR, ~/.var/app/$ID not created or removed)"
-    else
-        fail "the user's own Flatpak installation or ~/.var/app changed during the run:"
-        diff <(echo "$REAL_BEFORE") <(echo "$REAL_AFTER") >&2 || true
-    fi
-fi
+[ -z "$REAL_FLATPAK" ] || real_check
 
 echo
 if [ "$FAILED" = 0 ]; then echo "package-check: all checks passed"; else echo "package-check: FAILURES above" >&2; exit 1; fi

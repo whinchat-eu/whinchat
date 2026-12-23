@@ -46,18 +46,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils python3-venv bubblewrap
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           # Ubuntu 24.04 and later restrict unprivileged user namespaces; bubblewrap needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo mkdir -p "$WHINCHAT_PKG_WORK" && sudo chown "$USER" "$WHINCHAT_PKG_WORK"
-      # The runtimes and the build go into the user installation; the run uses scratch
-      # folders for every XDG directory, never a real profile.
+      # The runtimes and the build go into package-check's own installation under
+      # $WHINCHAT_PKG_WORK/flatpak-home; the run uses scratch folders for every XDG directory,
+      # never a real profile.
       - name: Build and check the Flatpak
         run: scripts/package-check.sh --flatpak-only --keep
       - name: Make the bundle
         if: always()
         run: |
-          flatpak build-bundle "$HOME/.local/share/flatpak/repo" "$WHINCHAT_PKG_WORK/whinchat.flatpak" eu.whinchat.Whinchat
+          flatpak build-bundle "$WHINCHAT_PKG_WORK/flatpak-home/.local/share/flatpak/repo" "$WHINCHAT_PKG_WORK/whinchat.flatpak" eu.whinchat.Whinchat
           ls -l "$WHINCHAT_PKG_WORK/whinchat.flatpak"
       - uses: actions/upload-artifact@v4
         if: always()
