@@ -142,6 +142,12 @@ case $st in
     *) bad "THIRD-PARTY-CRATES.txt matches Cargo.lock"; sed 's/^/     /' "$T/out" ;;
 esac
 
+# The documents name only scripts that exist (a release checklist once named a removed one).
+cd "$ROOT" || exit 2
+missing=$(grep -ohE '(^|[ `(])(scripts|tools)/[A-Za-z0-9_./-]+[.](sh|py)' README.md SECURITY.md docs/*.md \
+    | sed -E 's/^[ `(]//' | sort -u | while read -r f; do [ -e "$f" ] || echo "$f"; done)
+expect "every script the documents name exists${missing:+ (missing: $missing)}" test -z "$missing"
+
 # check-release-ready.sh against the real repository state: it must run and report.
 cd "$ROOT" || exit 2
 CHECK=$ROOT/scripts/check-release-ready.sh

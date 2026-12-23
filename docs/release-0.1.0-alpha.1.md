@@ -93,9 +93,8 @@ fingerprint (`CC83BA26499923C3DCE94C83FC297F71B3DBAFC6`) in `packaging/release-s
 Before the tag:
 
 - [ ] The integration branch merged into `dev`, CI green, `dev` merged into `main`.
-- [ ] Real screenshots of the release build (the website repository's
-      `scripts/demo-screenshots.sh`, synthetic demo data only) at the addresses the metainfo
-      names.
+- [ ] Real screenshots of the release build (`<website>/scripts/demo-screenshots.sh` in the
+      website repository, synthetic demo data only) at the addresses the metainfo names.
 - [ ] Date: replace the placeholder `YYYY-MM-DD` of `0.1.0-alpha.1` in `CHANGELOG.md`, and the
       draft date in the metainfo, with the day of the tag (`date +%F`); the check refuses the
       placeholder and two different dates.
