@@ -51,7 +51,16 @@ ColumnLayout {
         objectName: "mlsForgetUnreadable"
         visible: root.view.status === "unreadable"
         text: App.tr("mls-forget-unreadable", App.revision)
-        onClicked: Mls.forgetUnreadable()
+        onClicked: forgetDialog.open()
+    }
+    ConfirmDialog {
+        id: forgetDialog
+        objectName: "mlsForgetDialog"
+        title: App.tr("mls-forget-title", App.revision)
+        message: App.tr("mls-forget-body", App.revision)
+        confirmText: App.tr("mls-forget-unreadable", App.revision)
+        danger: true
+        onConfirmed: Mls.forgetUnreadable()
     }
     Txt {
         visible: root.view.status === "memory" && Mls.enabled

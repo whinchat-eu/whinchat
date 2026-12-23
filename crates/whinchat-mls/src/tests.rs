@@ -325,7 +325,22 @@ fn concurrent_invitations_pick_the_same_one_on_both_sides() {
     };
     assert_eq!(invitee.s.phase(), Phase::Invited);
     assert_eq!(inviter.s.phase(), Phase::Inviting);
+    // The side that lost pressed "start" too: it holds the chat until the person decides (V2).
+    assert!(invitee.s.crossed() && invitee.s.protects());
+    assert!(!inviter.s.crossed());
+    let saved = invitee.s.save();
+    assert!(Session::load(&saved).unwrap().protects());
+    let mut restored = Session::load(&saved).unwrap();
+    restored.mark_restored();
+    assert_eq!(restored.phase(), Phase::Broken(Broken::Restored));
+    let mut declined = Session::load(&saved).unwrap();
+    declined.decline().unwrap();
+    assert_eq!(declined.phase(), Phase::Inviting);
+    let mut ended = Session::load(&saved).unwrap();
+    ended.receive(&wire::encode(wire::Kind::End, b""), false);
+    assert_eq!(ended.phase(), Phase::Broken(Broken::EndedByPeer));
     let accept = invitee.s.accept(&invitee.id).unwrap();
+    assert!(!invitee.s.crossed());
     assert_eq!(inviter.one(&accept), Event::Started);
 }
 

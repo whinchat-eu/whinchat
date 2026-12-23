@@ -214,6 +214,18 @@ impl Session {
         self.phase
     }
 
+    /// Both sides invited at once and this side's invitation lost: the other's waits for the
+    /// person, and the own one still stands (its reference is kept).
+    pub fn crossed(&self) -> bool {
+        self.phase == Phase::Invited && self.own_offer.is_some()
+    }
+
+    /// Plain text must not be sent: [`Phase::protects`], or this side answers crossed
+    /// invitations (it pressed "start" itself).
+    pub fn protects(&self) -> bool {
+        self.phase.protects() || self.crossed()
+    }
+
     /// An invitation waits for a decision (also one that would replace a broken session).
     pub fn has_offer(&self) -> bool {
         self.offer.is_some()
@@ -311,7 +323,12 @@ impl Session {
             return Err(Error::State);
         }
         if self.phase == Phase::Invited {
-            self.phase = Phase::Idle;
+            // Crossed: the own invitation (and its key package) still stands.
+            self.phase = if self.own_offer.is_some() {
+                Phase::Inviting
+            } else {
+                Phase::Idle
+            };
         }
         Ok(wire::encode(Kind::Decline, b""))
     }
@@ -326,11 +343,9 @@ impl Session {
 
     /// The state came back from an older copy: no secret of it is used again.
     pub fn mark_restored(&mut self) {
+        let protected = self.protects();
         self.wipe();
-        if matches!(
-            self.phase,
-            Phase::Inviting | Phase::Active | Phase::Broken(_)
-        ) {
+        if protected {
             self.phase = Phase::Broken(Broken::Restored);
         }
     }
@@ -457,7 +472,8 @@ impl Session {
                 } else {
                     // An end is not signed: whoever carries the messages can send one. A session
                     // it ends stays closed, so only the person here opens plain text again.
-                    let closed = matches!(self.phase, Phase::Active | Phase::Broken(_));
+                    let closed =
+                        matches!(self.phase, Phase::Active | Phase::Broken(_)) || self.crossed();
                     self.wipe();
                     self.offer = None;
                     self.phase = if closed {
@@ -491,7 +507,8 @@ impl Session {
                 let ours = self.own_offer.clone();
                 match (theirs, ours) {
                     (Some(t), Some(o)) if t.as_slice() < o.as_slice() => {
-                        self.wipe();
+                        // The own invitation is kept (not wiped): this side still holds the chat
+                        // and goes back to it when the person declines the other's.
                         self.offer = Some(payload.to_vec());
                         self.phase = Phase::Invited;
                         Event::Invitation

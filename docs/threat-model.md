@@ -51,6 +51,8 @@ Not protected:
 - Matrix: the PBKDF2 round count of a key backup passphrase comes from the server without an
   upper bound; a hostile homeserver can make a restore very slow.
 - A server can lie about everything it reports (names, read state, presence).
+- MLS: when both sides invite at once, a server can make its own invitation count; the chat then
+  shows a changed key and waits for the person (`docs/mls.md`, "Crossed invitations").
 
 ### A malicious contact
 

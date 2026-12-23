@@ -100,7 +100,23 @@ Item {
             const button = findChild(page, "startEmptyButton")
             verify(App.tr("pgp-status-missing") !== "pgp-status-missing")
             compare(button.visible, true)
-            mouseClick(button)
+            // Nothing happens before the person confirmed a dialog that names what is lost and
+            // the way back through a copy first (EN-18).
+            const calls = Pgp.calls.length
+            button.clicked()
+            compare(Pgp.calls.length, calls)
+            const dlg = findChild(page, "startEmptyDialog")
+            tryVerify(() => dlg.visible)
+            compare(dlg.message, App.tr("pgp-start-empty-text", 0))
+            verify(dlg.message.indexOf("pgp-keys.bin") >= 0)
+            verify(dlg.message.indexOf("pgp-keys.bin") < dlg.message.indexOf("Restore a backup"))
+            dlg.close()
+            tryVerify(() => !dlg.visible)
+            compare(Pgp.calls.length, calls)
+            button.clicked()
+            tryVerify(() => dlg.visible)
+            dlg.confirmed()
+            dlg.close()
             compare(Pgp.calls[Pgp.calls.length - 1].name, "startEmptyList")
             compare(button.visible, false)
             // A list that did not open blocks sending the same way, and is ended the same way.
@@ -119,6 +135,8 @@ Item {
             compare(line.visible, true)
             compare(line.text, App.tr("pgp-status-blocked", 0))
             compare(findChild(page, "startEmptyButton").visible, true)
+            // Its dialog says the stored list stays and what is missing for this run.
+            compare(findChild(page, "startEmptyDialog").message, App.tr("pgp-start-empty-text-blocked", 0))
         }
         function test_notice_text_uses_the_translation() {
             compare(page.noticeText({ kind: "imported", count: 2, detail: "" }), App.trArgs("pgp-notice-imported", JSON.stringify({ count: 2, email: "" })))

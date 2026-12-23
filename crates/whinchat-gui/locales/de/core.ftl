@@ -62,6 +62,7 @@ error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nich
 error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
 error-pgp-locked = Nicht gesendet: Dein Schlüssel braucht seine Passphrase oder PIN. Gib sie ein und sende erneut.
 error-pgp-unavailable = Nicht gesendet: Die OpenPGP-Schlüssel sind gerade nicht verfügbar (gesperrt, die Schlüsselliste fehlt oder ist unlesbar, oder der Schlüsselbund hat nicht geantwortet). Nichts wird im Klartext gesendet.
+error-pgp-lost = Nicht gesendet: Die OpenPGP-Schlüsselliste fehlt, lässt sich nicht öffnen oder ist älter als die letzte, oder der Schlüsselbund hat nicht geantwortet. In ihr stand, welche Unterhaltungen OpenPGP nutzen, darum wird nichts gesendet, bis das geklärt ist, und nichts im Klartext. Unter Einstellungen > OpenPGP steht, was zu tun ist: Leg zuerst eine Kopie der Schlüsselliste zurück (oder entsperre den Schlüsselbund), sonst beginne mit einer leeren.
 error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsseln (höchstens 128 KiB).
 error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
@@ -111,8 +112,9 @@ error-next-storage = Schaffe Platz auf dem Datenträger und prüfe, ob der Daten
 
 # Whinchat-zu-Whinchat-Verschlüsselung (MLS, experimentell)
 error-mls-off = Diese Unterhaltung hat eine verschlüsselte Sitzung, und die Whinchat-Verschlüsselung ist ausgeschaltet. Nichts wurde gesendet. Beende die Sitzung in der Leiste über dem Eingabefeld, um unverschlüsselt zu schreiben.
-error-mls-unreadable = Der Zustand der Whinchat-Verschlüsselung konnte nicht gelesen werden, deshalb wird nichts unverschlüsselt gesendet. Fange in der Leiste über dem Eingabefeld neu an.
+error-mls-unreadable = Der Zustand der Whinchat-Verschlüsselung konnte nicht gelesen werden, deshalb wird nichts unverschlüsselt gesendet. Die Leiste über dem Eingabefeld sagt, was zu tun ist: Leg eine Kopie des Zustands zurück oder fange neu an.
 error-mls-waiting = Die andere Seite hat den verschlüsselten Chat noch nicht angenommen. Nichts wurde gesendet; bis dahin wird nichts unverschlüsselt gesendet.
+error-mls-crossed = Ihr habt gleichzeitig einen verschlüsselten Chat begonnen, und es gilt die Einladung der anderen Seite. Nimm sie in der Leiste über dem Eingabefeld an. Nichts wurde gesendet; bis dahin wird nichts unverschlüsselt gesendet.
 error-mls-broken = Die verschlüsselte Sitzung muss erst neu aufgebaut werden. Nichts wurde gesendet.
 error-mls-state = Das geht im jetzigen Zustand der verschlüsselten Sitzung nicht.
 error-mls-too-large = Die Nachricht ist zu lang für eine verschlüsselte Nachricht (höchstens 8000 Byte). Nichts wurde gesendet.

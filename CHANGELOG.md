@@ -1162,6 +1162,13 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
   `localhost.` with a final dot, and a name that resolves to such an address are refused like the
   plain address.
+- MLS (experimental): crossed invitations (both sides pressed "Start" at once) no longer let the
+  side whose invitation lost send in plain text until it accepted. It now sends nothing until the
+  person decides, also after a restart or with the feature off; declining goes back to the own
+  invitation. Known limitation in `docs/mls.md`.
+- OpenPGP and MLS (EN-18): sending stays blocked while the key list or MLS state is lost, but
+  "Start with an empty key list" and "Start again" now ask first, naming what is lost and the way
+  back through a copy of the file; a refused OpenPGP send says why (`error-pgp-lost`).
 - MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
   service could send one in the other side's name; an active or broken session now stays closed
   ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
