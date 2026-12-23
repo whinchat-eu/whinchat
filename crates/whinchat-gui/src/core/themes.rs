@@ -20,10 +20,12 @@ mod tests {
     use super::*;
     use crate::core::settings::THEMES;
 
-    /// The accent is a fill colour (2.8:1 on white in the light theme); text in the accent
-    /// colour uses `Theme.link`, the accent made readable on the surfaces.
+    /// The accent is a fill colour (2.8:1 on white in the light theme); text and state icons in
+    /// the accent colour use `Theme.link`, the accent made readable on the surfaces. The sidebar
+    /// (night colours, lines that name `night` or `sidebar`) keeps the accent: it is dark in every
+    /// theme.
     #[test]
-    fn no_text_is_written_in_the_accent_fill_colour() {
+    fn no_text_or_icon_is_drawn_in_the_accent_fill_colour() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/qml");
         let mut bad = Vec::new();
         for e in std::fs::read_dir(dir).unwrap() {
@@ -35,9 +37,17 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             for (i, l) in lines.iter().enumerate() {
                 let t = l.trim_start();
-                if !(t.starts_with("Txt {") || t.starts_with("Text {") || t.starts_with("Label {")) {
+                let prop = if t.starts_with("Txt {")
+                    || t.starts_with("Text {")
+                    || t.starts_with("Label {")
+                    || t.starts_with("Icon {")
+                {
+                    "color:"
+                } else if t.starts_with("IconButton {") {
+                    "iconColor:"
+                } else {
                     continue;
-                }
+                };
                 let indent = l.len() - t.len();
                 // The block's own properties: the lines below it that are indented one step more.
                 for m in lines[i + 1..]
@@ -46,7 +56,9 @@ mod tests {
                     .filter(|m| m.len() - m.trim_start().len() == indent + 4)
                 {
                     let m = m.trim_start();
-                    if m.starts_with("color:")
+                    if m.starts_with(prop)
+                        && !m.contains("night")
+                        && !m.contains("sidebar")
                         && m.split("Theme.accent").skip(1).any(|rest| {
                             !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
                         })
@@ -56,7 +68,7 @@ mod tests {
                 }
             }
         }
-        assert!(bad.is_empty(), "text in the accent fill colour: {bad:?}");
+        assert!(bad.is_empty(), "text or icons in the accent fill colour: {bad:?}");
     }
 
     #[test]

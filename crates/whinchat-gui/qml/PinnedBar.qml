@@ -42,7 +42,7 @@ Rectangle {
         spacing: Theme.s2
         Icon {
             name: "push-pin"
-            color: Theme.accent
+            color: Theme.link
             size: Theme.px(18)
         }
         Item {

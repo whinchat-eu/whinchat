@@ -31,7 +31,7 @@ Rectangle {
         Icon {
             name: "clock"
             size: Theme.px(18)
-            color: root.mark && root.mark.due ? Theme.accent : Theme.muted
+            color: root.mark && root.mark.due ? Theme.link : Theme.muted
         }
         Txt {
             id: text

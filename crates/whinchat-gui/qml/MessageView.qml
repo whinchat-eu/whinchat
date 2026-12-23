@@ -638,7 +638,7 @@ Rectangle {
                     visible: root.hasConversation && !root.tight
                     glyph: "clock"
                     tip: App.tr("later-header", App.revision)
-                    iconColor: laterBar.marked ? Theme.accent : Theme.text
+                    iconColor: laterBar.marked ? Theme.link : Theme.text
                     onClicked: root.replyLater(null)
                 }
                 IconButton {

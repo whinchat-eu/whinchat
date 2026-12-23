@@ -65,7 +65,7 @@ Popup {
             Icon {
                 name: "shield"
                 size: Theme.px(48)
-                color: Theme.accent
+                color: Theme.link
                 Layout.alignment: Qt.AlignHCenter
             }
             Txt {
