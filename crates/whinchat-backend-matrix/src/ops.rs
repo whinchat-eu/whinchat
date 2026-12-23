@@ -18,10 +18,12 @@ use matrix_sdk::config::SyncSettings;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
+use matrix_sdk::ruma::api::client::config::set_room_account_data;
 use matrix_sdk::ruma::api::client::presence::get_presence;
 use matrix_sdk::ruma::api::client::uiaa::{
     AuthData, MatrixUserIdentifier, Password, UserIdentifier,
 };
+use matrix_sdk::ruma::events::marked_unread::MarkedUnreadEventContent;
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, UInt};
 use matrix_sdk::{Client, EncryptionState, Room, RoomMemberships};
@@ -577,6 +579,8 @@ impl Inner {
             .await
             .map_err(|e| map_err(&e))?;
         // Reading it also takes back "marked as unread" (a no-op when it is not set).
+        // shortcut: the SDK asks its copy of the flag, so a mark set by `mark_unread` and not
+        // yet seen by a sync stays; send it like `mark_unread` does if that ever shows.
         room.set_unread_flag(false).await.map_err(|e| map_err(&e))?;
         self.record("read-receipts", DataCategory::Presence, 0, 0);
         Ok(())
@@ -591,7 +595,23 @@ impl Inner {
         unread: bool,
     ) -> Result<()> {
         let room = room_of(client, conversation)?;
-        room.set_unread_flag(unread).await.map_err(|e| map_err(&e))
+        // Not `Room::set_unread_flag`: that sends nothing when the SDK's copy of the flag
+        // (only as new as the last sync) already says so, and a mark taken back right after
+        // it was set then stayed on the server.
+        let user = client
+            .user_id()
+            .ok_or_else(|| Error::new(ErrorKind::NotSignedIn, "No account is signed in"))?;
+        let request = set_room_account_data::v3::Request::new(
+            user.to_owned(),
+            room.room_id().to_owned(),
+            &MarkedUnreadEventContent::new(unread),
+        )
+        .map_err(|_| invalid("The unread mark could not be written"))?;
+        client
+            .send(request)
+            .await
+            .map(drop)
+            .map_err(|e| map_err(&e.into()))
     }
 
     /// Mutes the room with a push rule of the account (`Override`, no notify) or removes

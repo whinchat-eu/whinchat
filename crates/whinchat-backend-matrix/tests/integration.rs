@@ -416,6 +416,35 @@ async fn mute_and_mark_unread_are_kept_on_the_server() {
     until(&a, &ame, &g, |c| c.unread == 0).await;
 }
 
+/// A mark taken back right after it was set, before any sync brought it back, is taken back
+/// on the server too (read there directly).
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_mark_taken_back_at_once_is_gone_on_the_server() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    a.mark_unread(&ame, &g, true).await.unwrap();
+    a.mark_unread(&ame, &g, false).await.unwrap();
+    let http = raw_http(&i);
+    let token = raw_login(&i, &http, "alice").await;
+    let flag: serde_json::Value = http
+        .get(format!(
+            "{}/_matrix/client/v3/user/{}/rooms/{}/account_data/m.marked_unread",
+            i.url,
+            path_part(&ame.0),
+            path_part(&g.0)
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(flag["unread"], false, "{flag}");
+}
+
 #[tokio::test]
 #[ignore = "needs the Matrix test instance"]
 async fn edit_redact_and_react() {
