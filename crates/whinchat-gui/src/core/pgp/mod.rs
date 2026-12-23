@@ -416,6 +416,20 @@ impl Pgp {
         self.changed();
     }
 
+    /// After the stored list was lost (`Status::Missing`): the person chose to go on with an
+    /// empty list. What memory holds now is written, and sending with OpenPGP works again.
+    pub fn start_empty_list(&self) {
+        {
+            let mut g = self.lock();
+            if g.locked || g.status != Status::Missing {
+                return;
+            }
+            g.store.start_empty();
+            Self::persist(&mut g);
+        }
+        self.changed();
+    }
+
     /// Removes the file, the key of it and everything in memory (delete all data).
     pub fn destroy(&self) {
         let mut g = self.lock();

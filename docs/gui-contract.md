@@ -795,8 +795,9 @@ what is in there; never fill gaps.
 
 The singleton `Pgp` (`bridge/pgp.rs`, beside `App`) mirrors `Core::pgp_view_json` (property
 `viewJson`: `enabled`, `locked`, `status`, `config`, `contacts`, `own`, `pending` key changes,
-`notice`, `prompt`, and `convs`, the settings of the shown conversations) and hands the person's
-actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
+`notice`, `prompt`, and `convs`, the settings of the shown conversations; `status` is `stored`,
+`memory`, `unreadable`, `rolled-back` or `missing`, the last with the invokable `startEmptyList()`)
+and hands the person's actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
 passphrase dialog are in `PgpKeyChangeDialog.qml` and `PgpSecretDialog.qml`; no secret is kept in QML.
 The key manager (`KeysView.qml`, with `KeyTrustCard.qml`, `KeyFormDialog.qml` and `KeyVerifyDialog.qml`,
 opened by `window.openKeys()` and `--view keys`) adds these invokables to `Pgp`: `setTrustLevel(fp,
