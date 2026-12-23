@@ -98,6 +98,8 @@ mod actions_tests;
 #[cfg(test)]
 mod calls_tests;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod hpb_tests;
 #[cfg(test)]
 mod mock;

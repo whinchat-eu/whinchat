@@ -2504,3 +2504,55 @@ async fn a_call_that_rings_is_a_hint_and_the_call_api_is_never_used() {
         .is_err()
     );
 }
+
+/// The fault table of `docs/backend-contract.md` ("Faults") as far as it applies to TDLib, which
+/// carries the connection itself (no HTTP, no certificate of ours): its errors, a hung TDLib
+/// and a lost network. Each call ends in time with the right kind; a send is never repeated.
+#[tokio::test]
+async fn the_fault_table_holds_as_far_as_tdlib_reaches() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    for (code, text, want) in [
+        (401, "AUTH_KEY_UNREGISTERED", ErrorKind::SessionExpired),
+        (401, "SESSION_REVOKED", ErrorKind::SessionExpired),
+        (403, "CHAT_WRITE_FORBIDDEN", ErrorKind::PermissionDenied),
+        (
+            429,
+            "Too Many Requests: retry after 999999",
+            ErrorKind::RateLimited,
+        ),
+        (420, "FLOOD_WAIT_999999", ErrorKind::RateLimited),
+        (500, "Internal Server Error", ErrorKind::Network),
+        (502, "Bad Gateway", ErrorKind::Network),
+    ] {
+        rig.fake.world().knobs.fail.clear();
+        rig.fake
+            .world()
+            .knobs
+            .fail
+            .insert("getChatHistory".into(), (code, text));
+        let started = std::time::Instant::now();
+        let e = b.messages(&acc, &conv, 10).await.unwrap_err();
+        assert_eq!(e.kind(), want, "{code} {text}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{code}: in time"
+        );
+        let before = rig.fake.requests_of("sendMessage").len();
+        rig.fake
+            .world()
+            .knobs
+            .fail
+            .insert("sendMessage".into(), (code, text));
+        let e = b.send_message(&acc, &conv, "x").await.unwrap_err();
+        assert_eq!(e.kind(), want, "send: {code} {text}");
+        assert_eq!(
+            rig.fake.requests_of("sendMessage").len() - before,
+            1,
+            "{code}: sent once"
+        );
+    }
+    rig.fake.world().knobs.fail.clear();
+    b.messages(&acc, &conv, 10).await.unwrap();
+}

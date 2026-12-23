@@ -282,6 +282,13 @@ pub(crate) fn map_error(e: &anyhow::Error) -> Error {
         ErrorKind::InvalidInput
     } else if e
         .chain()
+        .any(<dyn std::error::Error + 'static>::is::<serde_json::Error>)
+    {
+        // An answer that arrived but is not what the service sends (reqwest wraps the parse
+        // error of `json()`): not the connection's fault, trying again does not change it.
+        ErrorKind::Service
+    } else if e
+        .chain()
         .any(<dyn std::error::Error + 'static>::is::<reqwest::Error>)
     {
         ErrorKind::Network
