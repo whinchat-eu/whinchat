@@ -35,8 +35,8 @@ pub mod flags {
     pub const WITH_VIDEO: i64 = 4;
 }
 
-/// The longest session id read (Nextcloud's are 512 characters).
-pub const MAX_SESSION_ID: usize = 1024;
+/// The longest session id read: what a call event may carry as the id of a participant.
+pub const MAX_SESSION_ID: usize = whinchat_protocol::calls::MAX_CALL_TEXT;
 /// The most items read from one pull answer.
 pub const MAX_PULLED: usize = 256;
 /// The most participants read from one list.
