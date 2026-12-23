@@ -333,6 +333,10 @@ impl Inner {
         // Unreadable stays visible until the person starts again; a failed write is memory only.
         if self.status != Status::Unreadable {
             self.status = self.store.save(&plain);
+            // A loss found only now counts as on, as at the start: the bar offers "start again".
+            if self.status == Status::Unreadable {
+                self.enabled = true;
+            }
         }
     }
 }
@@ -706,7 +710,11 @@ impl Mls {
     ) -> Result<String, &'static str> {
         let out = {
             let mut g = self.lock();
-            if !g.on() {
+            // Ending stays possible while off (also by the policy): a session refuses every
+            // send, and ending it is the way back to plain text.
+            let ending =
+                value == "s:own-end" && g.convs.get(conv).is_some_and(|c| c.s.phase().protects());
+            if !g.on() && !ending {
                 return Err("error-mls-off");
             }
             let id = g.identity().map(|i| Identity::from_bytes(&i.to_bytes()));
@@ -931,6 +939,10 @@ impl Mls {
         g.convs.clear();
         g.identity = None;
         g.enabled = false;
+        // Nothing of a lost state is left to protect: a new profile, as at a first start.
+        if g.status == Status::Unreadable {
+            g.status = Status::Stored;
+        }
     }
 
     /// Demo only: an active session with a second, in-process client, and two messages from

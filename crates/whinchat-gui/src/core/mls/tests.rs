@@ -640,3 +640,81 @@ impl Mls {
         Some(out)
     }
 }
+
+/// The file was gone while the keyring did not answer at the start: that looks like a profile
+/// that never used the feature. When the keyring answers at the first write and knows of a file,
+/// the state is lost: that write does not turn it into a fresh one, and the next start still
+/// shows it.
+#[test]
+fn a_lost_state_the_keyring_tells_of_only_later_never_turns_fresh() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    {
+        let (a, b) = (mls(Some(path.clone()), Some(keys.clone())), mls(None, None));
+        b.row(CONV, &a.start(CONV).unwrap(), false);
+        a.row(CONV, &b.accept(CONV).unwrap(), false);
+        assert_eq!(a.plan(CONV), Plan::Encrypt);
+    }
+    std::fs::remove_file(&path).unwrap();
+    keys.down.store(true, Ordering::SeqCst);
+    let open = || {
+        Mls::new(
+            Some(path.clone()),
+            Some(keys.clone() as Arc<dyn KeyStore>),
+            Arc::new(|| {}),
+        )
+    };
+    let a = open();
+    keys.down.store(false, Ordering::SeqCst);
+    a.set_enabled(true);
+    assert_eq!(a.status(), Status::Unreadable);
+    assert!(!path.exists());
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    drop(a);
+    let a = open();
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+}
+
+/// "Delete all local data" removes the lost state with everything else: the profile is new
+/// afterwards, and its chats are not held up by a state that is gone for good.
+#[test]
+fn deleting_all_data_ends_the_block_of_a_lost_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    drop(mls(Some(path.clone()), Some(keys.clone())));
+    std::fs::write(
+        &path,
+        b"WCMLS001damaged-damaged-damaged-damaged-damaged-dam",
+    )
+    .unwrap();
+    let a = Mls::new(Some(path), Some(keys as Arc<dyn KeyStore>), Arc::new(|| {}));
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    a.destroy();
+    assert_ne!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+/// A session in a conversation whose feature is off (by the person, or by the policy, where the
+/// switch cannot be turned on again) refuses every send; ending it is the way out.
+#[test]
+fn a_session_that_is_switched_off_can_still_be_ended() {
+    for rule in [Rule::Free, Rule::Forbidden] {
+        let (a, b) = pair();
+        if rule == Rule::Free {
+            a.set_enabled(false);
+        } else {
+            a.set_rule(rule);
+        }
+        assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-off"));
+        // Starting or accepting stays refused while it is off.
+        assert_eq!(a.start("talk:a1|c2"), Err("error-mls-off"));
+        let end = a.end(CONV).unwrap();
+        assert_eq!(a.plan(CONV), Plan::Plain);
+        b.row(CONV, &end, false);
+        assert_ne!(b.plan(CONV), Plan::Plain);
+    }
+}
