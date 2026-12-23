@@ -46,7 +46,8 @@ Mark a conversation (or a message of it) that you want to answer later:
 - a marked conversation shows a clock in the list (filled when it is due), and a bar above
   the messages with "Snooze" and "Done";
 - the list (rail button with the number of due marks, or the palette) is sorted by due time:
-  open, jump to the message, snooze, done;
+  open, jump to the message, snooze, done. Tab and Shift+Tab go through all rows in order and
+  scroll the row with the focus into sight;
 - the mark goes away when you send a message in that conversation or press "Done". A message
   you send from another device does not clear it (the core does not see it).
 

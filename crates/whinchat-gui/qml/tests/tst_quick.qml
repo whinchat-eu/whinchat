@@ -116,6 +116,45 @@ Item {
             tryVerify(() => !laterBar.visible)
             compare(laterView.items.length, 0)
         }
+        // P12: only the rows in sight were built, so Tab skipped the others or put the focus on a
+        // button out of sight.
+        function test_tab_goes_through_every_row_and_keeps_the_button_in_sight() {
+            for (let i = 0; i < 8; i++)
+                Quick.laterSet("corp:alpha", "c" + i, "", "1h", 0)
+            laterView.open()
+            tryVerify(() => laterView.opened)
+            const v = laterView.list
+            tryVerify(() => v.count === 8 && v.height > 0)
+            verify(v.contentHeight > v.height + 1, "the list must scroll for this test")
+            // The row of the focused button; it must be in sight.
+            const step = (key, i) => {
+                keyClick(key)
+                const f = Window.activeFocusItem
+                let p = f
+                while (p && p.modelData === undefined)
+                    p = p.parent
+                if (!p)
+                    return ""
+                const y = f.mapToItem(v, 0, 0).y
+                verify(y >= -1 && y + f.height <= v.height + 1,
+                    "focused button out of sight at step " + i + ": " + y + " in " + v.height)
+                return p.modelData.convId
+            }
+            const seen = []
+            for (let i = 0; i < 25; i++) {
+                const c = step(Qt.Key_Tab, i)
+                if (c !== "" && seen[seen.length - 1] !== c)
+                    seen.push(c)
+            }
+            compare(seen, laterView.items.map(it => it.convId), "every row, in order")
+            const back = []
+            for (let i = 0; i < 25; i++) {
+                const c = step(Qt.Key_Backtab, i)
+                if (c !== "" && back[back.length - 1] !== c)
+                    back.push(c)
+            }
+            compare(back.slice(0, 8), seen.slice().reverse(), "Shift+Tab goes back up, row by row")
+        }
         function test_a_mark_that_is_due_counts() {
             Quick.laterSet("corp:alpha", "c1", "", "custom", Date.now() + 100)
             wait(150)
