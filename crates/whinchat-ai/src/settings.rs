@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 use crate::registry::language_code;
 
-/// The most bytes of the file that are read.
-pub const MAX_FILE_BYTES: usize = 64 * 1024;
+/// The most bytes of the file that are read. The other limits allow a file of about 507 KiB
+/// (500 keys of 512 escaped bytes), and a file that is saved must read back: a larger one would
+/// lose every setting.
+pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 /// The most conversations with "translate incoming messages" on.
 pub const MAX_AUTO: usize = 500;
 const MAX_KEY: usize = 512;
@@ -47,10 +49,12 @@ pub fn parse(bytes: &[u8]) -> Settings {
         return Settings::default();
     };
     let flag = |o: &Value, k: &str| o.get(k).and_then(Value::as_bool) == Some(true);
+    // The limits count characters: the interface cuts what it saves at characters, and what it
+    // saves must read back.
     let text = |o: &Value, k: &str, max: usize| {
         o.get(k)
             .and_then(Value::as_str)
-            .filter(|s| s.len() <= max && !s.chars().any(char::is_control))
+            .filter(|s| s.chars().count() <= max && !s.chars().any(char::is_control))
             .map_or_default(str::to_string)
     };
     let (tr, su) = (v.get("translation"), v.get("summary"));
@@ -70,7 +74,7 @@ pub fn parse(bytes: &[u8]) -> Settings {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|k| k.len() <= MAX_KEY && k.contains('|') && !k.chars().any(char::is_control))
+            .filter(|k| auto_key(k))
             .take(MAX_AUTO)
             .map(str::to_string)
             .collect(),
@@ -80,6 +84,12 @@ pub fn parse(bytes: &[u8]) -> Settings {
         summary_model: text(su, "model", MAX_MODEL),
         summary_token_set: flag(su, "tokenSet"),
     }
+}
+
+/// Whether `key` may be in the list of auto-translated conversations. The interface asks before
+/// it saves one: a key that `parse` drops would be lost at the next start.
+pub fn auto_key(key: &str) -> bool {
+    key.len() <= MAX_KEY && key.contains('|') && !key.chars().any(char::is_control)
 }
 
 impl Settings {
@@ -153,5 +163,50 @@ mod tests {
                 .join(",")
         );
         assert_eq!(parse(many.as_bytes()).auto.len(), MAX_AUTO);
+    }
+
+    #[test]
+    fn names_with_umlauts_at_the_limit_read_back() {
+        // The interface keeps up to 128 and 512 characters; with umlauts that is more bytes.
+        let s = Settings {
+            summary_url: format!("http://{}", "\u{fc}".repeat(MAX_URL - 7)),
+            summary_model: "\u{e4}".repeat(MAX_MODEL),
+            ..Settings::default()
+        };
+        assert!(s.summary_url.len() > MAX_URL && s.summary_model.len() > MAX_MODEL);
+        assert_eq!(parse(s.to_json().as_bytes()), s);
+        let over = Settings {
+            summary_model: "\u{e4}".repeat(MAX_MODEL + 1),
+            ..Settings::default()
+        };
+        assert_eq!(parse(over.to_json().as_bytes()).summary_model, "");
+    }
+
+    #[test]
+    fn the_largest_file_the_limits_allow_reads_back() {
+        // Every field at its limit in the characters that take the most room in the file: keys of
+        // `"` and `\` (two bytes each once escaped), texts of four-byte characters.
+        let s = Settings {
+            translation_enabled: true,
+            target: "zzz-Zzzz".into(),
+            auto: (0..MAX_AUTO)
+                .map(|i| {
+                    let bits: String = (0..9)
+                        .map(|b| if i >> b & 1 == 1 { '\\' } else { '"' })
+                        .collect();
+                    format!("|{bits}{}", "\"".repeat(MAX_KEY - 10))
+                })
+                .collect(),
+            summary_enabled: true,
+            summary_url: "\u{1f600}".repeat(MAX_URL),
+            summary_allow_lan: true,
+            summary_model: "\u{1f600}".repeat(MAX_MODEL),
+            summary_token_set: true,
+        };
+        assert_eq!(s.auto.len(), MAX_AUTO);
+        assert!(s.auto.iter().all(|k| k.len() == MAX_KEY && auto_key(k)));
+        let file = s.to_json();
+        assert!(file.len() <= MAX_FILE_BYTES, "{}", file.len());
+        assert_eq!(parse(file.as_bytes()), s);
     }
 }

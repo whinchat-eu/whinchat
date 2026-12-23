@@ -11,12 +11,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use whinchat_sandbox::SandboxReport;
 
-/// The largest request frame.
-pub const MAX_REQUEST_BYTES: usize = 96 * 1024;
+/// The largest request frame. JSON writes a byte of text as up to 6 (`\u0001`), so the frame
+/// holds the longest text of the worst kind and the fields around it.
+pub const MAX_REQUEST_BYTES: usize = MAX_TEXT_BYTES * 6 + 1024;
 /// The most bytes of text in one request.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
-/// The largest answer frame (the translation of 64 KiB can be longer than the text).
-pub const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// The largest answer frame. A translation may be 4 times as long as the text, and the only
+/// control characters the interface takes in it (line breaks, tabs) are 2 bytes in JSON, as
+/// `"` and `\` are.
+pub const MAX_RESPONSE_BYTES: usize = MAX_TEXT_BYTES * 4 * 2 + 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -229,6 +232,36 @@ mod tests {
             Err(FrameError::Incomplete)
         );
         assert!(encode(&req, 10).is_err());
+    }
+
+    #[test]
+    fn the_longest_text_of_the_worst_kind_fits_a_frame() {
+        // JSON writes `"` as 2 bytes and U+0001 as 6.
+        for text in ["\"".repeat(MAX_TEXT_BYTES), "\u{1}".repeat(MAX_TEXT_BYTES)] {
+            let req = Request::Translate {
+                id: u64::MAX,
+                model: "m".repeat(64),
+                text,
+            };
+            let bytes = encode(&req, MAX_REQUEST_BYTES).unwrap();
+            assert_eq!(decode::<Request>(&bytes, MAX_REQUEST_BYTES).unwrap().0, req);
+            assert_eq!(
+                read_frame::<Request, _>(&mut &bytes[..], MAX_REQUEST_BYTES).unwrap(),
+                Some(req)
+            );
+        }
+        // The longest translation the interface takes, of the worst kind it takes.
+        for text in [
+            "\"".repeat(MAX_TEXT_BYTES * 4),
+            "\r".repeat(MAX_TEXT_BYTES * 4),
+        ] {
+            let resp = Response::Translated { id: u64::MAX, text };
+            let bytes = encode(&resp, MAX_RESPONSE_BYTES).unwrap();
+            assert_eq!(
+                decode::<Response>(&bytes, MAX_RESPONSE_BYTES).unwrap().0,
+                resp
+            );
+        }
     }
 
     #[test]

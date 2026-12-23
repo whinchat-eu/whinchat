@@ -616,7 +616,11 @@ impl Inner {
                 let key = conv_key(&account, &conversation);
                 {
                     let mut st = lock(&self.ai.settings);
-                    if on && st.translation_enabled && st.auto.len() < settings::MAX_AUTO {
+                    if on
+                        && st.translation_enabled
+                        && st.auto.len() < settings::MAX_AUTO
+                        && settings::auto_key(&key)
+                    {
                         st.auto.insert(key);
                     } else if !on {
                         st.auto.remove(&key);
@@ -658,7 +662,14 @@ impl Inner {
             } => {
                 {
                     let mut st = lock(&self.ai.settings);
-                    st.summary_url = url.trim().chars().take(512).collect();
+                    // Like the model name: the file reader drops an address with a control
+                    // character, so a pasted tab would lose the address at the next start.
+                    st.summary_url = url
+                        .trim()
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(512)
+                        .collect();
                     st.summary_allow_lan = allow_lan;
                     st.summary_model = model
                         .trim()

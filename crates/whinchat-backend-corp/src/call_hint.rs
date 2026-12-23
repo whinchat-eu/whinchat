@@ -18,6 +18,7 @@
 //! bounded, and a push that does not name a chat says nothing.
 
 use serde_json::Value;
+use whinchat_protocol::calls::MAX_CALL_TEXT;
 use whinchat_protocol::{CallKind, CallNotice, ConversationId, NoticeKind};
 
 use crate::event_hub::{chat_events, event_conversation_id};
@@ -74,7 +75,10 @@ fn notice_of(ev: &Value, me: Option<&str>) -> Option<CallNotice> {
         return None;
     }
     let conversation = event_conversation_id(ev)?;
-    if !(conversation.starts_with("19:") || conversation.starts_with("8:")) {
+    // The interface takes a longer id as a broken frame (`CallNotice::is_sane`).
+    if !(conversation.starts_with("19:") || conversation.starts_with("8:"))
+        || conversation.len() > MAX_CALL_TEXT
+    {
         return None;
     }
     let from = r
@@ -267,5 +271,16 @@ mod tests {
             Some(ME),
         );
         assert_eq!(fine[0].conversation.0, "19:b@thread.v2");
+    }
+
+    #[test]
+    fn a_chat_id_the_interface_would_refuse_says_nothing() {
+        let started = "<partlist alt=\"\"></partlist>";
+        let link = |id: &str| json!({"conversationLink": format!("https://x/conversations/{id}")});
+        let long = format!("19:{}@thread.v2", "a".repeat(MAX_CALL_TEXT));
+        assert!(notices(&push(started, "8:orgid:ann", link(&long)), Some(ME)).is_empty());
+        let edge = format!("19:{}", "a".repeat(MAX_CALL_TEXT - 3));
+        let n = notices(&push(started, "8:orgid:ann", link(&edge)), Some(ME));
+        assert!(n.len() == 1 && n[0].is_sane());
     }
 }

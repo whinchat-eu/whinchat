@@ -96,6 +96,11 @@ pub fn check_url(raw: &[u8], allowed_hosts: &[String]) -> Result<Url, i32> {
         return Err(ERR_URL);
     }
     url.set_host(Some(&host)).map_err(|_| ERR_URL)?;
+    // Percent-encoding and punycode make the normal form longer: it must fit the limit too, or
+    // the interface refuses the URL that is passed on and the plugin hears of a failed request.
+    if url.as_str().len() > MAX_URL_BYTES {
+        return Err(ERR_URL);
+    }
     Ok(url)
 }
 
@@ -151,5 +156,16 @@ mod tests {
         assert_eq!(check_url(&[0xff, 0xfe], &hosts()), Err(ERR_URL));
         let long = format!("https://gifs.example.invalid/{}", "a".repeat(MAX_URL_BYTES));
         assert_eq!(check_url(long.as_bytes(), &hosts()), Err(ERR_URL));
+    }
+
+    #[test]
+    fn the_normal_form_fits_the_limit_too() {
+        // 2029 bytes as written, 6029 percent-encoded: the interface would refuse that URL.
+        let wide = format!("https://gifs.example.invalid/{}", "é".repeat(1000));
+        assert!(wide.len() <= MAX_URL_BYTES);
+        assert_eq!(check_url(wide.as_bytes(), &hosts()), Err(ERR_URL));
+        let ok = format!("https://gifs.example.invalid/{}", "é".repeat(100));
+        let u = check_url(ok.as_bytes(), &hosts()).unwrap();
+        assert_eq!(check_url(u.as_str().as_bytes(), &hosts()), Ok(u));
     }
 }
