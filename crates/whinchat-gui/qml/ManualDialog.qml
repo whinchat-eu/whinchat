@@ -80,7 +80,6 @@ Popup {
         const it = blocks.itemAt(hitBlock)
         if (!it)
             return
-        column.forceLayout()
         const y = it.mapToItem(column, 0, 0).y
         flick.contentY = Math.max(0, Math.min(y - Theme.s3, flick.contentHeight - flick.height))
     }
