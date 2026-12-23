@@ -118,6 +118,19 @@ Item {
                 return t !== null && t.visible
             }, 2000)
         }
+        function test_a_failed_server_search_is_an_error_with_a_retry() {
+            results.visible = true
+            results.query = "room"
+            App.convSearchJson = JSON.stringify({ query: "room", running: false, server: true, asked: true,
+                                                  narrow: false, failed: ["Demo Alpha"], hits: [] })
+            tryVerify(() => {
+                const t = find(results, c => c.text === "The search failed on Demo Alpha. Check the connection and search again.")
+                return t !== null && t.visible
+            }, 2000)
+            verify(!find(results, c => c.text === "The servers found no other conversations with this name."))
+            const button = find(results, c => c.objectName === "searchServerButton")
+            verify(button && button.visible, "the person can search again")
+        }
         function test_with_more_hits_than_given_the_person_types_more() {
             results.visible = true
             results.query = "room"

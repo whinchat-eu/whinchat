@@ -74,6 +74,8 @@ mod contract_tests;
 #[cfg(test)]
 mod events_tests;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]
 mod mock;

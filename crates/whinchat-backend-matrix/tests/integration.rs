@@ -1926,3 +1926,74 @@ async fn the_backend_keeps_the_contract() {
     })
     .await;
 }
+
+/// The fault table of `docs/backend-contract.md` ("Faults") against Synapse: a fault proxy
+/// between the backend and the instance, which the backend signs in through. The table is for a
+/// read (the history of a room); a send is checked once (a fault ends it, it is not repeated).
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn the_fault_table_holds_for_reading_a_room() {
+    use whinchat_tls::test_faults::{Fault, FaultProxy, table};
+    let i = instance!();
+    let upstream: std::net::SocketAddr = {
+        let u = url::Url::parse(&i.url).unwrap();
+        format!("127.0.0.1:{}", u.port().unwrap()).parse().unwrap()
+    };
+    let ca = whinchat_tls::pem_to_der(&i.ca).unwrap();
+    let proxy = FaultProxy::https_to_https(upstream, &ca);
+    let b = backend(
+        "it-faults",
+        &proxy.url(),
+        SecurityPolicy::default(),
+        Some(proxy.root_pem().as_bytes()),
+        Some(scratch("faults")),
+    )
+    .unwrap();
+    let (user, pw, _) = &i.users["alice"];
+    let me = b
+        .sign_in_with_password(user, pw, AccountKind::Personal)
+        .await
+        .unwrap()
+        .id;
+    let g = room(&b, &me, "Demo Group").await;
+    let kind = |r: whinchat_protocol::Result<Vec<whinchat_protocol::Message>>| {
+        r.map(|_| ()).map_err(|e| format!("{:?}", e.kind()))
+    };
+    kind(b.messages(&me, &g, 5).await).expect("the history without a fault");
+    let body = |code: u16| {
+        let errcode = match code {
+            401 => "M_UNKNOWN_TOKEN",
+            403 => "M_FORBIDDEN",
+            429 => "M_LIMIT_EXCEEDED",
+            _ => "M_UNKNOWN",
+        };
+        format!(r#"{{"errcode":"{errcode}","error":"fault"}}"#)
+    };
+    // A send under a server error is not repeated by the backend.
+    let pattern = "/send/";
+    let before = proxy.hits(pattern);
+    proxy.inject(pattern, Fault::status(502), usize::MAX);
+    let r = b.send_message(&me, &g, &unique("fault")).await;
+    proxy.clear();
+    eprintln!(
+        "matrix send under 502: {:?}, {} tries",
+        r.as_ref().map_err(whinchat_protocol::Error::kind),
+        proxy.hits(pattern) - before
+    );
+    // The refused token last: the session may be over after it.
+    let mut cases = table(body, Duration::from_secs(30));
+    cases.sort_by_key(|c| c.name.starts_with("token expired"));
+    let mut failed = Vec::new();
+    for case in &cases {
+        let o = proxy
+            .run(case, "/messages", || async {
+                kind(b.messages(&me, &g, 5).await)
+            })
+            .await;
+        eprintln!("matrix {o}");
+        if !o.pass {
+            failed.push(o.to_string());
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

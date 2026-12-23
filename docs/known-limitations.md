@@ -42,8 +42,7 @@ in the same change.
 - **Large accounts.** The list is paged, but Teams, Talk, Matrix and Mattermost have no page API
   for it: the backend reads the whole list once and hands out pages from it (kept for 120
   seconds). Matrix reads at most 5,000 rooms. The title search asks the service only on Telegram;
-  elsewhere it searches the list the backend has read. A failed search on the server looks like
-  one without hits. Setting or clearing the list filter at 5,000 rows takes 90 to 140 ms.
+  elsewhere it searches the list the backend has read. Setting or clearing the list filter at 5,000 rows takes 90 to 140 ms.
 
 ## Calls
 

@@ -497,6 +497,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gone: no backend sends typing notices.
 - A shared test suite (`whinchat_protocol::contract`) runs the same checks against every
   backend's mock: sending, editing, deleting, reading, files and switched-off features.
+- The title search on the servers says when an account's search failed and offers to search
+  again; before, a failure looked like "no other conversations with this name".
+- Matrix: rooms with the same last activity are listed in the order of their room id, so the
+  list and its pages agree.
+- An account whose service refused the session (its event stream ended) only looked offline;
+  the window now says that the sign-in expired and how to sign in again.
+- Teams: an answer that is not valid JSON was a network error ("check your connection"); it is a
+  service error now.
+- The hint for a network error also names the server address and the certificate authorities
+  under Settings > Network (a certificate the account does not trust is told as a network error).
+- Matrix: a request that met a server error or a rate limit was repeated for up to a quarter of
+  an hour (or as long as the server asked), so a send or a page of history could hang that long;
+  it is now sent once, like on the other services, and fails with a clear error.
+- Matrix: a gateway that cannot reach the homeserver (502, 503, 504) is told as a network error,
+  not as an error of the service.
+- Group calls: a voice whose packets arrived late was played later than its time, with gaps
+  of silence; the mixer now drops what such a voice owes, so it stays in time.
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.

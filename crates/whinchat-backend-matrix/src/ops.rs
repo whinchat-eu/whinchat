@@ -298,8 +298,7 @@ impl Inner {
                 .collect::<Vec<_>>()
                 .await;
         let mut list: Vec<Conversation> = list;
-        // Newest first; rooms without any message last.
-        list.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        newest_first(&mut list);
         list.truncate(limit);
         self.record("messages", DataCategory::Contacts, 0, 0);
         Ok(list)
@@ -1176,10 +1175,48 @@ async fn bootstrap_cross_signing(client: &Client, user_id: &str, password: &str)
     }
 }
 
+/// Newest first, rooms without any message last. The listing comes out of
+/// `buffer_unordered`, so equal times are ordered by the room id: the list and its pages agree.
+fn newest_first(list: &mut [Conversation]) {
+    list.sort_by(|a, b| {
+        b.last_activity_ms
+            .cmp(&a.last_activity_ms)
+            .then_with(|| a.id.0.cmp(&b.id.0))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use whinchat_protocol::{AccountId, Mention};
+
+    #[test]
+    fn equal_activity_is_ordered_by_room_id() {
+        let room = |id: &str, t: Option<i64>| Conversation {
+            id: ConversationId(id.into()),
+            title: String::new(),
+            kind: whinchat_protocol::ConversationKind::Group,
+            last_activity_ms: t,
+            preview: None,
+            muted: false,
+            unread: 0,
+        };
+        let a = vec![
+            room("!b:x", Some(5)),
+            room("!a:x", Some(5)),
+            room("!n:x", None),
+            room("!m:x", None),
+            room("!c:x", Some(9)),
+        ];
+        let mut b = a.clone();
+        b.reverse();
+        let mut a = a;
+        newest_first(&mut a);
+        newest_first(&mut b);
+        let ids = |l: &[Conversation]| l.iter().map(|c| c.id.0.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&a), ["!c:x", "!a:x", "!b:x", "!m:x", "!n:x"]);
+        assert_eq!(ids(&a), ids(&b));
+    }
 
     #[test]
     fn only_text_events_are_edited() {

@@ -23,7 +23,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem
 
 [features]
 # A local rustls server with its own certificate authority; tests only, never in a release.
-test-server = ["dep:rcgen"]
+test-server = ["dep:rcgen", "tokio/time"]
 
 [lints]
 workspace = true

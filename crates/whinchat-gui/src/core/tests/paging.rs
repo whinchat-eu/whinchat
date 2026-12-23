@@ -109,6 +109,26 @@ fn the_title_search_merges_what_the_services_found() {
     assert_eq!(s.conv_search_json(), "");
 }
 
+#[test]
+fn a_failed_service_search_is_not_shown_as_no_hits() {
+    let mut s = state();
+    let k = add(&mut s, "p1", "Demo Alpha");
+    s.set_conversations(&k, vec![conv("a", "Chess", Some(5))]);
+    s.begin_conv_search("garden", std::slice::from_ref(&k));
+    // An error for an older query is dropped like its answer.
+    s.conv_search_failed(&k, "other");
+    let j: serde_json::Value = serde_json::from_str(&s.conv_search_json()).unwrap();
+    assert_eq!(j["running"], true);
+    s.conv_search_failed(&k, "garden");
+    let j: serde_json::Value = serde_json::from_str(&s.conv_search_json()).unwrap();
+    assert_eq!(j["running"], false);
+    assert_eq!(j["failed"], serde_json::json!(["Demo Alpha"]));
+    // A new search starts without the old failure.
+    s.begin_conv_search("garden", std::slice::from_ref(&k));
+    let j: serde_json::Value = serde_json::from_str(&s.conv_search_json()).unwrap();
+    assert_eq!(j["failed"], serde_json::json!([]));
+}
+
 fn many(n: usize) -> Vec<Conversation> {
     (0..n)
         .map(|i| {
@@ -258,4 +278,22 @@ async fn the_server_search_finds_what_is_not_loaded_and_only_on_demand() {
     h.send(Command::ClearSearch);
     h.until("cleared again", |s| s.conv_search_json.is_empty())
         .await;
+}
+
+#[tokio::test]
+async fn a_failed_server_search_says_so() {
+    let factory = paging_factory(true);
+    let h = start("conv-search-fail", &factory);
+    h.ready(&["p1"]).await;
+    until_ok("first page", || h.core.conversation_rows().len() == 50).await;
+    *factory.fake("p1").search_error.lock().unwrap() = Some(ErrorKind::Network);
+    h.send(Command::SearchConversationsOnServer("room 110".into()));
+    let s = h
+        .until("failed", |s| {
+            serde_json::from_str::<serde_json::Value>(&s.conv_search_json)
+                .is_ok_and(|j| j["running"] == false && j["asked"] == true)
+        })
+        .await;
+    let j: serde_json::Value = serde_json::from_str(&s.conv_search_json).unwrap();
+    assert_eq!(j["failed"].as_array().map(Vec::len), Some(1), "{j}");
 }

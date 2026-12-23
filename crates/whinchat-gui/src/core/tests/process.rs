@@ -649,3 +649,283 @@ async fn a_browser_sign_in_relays_the_prompt_and_the_address_through_the_wire() 
     .await;
     assert_eq!(p.core.snapshot().sign_in_state, "done");
 }
+
+// ---- isolation: one account's process hangs or dies, the other account and the interface go on
+
+/// Two accounts of the backend `fake` (on two servers), each in its own `ipc-fake-host`
+/// process.
+struct Pair {
+    core: Arc<Core>,
+    factory: Arc<ProcessBackendFactory>,
+    dir: crate::core::settings::TempDir,
+}
+
+impl Pair {
+    fn start(name: &str, config: SupervisorConfig) -> Self {
+        let dir = temp_dir(name);
+        let factory = Arc::new(
+            ProcessBackendFactory::new("fake", fake_host())
+                .with_config(config)
+                .with_env("FAKE_LIST_SIZE", "60"),
+        );
+        let core = Core::start(
+            &tokio::runtime::Handle::current(),
+            CoreConfig {
+                factories: vec![factory.clone() as Arc<dyn BackendFactory>],
+                controls: vec![("fake".into(), factory.clone() as Control)],
+                paths: LocalPaths::beside(dir.join("gui.json"), Vec::new()),
+                language_override: Some("en".into()),
+                ..CoreConfig::default()
+            },
+            Arc::new(|| {}),
+        );
+        Self { core, factory, dir }
+    }
+
+    fn row(&self, key: &str) -> Option<crate::core::rows::AccountRow> {
+        self.core
+            .accounts_rows()
+            .into_iter()
+            .find(|r| r.account_id == key)
+    }
+
+    /// Signs in on `server` and waits until the new account is connected with its list.
+    async fn sign_in(&self, server: &str) -> String {
+        let known: Vec<String> = self
+            .core
+            .accounts_rows()
+            .into_iter()
+            .map(|r| r.account_id)
+            .collect();
+        self.core.dispatch(Command::BeginSignIn {
+            backend: "fake".into(),
+            kind: AccountKind::Personal,
+            browser: false,
+            server: server.into(),
+        });
+        let new = || {
+            self.core
+                .accounts_rows()
+                .into_iter()
+                .find(|r| !known.contains(&r.account_id))
+        };
+        until_ok("the account", || {
+            new().is_some_and(|r| r.state == "connected" && r.process_state == "running")
+        })
+        .await;
+        let key = new().unwrap().account_id;
+        until_ok("its conversations", || {
+            self.core
+                .conversation_rows()
+                .iter()
+                .any(|c| c.account_id == key)
+        })
+        .await;
+        key
+    }
+
+    fn pid(&self, key: &str) -> Option<u32> {
+        self.factory.process_id(key.strip_prefix("fake:").unwrap())
+    }
+
+    /// The account's message `text` in the open conversation, once it is neither pending
+    /// nor failed.
+    fn sent(&self, text: &str) -> bool {
+        self.core
+            .message_rows()
+            .iter()
+            .any(|m| m.text == text && !m.pending && !m.failed)
+    }
+
+    /// Requests of every kind to account `a` (sending, history, older history, presence, the
+    /// people search, a reaction, the server's title search), which its process will not answer.
+    fn ask_everything(&self, a: &str) {
+        let c = |conversation: &str| conversation.to_string();
+        let cmds = [
+            send_cmd(a, "c1", "to the stuck one"),
+            Command::Select {
+                account: a.into(),
+                conversation: c("c2"),
+            },
+            Command::LoadOlder {
+                account: a.into(),
+                conversation: c("c2"),
+            },
+            Command::SetPresence {
+                account: a.into(),
+                name: Some("busy".into()),
+            },
+            Command::Message(crate::core::MessageCommand::SearchPeople {
+                account: a.into(),
+                query: "demo".into(),
+            }),
+            Command::Message(crate::core::MessageCommand::React {
+                account: a.into(),
+                conversation: c("c1"),
+                message: "m1".into(),
+                emoji: "👍".into(),
+                add: true,
+            }),
+            Command::SearchConversationsOnServer("conv 5".into()),
+        ];
+        for cmd in cmds {
+            self.core.dispatch(cmd);
+        }
+    }
+
+    /// The other account `b` works as usual while `a` is stuck: its history opens, a message
+    /// goes out. Returns the longest time one step took and the longest time the interface
+    /// waited for a snapshot meanwhile.
+    async fn other_account_works(&self, b: &str, round: usize) -> (Duration, Duration) {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let core = self.core.clone();
+        let stop2 = stop.clone();
+        // The interface's side: it reads a snapshot every few milliseconds.
+        let ui = tokio::task::spawn_blocking(move || {
+            let mut worst = Duration::ZERO;
+            while !stop2.load(std::sync::atomic::Ordering::Relaxed) {
+                let t = std::time::Instant::now();
+                let _ = core.snapshot();
+                let _ = core.conversation_rows();
+                worst = worst.max(t.elapsed());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            worst
+        });
+        let mut step = Duration::ZERO;
+        for i in 0..3 {
+            let conv = format!("c{}", 3 + i);
+            let t = std::time::Instant::now();
+            self.core.dispatch(Command::Select {
+                account: b.into(),
+                conversation: conv.clone(),
+            });
+            until_ok("the other history", || {
+                let s = self.core.snapshot();
+                s.current_account_id == b
+                    && s.current_conv_id == conv
+                    && !self.core.message_rows().is_empty()
+            })
+            .await;
+            let text = format!("from the other account {round}.{i}");
+            self.core.dispatch(send_cmd(b, &conv, &text));
+            until_ok("the other message is sent", || self.sent(&text)).await;
+            step = step.max(t.elapsed());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        (step, ui.await.unwrap())
+    }
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn signal(pid: u32, sig: libc::c_int) {
+    // SAFETY: a plain kill(2) on the child process this test started.
+    let r = unsafe { libc::kill(i32::try_from(pid).unwrap(), sig) };
+    assert_eq!(r, 0, "kill {pid} {sig}");
+}
+
+/// A watchdog that takes a few seconds, so that the stuck process stays stuck while the other
+/// account is measured.
+fn slow_watchdog() -> SupervisorConfig {
+    SupervisorConfig {
+        ping_interval: Duration::from_secs(2),
+        ..fast(300, 100)
+    }
+}
+
+/// The bound for one step of the other account (select, history, send) and for one snapshot:
+/// far above what they take (milliseconds), far below the stuck process's watchdog (6 s).
+const OTHER_STEP: Duration = Duration::from_secs(2);
+const UI_WAIT: Duration = Duration::from_millis(500);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_process_slows_neither_the_other_account_nor_the_interface() {
+    let p = Pair::start("iso-stop", slow_watchdog());
+    let a = p.sign_in("a.example.invalid").await;
+    let b = p.sign_in("b.example.invalid").await;
+    let pid = p.pid(&a).expect("a running process");
+    signal(pid, libc::SIGSTOP);
+    p.ask_everything(&a);
+    let (step, ui) = p.other_account_works(&b, 0).await;
+    eprintln!("stopped process: other account step {step:?}, interface wait {ui:?}");
+    assert!(step < OTHER_STEP && ui < UI_WAIT, "{step:?} {ui:?}");
+    // The watchdog ends the stopped process; a new one takes over and works.
+    until_ok("restarted", || p.pid(&a).is_some_and(|n| n != pid)).await;
+    until_ok("running again", || {
+        p.row(&a).is_some_and(|r| r.process_state == "running")
+    })
+    .await;
+    p.core.dispatch(Command::Select {
+        account: a.clone(),
+        conversation: "c1".into(),
+    });
+    until_ok("the history after the restart", || {
+        p.core.snapshot().current_conv_id == "c1" && !p.core.message_rows().is_empty()
+    })
+    .await;
+    // The message to the stopped process failed when the watchdog ended the process; it is not
+    // sent again behind the person's back, so it is never doubled.
+    let n = p
+        .core
+        .message_rows()
+        .iter()
+        .filter(|m| m.text == "to the stuck one")
+        .count();
+    assert!(n <= 1, "{n}");
+    p.core.dispatch(send_cmd(&a, "c1", "after the restart"));
+    until_ok("sent after the restart", || p.sent("after the restart")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_killed_process_slows_neither_the_other_account_nor_the_interface() {
+    let p = Pair::start("iso-kill", fast(1500, 100));
+    let a = p.sign_in("a.example.invalid").await;
+    let b = p.sign_in("b.example.invalid").await;
+    let pid = p.pid(&a).expect("a running process");
+    signal(pid, libc::SIGKILL);
+    p.ask_everything(&a);
+    let (step, ui) = p.other_account_works(&b, 0).await;
+    eprintln!("killed process: other account step {step:?}, interface wait {ui:?}");
+    assert!(step < OTHER_STEP && ui < UI_WAIT, "{step:?} {ui:?}");
+    until_ok("running again", || {
+        p.row(&a).is_some_and(|r| r.process_state == "running")
+    })
+    .await;
+    p.core.dispatch(Command::Select {
+        account: a.clone(),
+        conversation: "c1".into(),
+    });
+    p.core.dispatch(send_cmd(&a, "c1", "after the restart"));
+    until_ok("sent after the restart", || p.sent("after the restart")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_that_never_returns_slows_neither_the_other_account_nor_the_interface() {
+    let p = Pair::start("iso-hang", fast(300, 100));
+    let a = p.sign_in("a.example.invalid").await;
+    let b = p.sign_in("b.example.invalid").await;
+    // The process answers pings but this call never returns.
+    for _ in 0..3 {
+        p.core.dispatch(send_cmd(&a, "c1", "hang"));
+    }
+    p.ask_everything(&a);
+    let (step, ui) = p.other_account_works(&b, 0).await;
+    eprintln!("hanging call: other account step {step:?}, interface wait {ui:?}");
+    assert!(step < OTHER_STEP && ui < UI_WAIT, "{step:?} {ui:?}");
+    // The account with the hanging call still does its other work.
+    p.core.dispatch(Command::Select {
+        account: a.clone(),
+        conversation: "c1".into(),
+    });
+    p.core
+        .dispatch(send_cmd(&a, "c1", "beside the hanging one"));
+    until_ok("sent beside the hanging call", || {
+        p.sent("beside the hanging one")
+    })
+    .await;
+}

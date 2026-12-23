@@ -28,6 +28,8 @@ Item {
     readonly property bool convServer: convResult ? convResult.server === true : false
     // A service had more hits than it gave: the person should type more of the name.
     readonly property bool convNarrow: convResult ? convResult.narrow === true : false
+    // The accounts whose service search failed: an error, not "no hits".
+    readonly property var convFailed: convResult && convResult.failed ? convResult.failed : []
     readonly property alias filters: filterBar
     readonly property alias hitView: view
 
@@ -195,7 +197,7 @@ Item {
             // Asks the services for the titles that are not loaded: only when the person says so.
             AppButton {
                 objectName: "searchServerButton"
-                visible: root.convServer && !root.convAsked
+                visible: root.convServer && (!root.convAsked || (!root.convRunning && root.convFailed.length > 0))
                 kind: "ghost"
                 night: true
                 glyph: "magnifying-glass"
@@ -207,6 +209,8 @@ Item {
             Txt {
                 visible: root.convAsked
                 text: root.convRunning ? App.tr("search-conversations-running", App.revision)
+                    : root.convFailed.length > 0
+                    ? App.trArgs("search-conversations-failed", JSON.stringify({ accounts: root.convFailed.join(", ") }), App.revision)
                     : root.convNarrow ? App.tr("search-conversations-narrow", App.revision)
                     : root.convHits.some(h => h.fromServer) ? ""
                     : App.tr("search-conversations-none", App.revision)

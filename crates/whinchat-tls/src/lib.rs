@@ -275,6 +275,9 @@ pub mod route;
 #[cfg(feature = "test-server")]
 pub mod test_server;
 
+#[cfg(feature = "test-server")]
+pub mod test_faults;
+
 #[cfg(test)]
 mod netconf_tests;
 #[cfg(test)]
