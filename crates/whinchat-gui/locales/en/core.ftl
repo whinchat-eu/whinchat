@@ -92,6 +92,7 @@ voice-error-input = The microphone failed.
 ## Problems: what to do next, shown under the reason (core/errinfo.rs).
 
 error-storage = Your changes could not be saved to the disk. They stay until you close Whinchat.
+error-profile-aside = A file of your profile could not be read. It was moved aside unchanged (its name now ends in .unreadable), and Whinchat uses the defaults in its place.
 error-ctx-send = Your message was not sent.
 error-ctx-sign-in = The sign-in did not work.
 error-next-generic = Try again. If it keeps happening, save a support bundle under Settings > Help and support and pass it to whoever helps you.

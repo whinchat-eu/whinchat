@@ -21,6 +21,11 @@ async fn redirects_go_only_where_the_token_may() {
     );
     server.on(
         "GET",
+        "https://teams.microsoft.com/api/tenant",
+        to("https://attacker.sharepoint.com/steal"),
+    );
+    server.on(
+        "GET",
         "https://teams.microsoft.com/api/chatsvc",
         to("https://emea.ng.msg.teams.microsoft.com/landed"),
     );
@@ -49,6 +54,15 @@ async fn redirects_go_only_where_the_token_may() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 302);
+    // Nor to a SharePoint site: any tenant's would do, and the Skype
+    // token's headers survive a change of host.
+    let r = http
+        .get("https://teams.microsoft.com/api/tenant")
+        .header("X-Skypetoken", "dummy")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 302);
     // Never to plain http either.
     let r = http
         .get("https://teams.microsoft.com/api/plain")
@@ -69,7 +83,9 @@ async fn redirects_go_only_where_the_token_may() {
         server
             .requests()
             .iter()
-            .all(|q| !q.url.starts_with("https://evil.example") && !q.url.starts_with("http://"))
+            .all(|q| !q.url.starts_with("https://evil.example")
+                && !q.url.starts_with("https://attacker.sharepoint.com")
+                && !q.url.starts_with("http://"))
     );
     // A loop is given up after ten.
     let e = http

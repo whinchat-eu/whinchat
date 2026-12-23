@@ -1,0 +1,49 @@
+{
+  "accounts": [
+    {
+      "abbr": "DP",
+      "allowUnprotected": false,
+      "area": null,
+      "backend": "corp",
+      "calendarEdit": false,
+      "calendarPairs": [],
+      "color": "#2563eb",
+      "disabledFeatures": [],
+      "id": "corp:p2",
+      "label": "Club Demo",
+      "placeholder": false,
+      "profile": "p2",
+      "readReceipts": true,
+      "server": null,
+      "syncIn": false,
+      "syncOut": false,
+      "typingIndicator": true
+    },
+    {
+      "abbr": "WD",
+      "allowUnprotected": false,
+      "area": "area-b55e3c2e",
+      "backend": "corp",
+      "calendarEdit": false,
+      "calendarPairs": [],
+      "color": "#3366cc",
+      "disabledFeatures": [],
+      "id": "corp:p1",
+      "label": "Work Demo",
+      "placeholder": false,
+      "profile": "p1",
+      "readReceipts": true,
+      "server": null,
+      "syncIn": false,
+      "syncOut": false,
+      "typingIndicator": true
+    }
+  ],
+  "areas": [
+    {
+      "id": "area-b55e3c2e",
+      "name": "Office"
+    }
+  ],
+  "version": 3
+}

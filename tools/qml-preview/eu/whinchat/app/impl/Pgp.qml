@@ -42,6 +42,7 @@ QtObject {
     function dismissNotice() { note("dismissNotice", []) }
     function lockKeys() { note("lockKeys", []) }
     function unlockKeys() { note("unlockKeys", []) }
+    function startEmptyList() { note("startEmptyList", []); view = Object.assign({}, view, { status: "stored" }) }
 
     // ---- key management (docs/keys-and-trust.md); `qr` is what qrJson answers ----
     property string qr: ""

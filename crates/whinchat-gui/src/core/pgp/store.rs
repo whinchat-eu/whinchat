@@ -8,6 +8,10 @@
 //!
 //! - Without a keyring nothing is written: keys stay in memory until the program
 //!   ends (`Status::Memory`). Secret keys are never put on disk unsealed.
+//! - A file that is gone while the keyring holds the key of a list that was written
+//!   (a write counter above 0) is not taken as "no keys yet": the list stays empty
+//!   and nothing is written (`Status::Missing`) until the person says to start with an
+//!   empty list, so lost pins, trust levels and blocks never pass unnoticed.
 //! - A file that does not open (altered, key lost) or whose write counter is below
 //!   the keyring's (an older copy put back) is not used. It is kept as
 //!   `pgp-keys.bin.unreadable` (one copy) and the next save writes a new file,
@@ -24,7 +28,7 @@ use zeroize::Zeroizing;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore};
 use crate::core::fsutil;
 
-const MAGIC: &[u8; 8] = b"WCPGP001";
+pub(crate) const MAGIC: &[u8; 8] = b"WCPGP001";
 const NONCE_BYTES: usize = 24;
 const KEY_NAME: &str = "pgp-v1";
 const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
@@ -133,6 +137,9 @@ pub enum Status {
     Unreadable,
     /// The file is older than the last write the keyring knows of.
     RolledBack,
+    /// The file is gone, but the keyring knows of a list that was written: nothing is
+    /// written until the person chose to start with an empty list.
+    Missing,
 }
 
 impl Status {
@@ -142,6 +149,7 @@ impl Status {
             Self::Memory => "memory",
             Self::Unreadable => "unreadable",
             Self::RolledBack => "rolled-back",
+            Self::Missing => "missing",
         }
     }
 }
@@ -154,6 +162,9 @@ pub struct Store {
     counter: u64,
     /// A file exists but the keyring did not answer: nothing is written over it.
     blocked: bool,
+    /// The file is gone but was written before (`Status::Missing`): nothing is written
+    /// until [`Store::start_empty`].
+    missing: bool,
 }
 
 fn seal(key: &DataKey, plain: &[u8]) -> Option<Vec<u8>> {
@@ -200,6 +211,7 @@ impl Store {
             key: None,
             counter: 0,
             blocked: false,
+            missing: false,
         };
         let (file, status) = store.reload();
         (store, file, status)
@@ -210,14 +222,22 @@ impl Store {
         self.key = None;
         self.counter = 0;
         self.blocked = false;
+        self.missing = false;
         let mut file = File::new();
         let (Some(p), Some(keys)) = (self.path.clone(), self.keys.clone()) else {
             return (file, Status::Memory);
         };
-        // Nothing stored yet: the keyring is not asked (a person who never uses this
-        // feature never sees a keyring prompt because of it).
         if std::fs::symlink_metadata(&p).is_err() {
-            return (file, Status::Stored);
+            // No file: nothing stored yet, unless the keyring knows of a write (the drafts
+            // ask the keyring at every start anyway, so this adds no prompt). A keyring that
+            // does not answer tells nothing; the first write asks it again.
+            return match keys.load(KEY_NAME) {
+                Ok(Some(r)) if r.counter > 0 => {
+                    self.missing = true;
+                    (file, Status::Missing)
+                }
+                _ => (file, Status::Stored),
+            };
         }
         let Ok(record) = keys.load(KEY_NAME) else {
             // The file stays as it is until the keyring answers.
@@ -270,6 +290,9 @@ impl Store {
         if self.blocked {
             return Status::Memory;
         }
+        if self.missing {
+            return Status::Missing;
+        }
         if self.key.is_none() {
             match keys.load(KEY_NAME) {
                 Ok(Some(r)) => {
@@ -316,6 +339,13 @@ impl Store {
         Status::Stored
     }
 
+    /// The person chose to start with an empty list after the file was lost: the next
+    /// save writes one (with a counter above the keyring's, so it is not taken for an old
+    /// copy).
+    pub fn start_empty(&mut self) {
+        self.missing = false;
+    }
+
     /// Forgets everything: the file, the set-aside copy and the key in the keyring.
     pub fn destroy(&mut self) {
         if let Some(p) = &self.path {
@@ -329,5 +359,6 @@ impl Store {
         }
         self.key = None;
         self.counter = 0;
+        self.missing = false;
     }
 }

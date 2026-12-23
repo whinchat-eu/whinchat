@@ -7814,6 +7814,7 @@ dependencies = [
  "directories",
  "fluent-bundle",
  "futures-core",
+ "libc",
  "serde",
  "unic-langid",
  "zeroize",

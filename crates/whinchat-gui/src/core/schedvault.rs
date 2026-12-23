@@ -36,7 +36,7 @@ use super::fsutil;
 use super::sched::{self, FileRef, Item, Phase};
 use super::vault::{RotateError, Status};
 
-const MAGIC: &[u8; 8] = b"WCSCHED1";
+pub(crate) const MAGIC: &[u8; 8] = b"WCSCHED1";
 const BLOB_MAGIC: &[u8; 8] = b"WCSBLOB1";
 const COUNTER_BYTES: usize = 8;
 const NONCE_BYTES: usize = 24;
@@ -47,7 +47,7 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 const KEY_NAME: &str = "sched-v1";
 const NEXT_KEY_NAME: &str = "sched-v1-next";
-const INDEX_NAME: &str = "scheduled.bin";
+pub(crate) const INDEX_NAME: &str = "scheduled.bin";
 const BLOB_DIR: &str = "scheduled";
 
 /// Why an item could not be stored.
@@ -446,8 +446,12 @@ impl Scheduled {
                     readable = false;
                 }
             }
-        } else if p.exists() {
+        } else if std::fs::symlink_metadata(p).is_ok() {
+            // There but not readable (no permission, too big): never written over; a later
+            // read (before the next write) may work.
             readable = false;
+            inner.status = Status::Unreadable;
+            inner.blocked = true;
         }
         inner.key = key;
         if readable {

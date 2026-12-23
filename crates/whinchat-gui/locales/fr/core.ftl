@@ -94,6 +94,7 @@ voice-error-input = Le microphone a échoué.
 ## Machine translated: Problèmes : ce que tu peux faire ensuite, sous la raison (core/errinfo.rs).
 
 error-storage = Tes modifications n'ont pas pu être enregistrées sur le disque. Elles restent jusqu'à la fermeture de Whinchat.
+error-profile-aside = Un fichier de ton profil n’a pas pu être lu. Il a été mis de côté sans modification (son nom se termine maintenant par .unreadable), et Whinchat utilise les valeurs par défaut à sa place.
 error-ctx-send = Ton message n'a pas été envoyé.
 error-ctx-sign-in = La connexion n'a pas fonctionné.
 error-next-generic = Réessaie. Si cela se répète, enregistre un paquet d'assistance sous Paramètres > Aide et assistance et transmets-le à la personne qui t'aide.

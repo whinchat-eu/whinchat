@@ -354,6 +354,19 @@ fn restore_from_a_backup_never_reuses_old_keys() {
     assert_eq!(b.one(&m), text("third"));
 }
 
+/// A saved session whose group state does not load (another library version, a lost entry) is
+/// a protected chat that cannot go on: broken, never idle, so no text goes out in plain text.
+#[test]
+fn a_session_whose_group_does_not_load_is_broken_not_idle() {
+    let (a, _b) = pair();
+    let mut saved: serde_json::Value = serde_json::from_slice(&a.s.save()).unwrap();
+    saved["store"] = serde_json::json!([]);
+    let s = Session::load(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(s.phase(), Phase::Broken(Broken::Restored));
+    assert!(s.epoch().is_none());
+    assert!(s.phase().protects());
+}
+
 #[test]
 fn save_and_load_keep_a_working_session() {
     let (mut a, mut b) = pair();

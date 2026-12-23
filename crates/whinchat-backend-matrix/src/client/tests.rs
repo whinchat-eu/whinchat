@@ -213,3 +213,47 @@ async fn a_gateway_error_is_a_network_error() {
     let e = client.matrix_auth().get_login_types().await.unwrap_err();
     assert_eq!(map_http(&e).kind(), ErrorKind::Service);
 }
+
+/// A login answer's `well_known` names another homeserver (here plain http): the client keeps
+/// the address that was set and checked, so the token (and the password the cross-signing setup
+/// sends next) never goes to a host the policy did not see.
+#[tokio::test]
+async fn a_login_answer_cannot_move_the_client_to_another_server() {
+    use whinchat_tls::test_faults::{Fault, FaultProxy};
+    let unused: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let proxy = FaultProxy::https(unused);
+    let json = |body: &str| Fault::Status {
+        code: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: body.into(),
+    };
+    proxy.inject("/versions", json(r#"{"versions":["v1.11"]}"#), usize::MAX);
+    proxy.inject(
+        "/login",
+        Fault::Status {
+            code: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: r#"{"user_id":"@u:example.invalid","access_token":"dummy","device_id":"DUMMY",
+                "well_known":{"m.homeserver":{"base_url":"http://127.0.0.1:9/"}}}"#
+                .into(),
+        },
+        usize::MAX,
+    );
+    let i = inner(
+        &proxy.url(),
+        vec![proxy.root_der()],
+        SecurityPolicy::default(),
+    );
+    let server = i.server().unwrap();
+    let client = i.build_client(&server, None).await.unwrap();
+    client
+        .matrix_auth()
+        .login_username("u", "dummy")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        client.homeserver().origin(),
+        url::Url::parse(&proxy.url()).unwrap().origin()
+    );
+}

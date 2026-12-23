@@ -16,7 +16,7 @@ pub const MAX_AREA_NAME: usize = 48;
 pub const MAX_ABBR: usize = 3;
 pub const MAX_FEATURES: usize = 64;
 const MAX_FEATURE_LEN: usize = 64;
-const MAX_FILE: u64 = 256 * 1024;
+pub(crate) const MAX_FILE: u64 = 256 * 1024;
 /// The version of the store file. 1: accounts and areas. 2: adds the status
 /// sync switches (`syncOut`, `syncIn`) and `placeholder`. 3: adds the calendar
 /// mirroring settings (`calendarPairs`). Older files load with the new values
