@@ -683,6 +683,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Synapse access tokens (`syt_…`) on their own.
 - `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
   limits; `SECURITY.md` sums it up.
+- OpenPGP: with the key list missing (the keyring knows it was written), no message is sent at all
+  until the person starts with an empty list: which conversations were set to OpenPGP was in the
+  lost file, so "normal sending" could be plain text in one of them. A conversation set to
+  OpenPGP while OpenPGP is switched off as a whole refuses to send instead of sending in the
+  clear.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

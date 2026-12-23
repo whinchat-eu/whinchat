@@ -730,3 +730,76 @@ async fn a_poll_a_voice_note_and_a_bare_file_are_not_edited() {
         f.calls()
     );
 }
+
+/// R-01 with the send paths: the key list is gone while the keyring knows it was written, and
+/// with it the switch that set a conversation to `OpenPGP`. "Normal sending" there would be plain
+/// text in a conversation meant to be encrypted, so nothing goes out (text, composer, edit,
+/// thread answer, file) until the person starts with an empty list.
+#[tokio::test]
+async fn a_lost_key_list_sends_nothing_until_the_person_starts_with_an_empty_one() {
+    let keys = Arc::new(MemoryKeyStore::default());
+    let dir = temp_dir("msg-pgp-lost");
+    let key = crate::core::state::conv_key(ACCT, "c1");
+    {
+        let h = start_in(
+            dir.clone(),
+            &factory_with(caps()),
+            with_staging(Some(&keys)),
+        );
+        open(&h).await;
+        let pgp = h.core.pgp();
+        pgp.set_enabled(true);
+        pgp.set_conv(&key, true, &[], None);
+        assert!(h.core.pgp_view_json().contains(r#""status":"stored""#));
+    }
+    std::fs::remove_file(dir.join("pgp-keys.bin")).unwrap();
+    let h = start_in(
+        dir.clone(),
+        &factory_with(caps()),
+        with_staging(Some(&keys)),
+    );
+    let f = open(&h).await;
+    assert!(h.core.pgp_view_json().contains(r#""status":"missing""#));
+    let upload = write(&h.dir, "note.txt", 10);
+    let sends = [
+        send_cmd(ACCT, "c1", "secret one"),
+        cmd_send("secret two", "", ""),
+        cmd_send("secret three", "m2", ""),
+        Command::Message(MessageCommand::Edit {
+            account: ACCT.into(),
+            conversation: "c1".into(),
+            message: "m2".into(),
+            text: "secret four".into(),
+            picked_json: String::new(),
+        }),
+        Command::Convo(crate::core::ConvoCommand::SendInThread {
+            account: ACCT.into(),
+            conversation: "c1".into(),
+            root: "m2".into(),
+            text: "secret five".into(),
+            picked_json: String::new(),
+        }),
+        send_file(&upload),
+    ];
+    for c in sends {
+        h.send(c);
+    }
+    until_ok("refused", || !h.core.snapshot().error_text.is_empty()).await;
+    h.idle().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let leaked: Vec<String> = f
+        .calls()
+        .into_iter()
+        .filter(|c| c.contains("secret") || c.starts_with("upload"))
+        .collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+    // The person decides: an empty list, no conversation set to OpenPGP, plain text again.
+    h.core.pgp().start_empty_list();
+    h.send(send_cmd(ACCT, "c1", "after the decision"));
+    until_ok("sent", || {
+        f.calls()
+            .iter()
+            .any(|c| c.ends_with("c1 after the decision"))
+    })
+    .await;
+}

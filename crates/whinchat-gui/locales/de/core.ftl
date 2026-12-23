@@ -51,7 +51,7 @@ error-policy-proxy = Deine Organisation verlangt einen Proxy, und diesem Dienst 
 
 ## OpenPGP: Gründe, warum eine Nachricht nicht gesendet wurde.
 
-error-pgp-disabled = OpenPGP ist ausgeschaltet, deshalb wurde die Nachricht nicht gesendet.
+error-pgp-disabled = Diese Unterhaltung ist auf OpenPGP gestellt und OpenPGP ist ausgeschaltet, deshalb wurde nichts gesendet. Um hier unverschlüsselt zu schreiben, schalte OpenPGP wieder ein und in dieser Unterhaltung aus.
 error-pgp-no-own-key = Nicht gesendet: Du hast keinen eigenen OpenPGP-Schlüssel. Importiere einen in den Einstellungen.
 error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nachricht lesen kann. Öffne die OpenPGP-Schaltfläche neben dem Nachrichtenfeld.
 error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheide zuerst in den OpenPGP-Einstellungen darüber.
@@ -61,7 +61,7 @@ error-pgp-blocked = Nicht gesendet: Ein gewählter Schlüssel ist gesperrt. Wäh
 error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nicht mehr in der Liste.
 error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
 error-pgp-locked = Nicht gesendet: Dein Schlüssel braucht seine Passphrase oder PIN. Gib sie ein und sende erneut.
-error-pgp-unavailable = Nicht gesendet: Die OpenPGP-Schlüssel sind gerade nicht verfügbar (gesperrt, oder der Schlüsselbund hat nicht geantwortet). Nichts wird im Klartext gesendet.
+error-pgp-unavailable = Nicht gesendet: Die OpenPGP-Schlüssel sind gerade nicht verfügbar (gesperrt, die Schlüsselliste fehlt oder ist unlesbar, oder der Schlüsselbund hat nicht geantwortet). Nichts wird im Klartext gesendet.
 error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsseln (höchstens 128 KiB).
 error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.

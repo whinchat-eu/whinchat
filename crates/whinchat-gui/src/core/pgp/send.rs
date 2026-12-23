@@ -22,8 +22,9 @@ use super::{Entry, Pgp, Prompt, Snapshot, hash_of};
 pub enum Plan {
     Plain,
     Encrypt,
-    /// Nothing is sent: it cannot be told whether the text may go in the clear.
-    Refuse,
+    /// Nothing is sent, for this reason: it cannot be told whether the text may go in the
+    /// clear, or the conversation is set to OpenPGP while the feature is off.
+    Refuse(SendError),
 }
 
 /// Why a message was not encrypted. Each has a translated sentence.
@@ -99,12 +100,13 @@ impl Pgp {
 
     /// What a send in this conversation must do. When it is not known whether the
     /// conversation is meant to be encrypted (the panic lock took the key list, the keyring did
-    /// not answer, the file did not open), the text is never sent in the clear.
+    /// not answer, the file did not open or is gone), the text is never sent in the clear; nor
+    /// in a conversation set to OpenPGP while the feature is switched off as a whole.
     pub fn plan(&self, conv: &str) -> Plan {
         let mut g = self.lock();
         if g.locked {
             return if g.refuse_all || g.known.contains(conv) {
-                Plan::Refuse
+                Plan::Refuse(SendError::Unavailable)
             } else {
                 Plan::Plain
             };
@@ -121,20 +123,24 @@ impl Pgp {
         if g.store.is_blocked()
             || matches!(
                 g.status,
-                super::store::Status::Unreadable | super::store::Status::RolledBack
+                super::store::Status::Unreadable
+                    | super::store::Status::RolledBack
+                    // Gone: which conversations were set to OpenPGP was in it, so none sends
+                    // until the person chose to start with an empty list.
+                    | super::store::Status::Missing
             )
         {
-            return Plan::Refuse;
+            return Plan::Refuse(SendError::Unavailable);
         }
-        if self.enabled() && g.file.conv.get(conv).is_some_and(|c| c.enabled) {
-            // The stored list is gone (`Status::Missing`): nothing is encrypted or signed with
-            // what memory holds until the person chose to start with an empty list.
-            if g.status == super::store::Status::Missing {
-                return Plan::Refuse;
-            }
-            Plan::Encrypt
-        } else {
-            Plan::Plain
+        match (
+            g.file.conv.get(conv).is_some_and(|c| c.enabled),
+            self.enabled(),
+        ) {
+            (true, true) => Plan::Encrypt,
+            // Off as a whole: the composer no longer shows the conversation's switch, so its
+            // text is refused, not sent in the clear.
+            (true, false) => Plan::Refuse(SendError::Disabled),
+            (false, _) => Plan::Plain,
         }
     }
 

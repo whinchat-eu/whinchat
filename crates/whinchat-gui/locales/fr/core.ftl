@@ -54,7 +54,7 @@ error-policy-proxy = Ton organisation exige un proxy, et on ne peut pas en donne
 
 ## Machine translated: OpenPGP, raisons pour lesquelles un message n'a pas été envoyé.
 
-error-pgp-disabled = OpenPGP est désactivé, le message n'a donc pas été envoyé.
+error-pgp-disabled = Cette conversation est réglée sur OpenPGP et OpenPGP est désactivé, rien n'a donc été envoyé. Pour écrire en clair ici, réactive OpenPGP et désactive-le dans cette conversation.
 error-pgp-no-own-key = Non envoyé : tu n'as pas de clé OpenPGP personnelle. Importes-en une dans les réglages.
 error-pgp-no-recipients = Non envoyé : personne n'a été choisi pour lire le message. Ouvre le bouton OpenPGP à côté du champ de message.
 error-pgp-key-change = Non envoyé : une autre clé est apparue pour un destinataire. Décide d'abord quoi en faire dans les réglages OpenPGP.
@@ -64,7 +64,7 @@ error-pgp-blocked = Non envoyé : une clé choisie est bloquée. Choisis une aut
 error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la liste.
 error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
 error-pgp-locked = Non envoyé : ta clé a besoin de sa phrase secrète ou de son code PIN. Saisis-la et renvoie le message.
-error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
+error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, liste de clés absente ou illisible, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
 error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré (128 Kio au plus).
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.

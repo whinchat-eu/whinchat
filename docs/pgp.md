@@ -98,9 +98,9 @@ the interface; there is no separate helper process in this stage (see limits).
   aside (`pgp-keys.bin.unreadable`) instead of used. A file that does not open is set aside the
   same way; nothing is silently destroyed or silently restored. A file that is gone while the
   keyring entry says a list was written is not taken for "no keys yet": the settings page says
-  the list is missing, nothing is written and no message is encrypted or signed (a conversation
-  set to OpenPGP sends nothing; the others send as usual) until you put a copy of the file back
-  and restart, or choose "Start with an empty key list".
+  the list is missing, nothing is written and no message is sent at all (which conversations
+  were set to OpenPGP was in the lost file, so "the others" cannot be told apart) until you put
+  a copy of the file back and restart, or choose "Start with an empty key list".
 - **Export.** The only way a secret key leaves the list is the key backup. Its copy is locked
   again, with the key's own passphrase, in the older protection every OpenPGP program reads
   (iterated and salted SHA-256, 65 011 712 bytes, AES-256, S2K usage 254), so GnuPG 2.4 imports
@@ -181,7 +181,8 @@ address or an internal name: `bob@127.0.0.1` and a mail domain such as `wiki.cor
   them back.
 - **Fail closed.** While the keyring or the key list is not readable, a conversation that is set
   to encrypt (or was seen encrypted) refuses to send, also for scheduled messages and files.
-  Nothing goes out in the clear.
+  Nothing goes out in the clear. With OpenPGP switched off as a whole, a conversation set to it
+  refuses to send as well; switch it off in that conversation to write in plain text there.
 - **Keys.** Making, renewing, revoking, exporting and backing up keys is described in
   [keys-and-trust.md](keys-and-trust.md). Only Curve25519 keys are made here, and a key that lives in
   the GnuPG agent is managed there (this program cannot renew, revoke or back it up).
