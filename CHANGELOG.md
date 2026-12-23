@@ -850,6 +850,10 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Changed
 
+- Demo mode (`--demo`): the first account no longer claims post-quantum end-to-end encryption
+  ("MLS-PQ", level quantum-safe), which no real backend negotiates. It has post-quantum TLS with
+  Megolm/Olm as Matrix does (level end-to-end); a third of its conversations stay unverified
+  (`docs/gui-contract.md`).
 - Encrypted backups (settings, OpenPGP key) are written with scrypt 2^17 (128 MiB) instead of
   2^18. On import the work factor is read first: up to 256 MiB opens as before (older backups
   included), 512 MiB or 1 GiB only after the person allows the memory in the dialog, more is
@@ -919,6 +923,30 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Fixed
 
+- Network settings: a CA file that is missing or cannot be read is no longer called "too big";
+  only a file that exists and is too large is, every other case names the read error.
+- Manual: searching jumps to the hit again. Typing chooses the first hit, and the reader no
+  longer stays at the top because of a call that Qt Quick layouts do not have.
+- The hints on external content (settings and first-start wizard, English, German and French)
+  and the manual no longer promise pictures after a click: a service's link previews load only
+  after "Load", pictures behind addresses stay links.
+- Long button labels wrap inside the button instead of running out of it in a narrow pane;
+  one-line buttons keep their size. The conversation hits of a search shrink down to one row in
+  a low pane, and open search filters scroll instead of covering the account row.
+- The calendar keeps its toolbar and period inside a narrow dialog, and the all-day label wraps
+  instead of being cut off.
+- "What's new" follows `--lang` at the start instead of staying in English.
+- Menus are as wide as their widest entry (at most the width of the window), so long entries
+  are no longer cut off.
+- The emoji picker opens above the text field instead of covering it.
+- In a small pane the header moves the rarer buttons (video call) into a menu, so the title
+  keeps its room; the button row of the snippets page wraps in a narrow window.
+- Contrast: coloured text in messages stays readable on every bubble, and text and state icons
+  are no longer drawn in the accent fill colour (a light accent reached only about 2.4:1).
+- Network settings say "Proxy" once and call plugins "Plugins", like the plugin page.
+- The menu key opens the conversation menu at the chosen row instead of the top left corner.
+- Screenshot hook (`--screenshot`): with `QT_SCALE_FACTOR` other than 1 the picture showed only
+  a magnified quarter and dialogs were shifted or missing. Pictures at factor 1 are unchanged.
 - Matrix: with presence switched off (and before the settings of the interface arrive) the
   homeserver showed the account online, because each sync left the presence to the SDK's
   default. Every sync now asks to stay offline while presence is off.
