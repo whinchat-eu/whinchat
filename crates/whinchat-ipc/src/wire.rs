@@ -734,7 +734,7 @@ impl Frame {
     }
 
     /// Range checks on a decoded frame; what the type system does not say.
-    fn check(&self) -> Result<(), WireError> {
+    pub(crate) fn check(&self) -> Result<(), WireError> {
         if self.nested_items() > MAX_NESTED_ITEMS {
             return Err(WireError::Malformed("too many list elements".into()));
         }

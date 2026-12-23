@@ -524,6 +524,25 @@ async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connec
 }
 
 #[tokio::test]
+async fn a_request_the_host_would_refuse_fails_alone_and_keeps_the_connection() {
+    let (_backend, r, served) = default_pair().await;
+    let generation = r.generation();
+    let msg = OutgoingMessage {
+        text: "q".into(),
+        mentions: vec![Mention::default(); MAX_NESTED_ITEMS + 1],
+        ..OutgoingMessage::default()
+    };
+    let err = r
+        .send_message_with(&acct(), &conv(), &msg)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+    assert_eq!(r.generation(), generation);
+    assert!(!served.is_finished());
+}
+
+#[tokio::test]
 async fn one_message_above_the_limit_does_not_cost_the_rest_of_the_list() {
     let backend = Arc::new(FakeBackend {
         list_size: 3,

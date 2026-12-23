@@ -159,6 +159,10 @@ struct Conn {
 
 impl Conn {
     fn send(&self, frame: &Frame) -> Result<()> {
+        // What the host would refuse fails this call only, not the whole connection.
+        frame
+            .check()
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "The request is too large"))?;
         let bytes = encode_frame(frame).map_err(|e| match e {
             WireError::TooLarge(_) => {
                 Error::new(ErrorKind::InvalidInput, "The request is too large")
