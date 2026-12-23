@@ -175,8 +175,16 @@ impl Store {
 
     /// Takes the certificates of the PEM file at `path` into the list.
     pub fn add_ca(&self, s: &mut Saved, path: &Path) -> Result<usize, Refused> {
-        let bytes = fsutil::read_bytes_bounded(path, MAX_PEM_BYTES as u64)
-            .ok_or(Refused(CaError::TooBig.text_key()))?;
+        let Some(bytes) = fsutil::read_bytes_bounded(path, MAX_PEM_BYTES as u64) else {
+            // Only a file that is there and too long is "too big"; anything else could not be read.
+            let too_big = std::fs::metadata(path)
+                .is_ok_and(|m| m.is_file() && m.len() > MAX_PEM_BYTES as u64);
+            return Err(Refused(if too_big {
+                CaError::TooBig.text_key()
+            } else {
+                "settings-io-error-unreadable"
+            }));
+        };
         let ders = parse_ca_pem(&bytes)?;
         let mut added = 0;
         let known_total: usize = self.roots(s).iter().map(Vec::len).sum();
@@ -418,6 +426,19 @@ mod proxy_view_tests {
         assert_eq!(v["paths"][0]["id"], "plugins");
         assert_eq!(v["paths"][0]["via"], "proxy");
         assert_eq!(v["paths"][1]["via"], "local");
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_ca_file_is_not_called_too_big() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::beside(&dir.path().join("settings.json"));
+        let mut saved = Saved::default();
+        let missing = store.add_ca(&mut saved, &dir.path().join("missing.pem"));
+        assert_eq!(missing.unwrap_err().0, "settings-io-error-unreadable");
+        let big = dir.path().join("big.pem");
+        std::fs::write(&big, vec![b'a'; MAX_PEM_BYTES + 1]).unwrap();
+        let too_big = store.add_ca(&mut saved, &big);
+        assert_eq!(too_big.unwrap_err().0, CaError::TooBig.text_key());
     }
 }
 
