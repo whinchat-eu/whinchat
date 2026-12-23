@@ -491,6 +491,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again; before, a failure looked like "no other conversations with this name".
 - Matrix: rooms with the same last activity are listed in the order of their room id, so the
   list and its pages agree.
+- An account whose service refused the session (its event stream ended) only looked offline;
+  the window now says that the sign-in expired and how to sign in again.
+- Teams: an answer that is not valid JSON was a network error ("check your connection"); it is a
+  service error now.
+- The hint for a network error also names the server address and the certificate authorities
+  under Settings > Network (a certificate the account does not trust is told as a network error).
+- Group calls: a voice whose packets arrived late was played later than its time, with gaps
+  of silence; the mixer now drops what such a voice owes, so it stays in time.
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.

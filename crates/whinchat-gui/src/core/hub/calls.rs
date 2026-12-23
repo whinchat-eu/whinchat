@@ -1492,7 +1492,7 @@ impl Actor {
                             .mixers
                             .entry((key.clone(), call.clone()))
                             .or_default()
-                            .push(session, &pcm);
+                            .push(session, &pcm, frame.pts_us);
                         if !ready.is_empty() {
                             inner.calls.devices.play(&ready);
                         }
