@@ -906,6 +906,7 @@ struct Fake {
     accounts_gate: Gate<()>,
     messages_error: Mutex<Option<ErrorKind>>,
     convs_error: Mutex<Option<ErrorKind>>,
+    search_error: Mutex<Option<ErrorKind>>,
     sign_out_error: Mutex<Option<ErrorKind>>,
     privacy_error: Mutex<Option<ErrorKind>>,
     /// What `set_muted` fails with instead of success.
@@ -1007,6 +1008,7 @@ impl Fake {
             accounts_gate: Mutex::new(None),
             messages_error: Mutex::new(None),
             convs_error: Mutex::new(None),
+            search_error: Mutex::new(None),
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
             muted_error: Mutex::new(None),
@@ -1506,6 +1508,9 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             self.log(format!("search_conversations {query}"));
+            if let Some(k) = *self.search_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             let all = self.convs.lock().unwrap().clone();
             Ok(whinchat_protocol::search_titles(all, query, limit))
         })

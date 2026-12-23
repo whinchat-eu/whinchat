@@ -158,20 +158,24 @@ impl Inner {
             let (Some(instance), Some(account)) =
                 (self.instance(&key), self.read(|s| s.account_of(&key)))
             else {
-                self.update(|s| s.conv_search_found(&key, &q, Vec::new(), false));
+                self.update(|s| s.conv_search_failed(&key, &q));
                 continue;
             };
             let (inner, q) = (self.clone(), q.clone());
             self.spawn(async move {
-                let found = instance
+                match instance
                     .search_conversations(&account, &q, SEARCH_HITS)
                     .await
-                    .unwrap_or_else(|e| {
+                {
+                    Ok(found) => {
+                        let full = found.len() >= SEARCH_HITS;
+                        inner.update(|s| s.conv_search_found(&key, &q, found, full));
+                    }
+                    Err(e) => {
                         tracing::debug!("the conversation search failed: {:?}", e.kind());
-                        Vec::new()
-                    });
-                let full = found.len() >= SEARCH_HITS;
-                inner.update(|s| s.conv_search_found(&key, &q, found, full));
+                        inner.update(|s| s.conv_search_failed(&key, &q));
+                    }
+                }
             });
         }
     }

@@ -25,6 +25,8 @@ pub struct ConvSearch {
     /// A service gave as many hits as it was asked for: there may be more, the person should
     /// type more of the name.
     narrow: bool,
+    /// Accounts whose service search failed: the person sees that, not "no hits".
+    failed: Vec<String>,
 }
 
 impl State {
@@ -115,6 +117,7 @@ impl State {
             asked: !servers.is_empty(),
             found: Vec::new(),
             narrow: false,
+            failed: Vec::new(),
         };
     }
 
@@ -171,7 +174,14 @@ impl State {
         }
     }
 
-    /// `{"query", "running", "server", "asked", "narrow", "hits": [...]}`, `""` without a search. `hits`
+    /// The search of one account's service for `query` failed.
+    pub fn conv_search_failed(&mut self, key: &str, query: &str) {
+        if self.conv_search.query == query && self.conv_search.pending.remove(key) {
+            self.conv_search.failed.push(key.to_string());
+        }
+    }
+
+    /// `{"query", "running", "server", "asked", "narrow", "failed": [account labels], "hits": [...]}`, `""` without a search. `hits`
     /// are those the services found that were not loaded (`fromServer: true`, first, so that
     /// they are in view) and then the loaded conversations whose title matches (at most 8).
     pub fn conv_search_json(&self) -> String {
@@ -212,6 +222,12 @@ impl State {
             "server": !self.conv_search_accounts().is_empty(),
             "asked": self.conv_search.asked,
             "narrow": self.conv_search.narrow,
+            "failed": self
+                .conv_search
+                .failed
+                .iter()
+                .map(|k| self.slot(k).map_or_else(|| k.clone(), |s| s.meta.label.clone()))
+                .collect::<Vec<_>>(),
             "hits": hits,
         })
         .to_string()

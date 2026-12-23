@@ -487,6 +487,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The title search on the servers says when an account's search failed and offers to search
+  again; before, a failure looked like "no other conversations with this name".
+- Matrix: rooms with the same last activity are listed in the order of their room id, so the
+  list and its pages agree.
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.

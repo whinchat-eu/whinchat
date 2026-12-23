@@ -1014,6 +1014,7 @@ search-conversations-server = Search all conversations on the servers
 search-conversations-running = Asking the servers …
 search-conversations-none = The servers found no other conversations with this name.
 search-conversations-narrow = Many conversations match: type more of the name.
+search-conversations-failed = The search failed on { $accounts }. Check the connection and search again.
 search-filters = Filters
 search-filters-active = Filters ({ $n })
 search-filters-show = Show the search filters
