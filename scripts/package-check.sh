@@ -4,10 +4,12 @@
 #     --keep      leave the Flatpak in the scratch installation (default: uninstall it at the end)
 #     --nocheck   Arch: skip check() (the workspace tests; saves about 10 minutes)
 #     --no-build  only run the checks on what is already built/installed (scratch dir kept)
-# Needs no sudo. The Flatpak goes into an installation of its own in the scratch dir
-# (FLATPAK_USER_DIR, with its own runtimes from flathub), and every flatpak command runs
-# with a scratch HOME: the user's installation (~/.local/share/flatpak) and app data
-# (~/.var/app) are never touched; the run fails if the user's installation changed.
+# Needs no sudo; the Flatpak build needs a native flatpak-builder (the Builder app would run
+# flatpak on the host through the session bus, outside the isolation: CI has one). The
+# Flatpak goes into an installation of its own in the scratch dir (FLATPAK_USER_DIR, with
+# its own runtimes from flathub), and every flatpak command runs with a scratch HOME and
+# runtime dir and no session bus: the user's installation (~/.local/share/flatpak) and app
+# data (~/.var/app) are never touched; the run fails if the user's installation changed.
 # The Arch package is only built and listed, never installed.
 # Scratch dir: $WHINCHAT_PKG_WORK (default /tmp/whinchat-pkg; put it on a disk with
 # ~35 GB free, not on a small tmpfs).
@@ -41,20 +43,28 @@ clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_
 WORK_REAL=$(realpath -m "$WHINCHAT_PKG_WORK")
 for p in ~/.local/share/flatpak ~/.var; do
     r=$(realpath -m "$p")
-    case "$WORK_REAL/" in "$r"/*) echo "WHINCHAT_PKG_WORK must not lie in $p" >&2; exit 2 ;; esac
-    case "$r/" in "$WORK_REAL"/*) echo "WHINCHAT_PKG_WORK must not hold $p" >&2; exit 2 ;; esac
+    case "${WORK_REAL%/}/" in "$r"/*) echo "WHINCHAT_PKG_WORK must not lie in $p" >&2; exit 2 ;; esac
+    case "$r/" in "${WORK_REAL%/}"/*) echo "WHINCHAT_PKG_WORK must not hold $p" >&2; exit 2 ;; esac
 done
+# The Flatpak build needs a native flatpak-builder: the Builder app runs its flatpak commands
+# on the host through the session bus (HostCommand), outside this run's isolation.
+if [ "$DO_FLATPAK" = 1 ] && [ "$BUILD" = 1 ] && ! command -v flatpak-builder >/dev/null; then
+    echo "the Flatpak build needs a native flatpak-builder (the Builder app would run flatpak on the host," >&2
+    echo "outside the scratch installation); install flatpak-builder, or build in CI: gh workflow run flatpak.yml" >&2
+    exit 1
+fi
 mkdir -p "$WHINCHAT_PKG_WORK"
+[ -O "$WHINCHAT_PKG_WORK" ] || { echo "WHINCHAT_PKG_WORK belongs to someone else" >&2; exit 2; }
 WHINCHAT_PKG_WORK=$(cd "$WHINCHAT_PKG_WORK" && pwd)
 
 # Flatpak isolation: own installation, HOME and runtime dir and no session bus, through a
-# `flatpak` shim first in PATH, so flatpak-build.sh, flatpak-lint.sh, a native flatpak-builder
-# and the Builder app (its inner flatpak too) use them. Without a session bus no portal and no
-# permission store of the user's session sees the scratch instances.
+# `flatpak` shim first in PATH, so flatpak-build.sh, flatpak-lint.sh and the native flatpak-builder
+# use them. Without a session bus no portal and no permission store of the user's session sees
+# the scratch instances.
 # The real flatpak, not the shim of an earlier or an enclosing run.
 REAL_FLATPAK=$(type -aP flatpak | grep -v '/flatpak-shim/flatpak$' | head -1 || true)
 if [ -n "$REAL_FLATPAK" ]; then
-    REAL_USER_DIR=$(realpath -m ~)/.local/share/flatpak
+    REAL_USER_DIR=$(realpath -m ~/.local/share/flatpak)
     export WHINCHAT_FP_HOME=$WHINCHAT_PKG_WORK/flatpak-home WHINCHAT_FP_RUN=$WHINCHAT_PKG_WORK/flatpak-run
     # The default place under the scratch HOME: the Builder app's xdg-data/flatpak permission
     # shows exactly that folder in its sandbox; a FLATPAK_USER_DIR elsewhere would be hidden
@@ -62,6 +72,11 @@ if [ -n "$REAL_FLATPAK" ]; then
     export FLATPAK_USER_DIR=$WHINCHAT_FP_HOME/.local/share/flatpak
     mkdir -p "$FLATPAK_USER_DIR" "$WHINCHAT_FP_RUN" "$WHINCHAT_PKG_WORK/flatpak-shim"
     chmod 700 "$WHINCHAT_FP_RUN"
+    # No folder below the scratch dir may lead elsewhere (a symlink left from another run).
+    for d in "$FLATPAK_USER_DIR" "$WHINCHAT_FP_RUN" "$WHINCHAT_PKG_WORK/flatpak-shim"; do
+        [ "$(realpath -m "$d")" = "$WORK_REAL/${d#"$WHINCHAT_PKG_WORK"/}" ] \
+            || { echo "$d leads outside $WHINCHAT_PKG_WORK" >&2; exit 2; }
+    done
     cat > "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak" <<EOF
 #!/bin/sh
 # shim of scripts/package-check.sh: scratch HOME, installation and runtime dir, no session bus
@@ -72,16 +87,19 @@ EOF
     chmod 755 "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak"
     export PATH=$WHINCHAT_PKG_WORK/flatpak-shim:$PATH
     # The user's own installation, named by its path (XDG_DATA_HOME may point elsewhere in an
-    # isolated run): refs, remotes and a stat fingerprint of its top two levels (db/ and
-    # overrides/ included, no file is read), and whether the two app data folders a run could
-    # create exist (their contents are not read). flatpak only runs on an existing repo: it
-    # would create one. A change made meanwhile by the user's own flatpak shows up as well.
+    # isolated run): refs, remotes and a stat fingerprint of its top two levels (overrides/
+    # included, no file is read; db/ and repo/tmp left out: the portals of the user's session
+    # write them during ordinary desktop use, and this run reaches no portal), and the top-level
+    # stat of the two app data folders a run could create (their contents are not read).
+    # flatpak only runs on an existing repo: it would create one. A change made meanwhile by
+    # the user's own flatpak shows up as well.
     real_state() {
         if [ -d "$REAL_USER_DIR/repo" ]; then
             env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" list --user --columns=ref,active 2>&1
             env -u XDG_DATA_HOME FLATPAK_USER_DIR="$REAL_USER_DIR" "$REAL_FLATPAK" remotes --user --columns=name,url,options 2>&1
         fi
-        find "$REAL_USER_DIR" -maxdepth 2 -not -path "$REAL_USER_DIR/repo/objects*" -printf '%p %T@ %s\n' 2>/dev/null | sort
+        find "$REAL_USER_DIR" -maxdepth 2 -not -path "$REAL_USER_DIR/repo/objects*" -not -path "$REAL_USER_DIR/repo/tmp" \
+            -not -path "$REAL_USER_DIR/db" -not -path "$REAL_USER_DIR/db/*" -printf '%p %T@ %s\n' 2>/dev/null | sort
         for a in $ID org.flatpak.Builder; do
             stat -c '%n %Y' ~/.var/app/$a 2>/dev/null || echo "~/.var/app/$a absent"
         done
@@ -91,7 +109,7 @@ EOF
         step "the user's own Flatpak installation"
         REAL_AFTER=$(real_state)
         if [ "$REAL_AFTER" = "$REAL_BEFORE" ]; then
-            ok "unchanged ($REAL_USER_DIR: refs, remotes, top two levels; ~/.var/app/$ID)"
+            ok "unchanged ($REAL_USER_DIR: refs, remotes, top two levels; ~/.var/app/$ID and org.flatpak.Builder: not created, removed or changed at the top)"
         else
             fail "the user's own Flatpak installation or ~/.var/app changed during the run:"
             diff <(echo "$REAL_BEFORE") <(echo "$REAL_AFTER") >&2 || true
@@ -100,22 +118,7 @@ EOF
     REAL_BEFORE=$(real_state)
     # Also when the run stops early.
     trap 'st=$?; real_check; [ "$FAILED" = 0 ] || [ "$st" != 0 ] || st=1; exit "$st"' EXIT
-    if [ "$DO_FLATPAK" = 1 ] && ! command -v flatpak-builder >/dev/null; then
-        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-        flatpak info --user org.flatpak.Builder >/dev/null 2>&1 \
-            || flatpak install --user -y --noninteractive flathub org.flatpak.Builder
-        # Before any build: the Builder app must see this installation, not an empty tmpfs and
-        # not the user's: a marker file and the same list inside its sandbox as outside.
-        touch "$FLATPAK_USER_DIR/.whinchat-package-check"
-        inside=$(flatpak run --command=sh org.flatpak.Builder -c \
-            'test -e "$FLATPAK_USER_DIR/.whinchat-package-check" && echo marker && flatpak --user list --columns=ref' 2>&1 || true)
-        if [ "$(head -1 <<<"$inside")" != marker ] \
-            || [ "$(tail -n +2 <<<"$inside" | sort)" != "$(flatpak --user list --columns=ref | sort)" ]; then
-            printf 'the Builder app does not see the scratch installation; no Flatpak build:\n%s\n' "$inside" >&2
-            exit 1
-        fi
-        echo "the Builder app sees the scratch installation ($FLATPAK_USER_DIR)"
-    elif [ "$DO_FLATPAK" = 1 ]; then
+    if [ "$DO_FLATPAK" = 1 ] && [ "$BUILD" = 1 ]; then
         flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     fi
 fi

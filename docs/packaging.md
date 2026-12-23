@@ -358,9 +358,14 @@ These were found while packaging; they are not changed by the packaging commits.
 ## Rebuild recipe (about 30 minutes)
 
 ```sh
-export WHINCHAT_PKG_WORK=$HOME/whinchat-pkg     # disk, about 25 GB; not a small tmpfs
+export WHINCHAT_PKG_WORK=$HOME/whinchat-pkg     # disk, about 35 GB; not a small tmpfs
 git switch <branch> && git status                # the packages are built from HEAD
-scripts/package-check.sh --nocheck               # both packages; --keep leaves the Flatpak installed
+scripts/package-check.sh --nocheck               # both packages; needs a native flatpak-builder
+# --keep leaves the Flatpak in the scratch installation; run it from there with
+#   WHINCHAT_FP_HOME=$WHINCHAT_PKG_WORK/flatpak-home WHINCHAT_FP_RUN=$WHINCHAT_PKG_WORK/flatpak-run \
+#   FLATPAK_USER_DIR=$WHINCHAT_PKG_WORK/flatpak-home/.local/share/flatpak \
+#   $WHINCHAT_PKG_WORK/flatpak-shim/flatpak run eu.whinchat.Whinchat --demo
+# Without a native flatpak-builder: build in CI (gh workflow run flatpak.yml --ref <branch>).
 # only one of them:
 scripts/package-check.sh --flatpak-only
 scripts/package-check.sh --arch-only             # with check(): all workspace tests, +10 minutes

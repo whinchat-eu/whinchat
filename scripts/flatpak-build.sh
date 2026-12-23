@@ -30,7 +30,11 @@ if command -v flatpak-builder >/dev/null; then
 else
     BUILDER=(flatpak run --filesystem="$WORK" org.flatpak.Builder)
 fi
-env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME \
+# Inside scripts/package-check.sh the builder, too, gets its scratch HOME and runtime dir and
+# no session bus (its flatpak calls go through package-check's shim).
+ISO=()
+[ -z "${WHINCHAT_FP_HOME:-}" ] || ISO=(-u DBUS_SESSION_BUS_ADDRESS HOME="$WHINCHAT_FP_HOME" XDG_RUNTIME_DIR="$WHINCHAT_FP_RUN")
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME "${ISO[@]}" \
     "${BUILDER[@]}" \
     --user "${INSTALL[@]}" --force-clean --disable-rofiles-fuse \
     --state-dir="$WORK/state" --install-deps-from=flathub \
