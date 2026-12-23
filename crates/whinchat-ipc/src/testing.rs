@@ -18,7 +18,7 @@ use whinchat_protocol::{
     CalendarId, CallDirection, CallId, CallInfo, CallKind, CallSecurity, CallSignal, Capabilities,
     ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, EndToEndInfo,
     Error, ErrorKind, Event, IceServer, IdentityProvider, KeyBackupState, Member, Mention, Message,
-    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
+    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, Reaction,
     ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
     SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions, TimeRange,
     TransportInfo, Verification, VerificationEmoji, VerificationId,
@@ -48,6 +48,9 @@ pub struct FakeBackend {
     pub attachment_size: usize,
     /// Whether the optional operations work (else the trait defaults answer).
     pub optional: bool,
+    /// Reactions on each generated message, children of the space and `via` servers of the
+    /// space room, for the tests of the element limit of a frame.
+    pub nested: usize,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
     /// Calls of `hang` that were cancelled.
@@ -65,6 +68,7 @@ impl Default for FakeBackend {
             list_size: 250,
             attachment_size: 3 * CHUNK_BYTES + 5,
             optional: true,
+            nested: 0,
             calls: Mutex::new(Vec::new()),
             cancelled: Arc::new(AtomicUsize::new(0)),
             privacy: Mutex::new(None),
@@ -271,7 +275,10 @@ impl Backend for FakeBackend {
             // The latest `limit` messages, oldest first (the list is `list_size` long).
             let n = self.list_size.min(limit);
             Ok((self.list_size - n..self.list_size)
-                .map(Self::message)
+                .map(|i| Message {
+                    reactions: vec![Reaction::default(); self.nested],
+                    ..Self::message(i)
+                })
                 .collect())
         })
     }
@@ -822,7 +829,7 @@ impl Backend for FakeBackend {
                     id: ConversationId("!space:example.invalid".into()),
                     name: "Demo Space".into(),
                     parents: Vec::new(),
-                    children: vec![ConversationId("c0".into())],
+                    children: vec![ConversationId("c0".into()); self.nested.max(1)],
                     invited: false,
                 }],
             )
@@ -848,7 +855,7 @@ impl Backend for FakeBackend {
                     joined_members: 2,
                     joined: false,
                     suggested: false,
-                    via: vec!["example.invalid".into()],
+                    via: vec!["example.invalid".into(); self.nested.max(1)],
                 }],
             )
         })

@@ -10,8 +10,8 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use whinchat_ipc::testing::{FAKE_ACCOUNT, FakeBackend, FakeFactory};
 use whinchat_ipc::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, Request, Response, WIRE_VERSION,
-    Welcome, WireError, encode_frame, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS, Request,
+    Response, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame, write_encoded,
 };
 use whinchat_ipc::{
     BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend, ServeOptions, serve_with,
@@ -494,6 +494,59 @@ async fn lists_arrive_in_chunks_and_collect_to_the_whole() {
 }
 
 #[tokio::test]
+async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connection() {
+    // 100 messages with 300 reactions each are 30 100 elements, more than the client takes in
+    // one frame.
+    let backend = Arc::new(FakeBackend {
+        nested: 300,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let mut chunks = r.messages_chunked(&acct(), &conv(), 250);
+    let mut total = 0;
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.unwrap();
+        assert!(chunk.len() * 301 <= MAX_NESTED_ITEMS);
+        assert!(chunk.iter().all(|m| m.reactions.len() == 300));
+        total += chunk.len();
+    }
+    assert_eq!(total, 250);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+
+    // A message above the limit on its own is an error, and the connection stays.
+    let backend = Arc::new(FakeBackend {
+        nested: MAX_NESTED_ITEMS,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let err = r.messages(&acct(), &conv(), 5).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Service);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_answer_with_too_many_elements_is_cut_or_refused_and_keeps_the_connection() {
+    let backend = Arc::new(FakeBackend {
+        nested: MAX_NESTED_ITEMS + 5,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    // The spaces answer is cut to what one frame holds.
+    let spaces = r.list_spaces(&acct()).await.unwrap();
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].children.len(), MAX_NESTED_ITEMS - 1);
+    // Another answer above the limit is an error, not silence.
+    let a = acct();
+    let hierarchy = r.space_hierarchy(&a, &spaces[0].id, 10);
+    let err = tokio::time::timeout(Duration::from_secs(5), hierarchy)
+        .await
+        .expect("an answer")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Service);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn attachments_stream_in_bounded_chunks_with_credit() {
     // Many more chunks than the window: stalls forever if credit is broken.
     let size = CHUNK_BYTES_TIMES(ATTACHMENT_WINDOW as usize * 5) + 17;
@@ -636,6 +689,49 @@ async fn a_consumer_stalled_too_long_gets_a_resync_not_silent_loss() {
             .any(|w| w == [ConnectionState::Reconnecting, ConnectionState::Connected]),
         "the interface was told to fetch again: {states:?}"
     );
+}
+
+#[tokio::test]
+async fn an_event_the_client_would_refuse_becomes_a_resync_and_keeps_the_connection() {
+    let (backend, r, _s) = default_pair().await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    // More reactions than one frame may hold, and a call hint with a too long id.
+    backend.push_event(&Event::ReactionsChanged {
+        conversation: conv(),
+        message: MessageId("m1".into()),
+        reactions: vec![Reaction::default(); MAX_NESTED_ITEMS + 1],
+    });
+    backend.push_event(&Event::Call(CallEvent::Notice(CallNotice {
+        conversation: ConversationId("c".repeat(calls::MAX_CALL_TEXT + 1)),
+        kind: CallKind::Audio,
+        peer: String::new(),
+        what: NoticeKind::InProgress,
+    })));
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 1,
+    });
+    let mut got = Vec::new();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
+            Ok(Some(Event::Unread { .. })) => break,
+            Ok(Some(e)) => got.push(e),
+            other => panic!("no event after {got:?}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        got,
+        [ConnectionState::Reconnecting, ConnectionState::Connected]
+            .repeat(2)
+            .into_iter()
+            .map(Event::Connection)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
 }
 
 // --- raw protocol ------------------------------------------------------------

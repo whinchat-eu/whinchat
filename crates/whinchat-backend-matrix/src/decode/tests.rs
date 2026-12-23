@@ -180,6 +180,25 @@ fn m_mentions_of_the_content_become_mentions() {
 }
 
 #[test]
+fn repeated_and_too_many_mention_ids_are_bounded() {
+    ctx!(c);
+    // One id thousands of times: one mention.
+    let ev = json!({"type": "m.room.message", "event_id": "$m", "sender": ME,
+        "content": {"msgtype": "m.text", "body": "ping @bob",
+            "m.mentions": {"user_ids": vec![BOB; 9000]}}});
+    assert_eq!(message(decode(&ev, &c)).mentions.len(), 1);
+    // More people than a message may mention: the first ones.
+    let ids: Vec<String> = (0..=MAX_MENTIONS)
+        .map(|i| format!("@u{i}:example.invalid"))
+        .collect();
+    let body = ids.join(" ");
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let ms = find_mentions(&body, &ids, &HashMap::new());
+    assert_eq!(ms.len(), MAX_MENTIONS);
+    assert_eq!(ms[0].account_or_user_id.0, "@u0:example.invalid");
+}
+
+#[test]
 fn mentions_me_comes_from_the_mention_ids_only() {
     ctx!(c);
     let with = |body: &str, mentions: Value| {
@@ -701,6 +720,24 @@ fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
         panic!()
     };
     assert_eq!(reactions.len(), 2, "two keys are two reactions");
+}
+
+#[test]
+fn the_different_reaction_keys_of_a_message_are_capped() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..MAX_REACTION_KEYS {
+        t.apply(&react(&format!("$r{i}"), BOB, "$1", &format!("k{i}")), &c);
+    }
+    // One more key changes nothing; a key already there still counts.
+    assert!(t.apply(&react("$new", BOB, "$1", "new"), &c).is_empty());
+    let ch = t.apply(&react("$again", ME, "$1", "k0"), &c);
+    let Change::Reactions { reactions, .. } = &ch[0] else {
+        panic!()
+    };
+    assert_eq!(reactions.len(), MAX_REACTION_KEYS);
+    assert_eq!((reactions[0].count, reactions[0].mine), (2, true));
 }
 
 #[test]

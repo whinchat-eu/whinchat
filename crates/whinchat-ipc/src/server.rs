@@ -17,9 +17,9 @@ use whinchat_protocol::{
 use whinchat_sandbox::SandboxReport;
 
 use crate::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, MAX_FRAME_BYTES,
-    MAX_LIST_ITEMS, Request, Response, WIRE_VERSION, Welcome, WireError, WireEvent, encode_frame,
-    encoded_size, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, ListItem, MAX_FRAME_BYTES,
+    MAX_LIST_ITEMS, MAX_NESTED_ITEMS, Request, Response, WIRE_VERSION, Welcome, WireError,
+    WireEvent, encode_checked, encode_frame, encoded_size, read_frame, write_encoded,
 };
 
 /// Settings of [`serve_with`]. The defaults are the production values; tests
@@ -295,16 +295,26 @@ fn is_droppable(e: &Event) -> bool {
 }
 
 impl Ctx {
-    /// Queues a frame. A frame that cannot be encoded is a bug of ours, not
-    /// of the peer, and is dropped.
+    /// Queues a frame. A frame that cannot be encoded, or that the client
+    /// would refuse, is a bug of ours, not of the peer, and is dropped.
     async fn send(&self, frame: &Frame) {
-        if let Ok(bytes) = encode_frame(frame) {
+        if let Ok(bytes) = encode_checked(frame) {
             let _ = self.out.send(bytes).await;
         }
     }
 
     async fn respond(&self, id: u64, response: Response) {
-        self.send(&Frame::Response { id, response }).await;
+        // An answer that cannot go out becomes an error, so the call does not wait forever.
+        let bytes = encode_checked(&Frame::Response { id, response }).or_else(|_| {
+            let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
+            encode_frame(&Frame::Response {
+                id,
+                response: Response::Err(e),
+            })
+        });
+        if let Ok(bytes) = bytes {
+            let _ = self.out.send(bytes).await;
+        }
     }
 
     async fn fail(&self, id: u64, kind: ErrorKind, text: &str) {
@@ -409,7 +419,16 @@ impl Ctx {
                 Response::SignInPrompt,
             ),
             Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
-                v.truncate(MAX_LIST_ITEMS);
+                // One frame holds MAX_NESTED_ITEMS list elements: the spaces first, then
+                // their parents and children as far as they fit.
+                v.truncate(MAX_NESTED_ITEMS);
+                let mut left = MAX_NESTED_ITEMS - v.len();
+                for s in &mut v {
+                    s.parents.truncate(left);
+                    left -= s.parents.len();
+                    s.children.truncate(left);
+                    left -= s.children.len();
+                }
                 Response::Spaces(v)
             }),
             Request::SpaceHierarchy {
@@ -789,8 +808,9 @@ impl Ctx {
     }
 
     /// Sends a list as chunks, then `Done`. Chunks hold at most
-    /// `chunk_items` items and stay below the frame limit.
-    async fn send_list<T: serde::Serialize>(
+    /// `chunk_items` items and stay below the frame limit and the element
+    /// limit the client checks.
+    async fn send_list<T: serde::Serialize + ListItem>(
         &self,
         id: u64,
         mut items: Vec<T>,
@@ -801,14 +821,18 @@ impl Ctx {
         let total = items.len() as u64;
         let mut chunk = Vec::new();
         let mut bytes = 0;
+        let mut nested = 0;
         for item in items {
             let size = encoded_size(&item);
-            if size + 64 > MAX_FRAME_BYTES {
+            let n = item.nested();
+            if size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS {
                 let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
                 return self.respond(id, Response::Err(e)).await;
             }
             if !chunk.is_empty()
-                && (chunk.len() >= self.opts.chunk_items || bytes + size + 64 > MAX_FRAME_BYTES)
+                && (chunk.len() >= self.opts.chunk_items
+                    || bytes + size + 64 > MAX_FRAME_BYTES
+                    || nested + n > MAX_NESTED_ITEMS)
             {
                 self.send(&Frame::Data {
                     id,
@@ -816,8 +840,10 @@ impl Ctx {
                 })
                 .await;
                 bytes = 0;
+                nested = 0;
             }
             bytes += size;
+            nested += n;
             chunk.push(item);
         }
         if !chunk.is_empty() {
@@ -918,8 +944,9 @@ impl Ctx {
                         continue;
                     };
                     let frame = Frame::Data { id, data: Data::Event(event) };
-                    if encode_frame(&frame).is_err() {
-                        // An event too large to send: tell the client to fetch.
+                    if encode_checked(&frame).is_err() {
+                        // An event too large to send, or one the client would refuse:
+                        // tell the client to fetch.
                         resync = true;
                         lost += 1;
                     } else {

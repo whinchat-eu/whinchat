@@ -61,6 +61,29 @@ fn many_children_stay_within_the_cap() {
     assert_eq!(parse_children(&events).len(), MAX_CHILDREN);
 }
 
+#[test]
+fn the_links_of_many_large_spaces_stay_within_one_frame() {
+    let id = |i: usize| ConversationId(format!("!r{i}:example.invalid"));
+    let mut spaces: Vec<Space> = (0..MAX_SPACES)
+        .map(|s| Space {
+            id: id(s),
+            name: String::new(),
+            parents: vec![id(0); 10],
+            children: (0..MAX_CHILDREN).map(id).collect(),
+            invited: false,
+        })
+        .collect();
+    fit_links(&mut spaces);
+    let links: usize = spaces
+        .iter()
+        .map(|s| s.parents.len() + s.children.len())
+        .sum();
+    assert_eq!(spaces.len(), MAX_SPACES);
+    assert!(spaces.len() + links <= 20_000);
+    // The first spaces keep all of theirs.
+    assert_eq!(spaces[0].children.len(), MAX_CHILDREN);
+}
+
 const HIERARCHY: &str = r##"{
   "next_batch": "page2",
   "rooms": [
