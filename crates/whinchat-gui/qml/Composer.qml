@@ -648,7 +648,7 @@ Rectangle {
                 enabled: root.usable
                 glyph: "smiley"
                 tip: App.tr("composer-emoji", App.revision)
-                onClicked: emojiPicker.openFor(emojiButton)
+                onClicked: emojiPicker.openFor(emojiButton, frame)
             }
         }
 
