@@ -171,8 +171,9 @@ sheet.
   `m.fully_read` marker still go to your own homeserver, so the unread count follows you to your
   other devices. Other people are not told. Whether to send nothing at all is an open decision of
   the project.
-- **Matrix**, presence off: every sync asks the homeserver to keep you offline, and switching it off
-  sends "offline" once.
+- **Matrix**, presence off: every sync asks the homeserver to keep you offline. Switching it off
+  sends no request of its own: the homeserver shows you offline once its own timeout for the last
+  sync that counted as online has passed.
 - Typing indicators are sent by no backend.
 
 ## Supply chain

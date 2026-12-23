@@ -677,3 +677,54 @@ async fn replay_across_a_sign_out() {
     until(|| !ob.running.lock().unwrap().contains(conv)).await;
     assert!(server.requests().iter().all(|r| r.method != "POST"));
 }
+
+/// A channel post for other channels too, whose send-time link preview is still loading when
+/// the account signs out (and in again): the cross-post, which mints its token from the
+/// current sign-in, sends nothing under the new one.
+#[tokio::test]
+async fn a_cross_post_across_a_sign_out_sends_nothing() {
+    // (An instance of its own: the sign-out must not end other tests' sessions.)
+    let own = crate::instance::Instance::new(Some("outbox-crosspost-switch")).unwrap();
+    crate::instance::scope(own, cross_post_across_a_sign_out()).await;
+}
+
+async fn cross_post_across_a_sign_out() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let server = MockServer::start();
+    let mut config = crate::test_support::signed_in_config();
+    config.set_region_gtms(json!({
+        "chatService": CHAT,
+        "urlpV2": "https://urlp.teams.microsoft.com",
+    }));
+    server.sign_in_with(config.clone());
+    server.mint_tokens();
+    let reached = Arc::new(AtomicBool::new(false));
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    let seen = Arc::clone(&reached);
+    server.on("GET", "https://urlp.teams.microsoft.com/", move |_| {
+        seen.store(true, SeqCst);
+        let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        Reply::json(404, json!({}))
+    });
+    server.on("POST", "https://teams.microsoft.com/api/csa/", |_| {
+        Reply::json(200, json!({"parentMessageId": "1700000000991"}))
+    });
+    let mut o = outgoing("19:general@thread.tacv2", "991");
+    o.content = r#"<p><a href="https://example.com/page">page</a></p>"#.into();
+    o.url_preview_on_send = true;
+    o.cross_post_channels = vec!["19:other@thread.tacv2".into()];
+    let (result, ()) = tokio::join!(post(&o), async {
+        until(|| reached.load(SeqCst)).await;
+        crate::auth::sign_out().unwrap();
+        server.sign_in_with(config);
+        go.send(()).unwrap();
+    });
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|r| !(r.method == "POST" && r.url.contains("/crossposts"))),
+        "{result:?}"
+    );
+}

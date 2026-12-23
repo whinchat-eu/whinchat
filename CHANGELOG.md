@@ -681,6 +681,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The log scrubber also removes the quoted value of a credential field that is not JSON (a
   tracing field `password="…"`, a struct's debug form `access_token: "…"` or `Some("…")`) and
   Synapse access tokens (`syt_…`) on their own.
+- The log scrubber also removes Synapse refresh tokens (`syr_…`) and the access, refresh and
+  compatibility tokens of a Matrix authentication service (`mat_`, `mar_`, `mct_`, `mcr_`), and
+  the values of passphrase, recovery key, TDLib database key and API hash fields.
 - `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
   limits; `SECURITY.md` sums it up.
 - OpenPGP: with the key list missing (the keyring knows it was written), no message is sent at all
@@ -836,6 +839,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that check (and when Retry is pressed).
 - Removing an account now also removes the MLS sessions (with the remembered texts of its
   messages) and the OpenPGP settings of its conversations from the sealed files.
+- Teams: a channel post for other channels too, whose link preview was still loading when the
+  account signed out and in again, went out under the new sign-in (the cross-post mints its token
+  then). The send now stops once the session changed.
 
 ### Packaging
 

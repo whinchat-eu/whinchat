@@ -625,6 +625,11 @@ async fn post_in(o: &Outgoing, started: u64) -> PostResult {
     } else {
         o
     };
+    // (The client and the preview waited on the network; the cross-post below mints its
+    // token from whatever sign-in is current then.)
+    if crate::auth::oauth::session() != started {
+        return signed_out();
+    }
     let body = post_body(o);
     // A post for other channels too (captured 2026-11-24, "TEST 265
     // post edit"): Teams' cross-post call with the same message, less its
