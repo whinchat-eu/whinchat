@@ -63,7 +63,7 @@ Button {
         }
     }
 
-    Menu {
+    AppMenu {
         id: menu
         width: Theme.px(260)
         background: Rectangle {

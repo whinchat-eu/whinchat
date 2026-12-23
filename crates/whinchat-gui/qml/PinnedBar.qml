@@ -112,7 +112,7 @@ Rectangle {
         if (pins.length > 1)
             listMenu.popup(listButton, listButton.width - Theme.px(320), listButton.height)
     }
-    Menu {
+    AppMenu {
         id: listMenu
         background: Rectangle {
             implicitWidth: Theme.px(320)

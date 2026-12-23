@@ -4,7 +4,7 @@ import eu.whinchat.app
 
 // The manual pause of the notifications: 30 minutes, 1 hour, until tomorrow morning, or
 // resume. Used by the rail; the tray menu and the settings offer the same choices.
-Menu {
+AppMenu {
     id: root
     readonly property bool paused: Notifications.pausedUntilMs > 0
     background: Rectangle {

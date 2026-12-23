@@ -220,7 +220,7 @@ Item {
         if (view.currentItem)
             view.currentItem.contextRequested()
     }
-    Menu {
+    AppMenu {
         id: convMenu
         objectName: "conversationMenu"
         property string accountId
@@ -256,7 +256,7 @@ Item {
                 + (convMenu.caps.markUnread === true ? "" : " " + App.tr("conversation-local-only", App.revision))
             onTriggered: Comfort.markUnread(convMenu.accountId, convMenu.convId, !convMenu.unreadNow)
         }
-        Menu {
+        AppMenu {
             id: muteMenu
             objectName: "muteMenu"
             title: App.tr("conversation-mute", App.revision)
