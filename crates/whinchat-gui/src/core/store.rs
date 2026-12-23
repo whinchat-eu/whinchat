@@ -592,7 +592,7 @@ mod tests {
                 a.abbr = wide(MAX_ABBR);
                 a.area = Some(areas[i % MAX_AREAS].id.clone());
                 a.disabled_features = (0..MAX_FEATURES)
-                    .map(|f| format!("{f:0>width$}", width = MAX_FEATURE_LEN))
+                    .map(|f| format!("{f:0>MAX_FEATURE_LEN$}"))
                     .collect();
                 a.calendar_pairs = (0..MAX_CALENDAR_PAIRS)
                     .map(|p| CalendarPair::new(&format!("{p:0>130}")))
