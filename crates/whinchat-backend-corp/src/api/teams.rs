@@ -827,16 +827,20 @@ pub fn team_tag_cards(v: &serde_json::Value) -> Vec<serde_json::Value> {
         .flatten()
         .flat_map(|t| {
             let cards = t["tagCards"].as_array().cloned().unwrap_or_default();
-            cards.into_iter().map(move |mut c| {
-                for (k, from) in [("threadId", "teamId"), ("threadName", "teamName")] {
-                    if c[k].as_str().unwrap_or_default().is_empty()
-                        && let Some(x) = t[from].as_str()
-                    {
-                        c[k] = x.into();
+            // (A card that is not an object is no card; writing a field into it would panic.)
+            cards
+                .into_iter()
+                .filter(serde_json::Value::is_object)
+                .map(move |mut c| {
+                    for (k, from) in [("threadId", "teamId"), ("threadName", "teamName")] {
+                        if c[k].as_str().unwrap_or_default().is_empty()
+                            && let Some(x) = t[from].as_str()
+                        {
+                            c[k] = x.into();
+                        }
                     }
-                }
-                c
-            })
+                    c
+                })
         })
         .collect()
 }
@@ -1208,6 +1212,16 @@ mod tag_tests {
         assert_eq!(cards[0]["threadId"], "19:t1@thread.tacv2");
         assert_eq!(cards[1]["threadName"], "T2");
         assert!(team_tag_cards(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_tag_card_that_is_not_an_object_is_dropped_not_a_panic() {
+        let v = serde_json::json!({"teamTagCards": [
+            {"teamId": "19:t1@thread.tacv2", "teamName": "T1", "tagCards": [1, "x", null, [], {"tagId": "a"}]}
+        ]});
+        let cards = team_tag_cards(&v);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["threadId"], "19:t1@thread.tacv2");
     }
 
     #[test]

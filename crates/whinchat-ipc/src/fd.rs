@@ -26,8 +26,10 @@ pub unsafe fn stream_from_inherited_fd(fd: i32) -> io::Result<UnixStream> {
             "not an inherited descriptor",
         ));
     }
-    // SAFETY: `fstat` only reads the descriptor; a bad number gives EBADF.
+    // SAFETY: `stat` is plain old data, for which all zero bytes are a valid value.
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstat` only reads the descriptor and writes into `stat`, a local of the right
+    // type; a bad number gives EBADF.
     if unsafe { libc::fstat(fd, &raw mut stat) } != 0 {
         return Err(io::Error::last_os_error());
     }

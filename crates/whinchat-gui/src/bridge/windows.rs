@@ -245,25 +245,34 @@ impl qobject::WindowMessagesModel {
         let ops = self.rust().store.plan(&new);
         let none = QModelIndex::default();
         for op in &ops {
-            match *op {
-                Op::Reset => unsafe { self.as_mut().begin_reset_model() },
-                Op::Remove { first, last } => unsafe {
-                    self.as_mut().begin_remove_rows(&none, at(first), at(last));
-                },
-                Op::Insert { first, last } => unsafe {
-                    self.as_mut().begin_insert_rows(&none, at(first), at(last));
-                },
-                Op::Changed { .. } => {}
+            // SAFETY: each begin call is matched by its end call below, around the one `apply`
+            // that changes the rows, and `plan` gives row ranges that are valid for the rows held
+            // at that moment (tested in `core::rows`), as Qt's begin/end contract requires.
+            unsafe {
+                match *op {
+                    Op::Reset => self.as_mut().begin_reset_model(),
+                    Op::Remove { first, last } => {
+                        self.as_mut().begin_remove_rows(&none, at(first), at(last));
+                    }
+                    Op::Insert { first, last } => {
+                        self.as_mut().begin_insert_rows(&none, at(first), at(last));
+                    }
+                    Op::Changed { .. } => {}
+                }
             }
             self.as_mut().rust_mut().store.apply(op, &new);
-            match *op {
-                Op::Reset => unsafe { self.as_mut().end_reset_model() },
-                Op::Remove { .. } => unsafe { self.as_mut().end_remove_rows() },
-                Op::Insert { .. } => unsafe { self.as_mut().end_insert_rows() },
-                Op::Changed { first, last } => {
-                    let top = self.index(at(first), 0, &none);
-                    let bottom = self.index(at(last), 0, &none);
-                    unsafe { self.as_mut().data_changed(&top, &bottom, &QList::default()) };
+            // SAFETY: the end call of the begin call above, after the rows changed; a change
+            // only names rows that exist now (same contract as above).
+            unsafe {
+                match *op {
+                    Op::Reset => self.as_mut().end_reset_model(),
+                    Op::Remove { .. } => self.as_mut().end_remove_rows(),
+                    Op::Insert { .. } => self.as_mut().end_insert_rows(),
+                    Op::Changed { first, last } => {
+                        let top = self.index(at(first), 0, &none);
+                        let bottom = self.index(at(last), 0, &none);
+                        self.as_mut().data_changed(&top, &bottom, &QList::default());
+                    }
                 }
             }
         }

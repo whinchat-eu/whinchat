@@ -1082,8 +1082,9 @@ fn copy_bytes(bases: &Bases, plan: &Plan, side: Side) -> io::Result<u64> {
 fn free_bytes(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `c` is a valid C string and `st` a properly sized, writable struct.
+    // SAFETY: `statvfs` is plain old data, for which all zero bytes are a valid value.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a valid C string and `st` a properly sized, writable struct.
     if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
         return None;
     }
