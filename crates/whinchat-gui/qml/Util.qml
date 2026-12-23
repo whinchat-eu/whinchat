@@ -91,17 +91,14 @@ QtObject {
         return m ? m[1].toLowerCase() : ""
     }
 
-    // External addresses in a message text: [{url, kind}] with kind "image", "gif" or "link".
+    // External addresses in a message text: [{url}].
     // shortcut: finds addresses in the text only; the contract has no attachment roles yet.
     function externalUrls(text) {
         const out = []
         const re = /https?:\/\/[^\s<>"]+/gi
         let m
-        while ((m = re.exec(text || "")) !== null) {
-            const url = m[0].replace(/[.,;:!?)]+$/, "")
-            const path = url.split(/[?#]/)[0].toLowerCase()
-            out.push({ url: url, kind: /\.gif$/.test(path) ? "gif" : /\.(png|jpe?g|webp|bmp)$/.test(path) ? "image" : "link" })
-        }
+        while ((m = re.exec(text || "")) !== null)
+            out.push({ url: m[0].replace(/[.,;:!?)]+$/, "") })
         return out
     }
 

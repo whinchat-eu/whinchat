@@ -123,9 +123,18 @@ Rectangle {
         Repeater {
             model: root.pins.slice().reverse()
             delegate: MenuItem {
+                id: entry
                 required property var modelData
                 objectName: "pinEntry"
                 text: Util.shortText(modelData.sender + ": " + modelData.preview, 80)
+                // The sender's text as text: the entry's own label reads markup (an `<img>`
+                // loads from its server, and ends the program on Qt 6.12).
+                contentItem: Txt {
+                    text: entry.text
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                    verticalAlignment: Text.AlignVCenter
+                }
                 onTriggered: root.jumpRequested(modelData.id)
             }
         }

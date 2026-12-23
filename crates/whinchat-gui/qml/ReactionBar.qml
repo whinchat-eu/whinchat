@@ -45,6 +45,7 @@ Flow {
             contentItem: Text {
                 id: label
                 text: chip.modelData.emoji + " " + chip.modelData.count
+                textFormat: Text.PlainText   // the emoji is the sender's text
                 color: chip.mine ? Theme.accentText : root.fg
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody

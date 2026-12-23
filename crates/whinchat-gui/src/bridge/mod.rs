@@ -110,4 +110,43 @@ mod tests {
         }
         assert!(found >= 15, "found only {found}");
     }
+
+    /// Qt's `Text` reads a string that looks like markup as rich text (`AutoText`), and rich
+    /// text loads `<img src>` from any server: a foreign string (a reaction, a name) in such an
+    /// item contacts that server without a click. So every `Text` names its format.
+    #[test]
+    fn every_qml_text_item_names_its_format() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("qml");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "qml") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in src.match_indices("Text {") {
+                // The type `Text` only, not `FooText {` or `Some.Text {`.
+                if src[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '.')
+                {
+                    continue;
+                }
+                let mut depth = 0;
+                let end = src[at..]
+                    .char_indices()
+                    .find(|&(_, c)| {
+                        depth += i32::from(c == '{') - i32::from(c == '}');
+                        c == '}' && depth == 0
+                    })
+                    .map_or(src.len(), |(i, _)| at + i);
+                if !src[at..end].contains("textFormat:") {
+                    let line = src[..at].lines().count();
+                    missing.push(format!("{}:{line}", path.display()));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "Text without textFormat: {missing:?}");
+    }
 }

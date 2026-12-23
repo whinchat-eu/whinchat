@@ -656,6 +656,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Foreign text is never Qt rich text outside the message body: a reaction (any text the sender
+  chose) was shown with Qt's `AutoText`, so `<img src>` in it made the client contact a host of
+  the sender's choice as soon as the message was on screen, and an `<img>` in a pinned message
+  or a display name crashed the program when the list of pins was opened (Qt 6.12). A source
+  test makes every QML `Text` name its format.
+- QML no longer loads a picture from an address in a message. It decoded the bytes in the
+  interface process instead of the sandboxed decoder, ignored `require_proxy`, `deny_hosts` and
+  the public-address check, allowed plain `http` and local addresses, and one "Load" click also
+  loaded the other picture addresses of the message. The click-only link preview is the way to
+  see what is behind such an address.
+- CLI: a line break in a received text no longer starts a line that reads like a message of
+  its own (a forged `me:` line); further lines of a text are indented.
 - The host of the first corporate account no longer gets `mls-state.bin`: it could overwrite
   the sealed MLS state, which then opened as lost.
 - MLS: a lost state (a file that does not open, is gone while the keyring counter says one was

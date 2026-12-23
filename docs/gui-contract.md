@@ -98,7 +98,7 @@ are the usual `<name>Changed`.
 | `currentCapCalendar`, `currentCapCalls`, `currentCapReactions`, `currentCapAttachments`, `currentCapReadReceipts`, `currentCapTypingIndicator`, `currentCapPresence`, `currentCapLinkPreviews` | bool | capabilities of the selected conversation's account; hide what is false. All false when nothing is selected |
 | `presence` | string | own presence of the selected conversation's account (else of the first account) |
 | `requireQuantumSafe` | bool | global switch "only quantum-safe connections" (default false); change: `setRequireQuantumSafe` |
-| `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
+| `loadExternalOnClick` | bool | server-side link previews show only on click (default true); change: `setLoadExternalOnClick` |
 | `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
 | `callsHideIp` | bool | "Hide my IP address" in calls: only relayed routes, no call without a relay server (default false; the policy key `calls_hide_ip` forces it on and the setting is then shown as managed); change: `setCallsHideIp` |
 | `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
@@ -1136,12 +1136,14 @@ service takes over; the menu says "this computer only" without them). Texts: `co
 
 ## External content
 
-Images from other hosts, link previews and GIFs: when `App.loadExternalOnClick`
-is true, QML shows a placeholder with a "load" button; the button calls
-`unlockExternal` and the `externalUnlocked` role flips. QML shows the content
-when `externalUnlocked || !App.loadExternalOnClick` (this equals
-`externalContentAllowed`). Link previews are shown only if
-`currentCapLinkPreviews`.
+Link previews of a backend that makes them on its server (`currentCapLinkPreviews`):
+when `App.loadExternalOnClick` is true, QML shows a placeholder with a "load" button;
+the button calls `unlockExternal` and the `externalUnlocked` role flips. QML shows the
+content when `externalUnlocked || !App.loadExternalOnClick` (this equals
+`externalContentAllowed`). QML never loads a picture from an address in a message: that
+would decode foreign bytes in the interface process, outside the proxy rules, and one click
+would load every host of the message. Pictures come from the decoder process (attachments)
+and from the click-only link previews (`docs/link-previews.md`).
 
 ## Verification of devices and people
 

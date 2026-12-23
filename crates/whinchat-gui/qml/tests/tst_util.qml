@@ -101,10 +101,8 @@ TestCase {
     function test_external_urls() {
         const u = Util.externalUrls("see https://a.example.invalid/x.PNG, and (https://b.example.invalid/c.gif) or https://c.example.invalid/page.")
         compare(u.length, 3)
-        compare(u[0].kind, "image")
         compare(u[0].url, "https://a.example.invalid/x.PNG")
-        compare(u[1].kind, "gif")
-        compare(u[2].kind, "link")
+        compare(u[1].url, "https://b.example.invalid/c.gif")
         compare(u[2].url, "https://c.example.invalid/page")
         compare(Util.externalUrls("no address here").length, 0)
         compare(Util.externalUrls("javascript:alert(1) file:///etc/passwd").length, 0)
