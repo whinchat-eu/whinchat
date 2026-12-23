@@ -2153,6 +2153,8 @@ impl Inner {
                     inner.cache_remove_account(&key);
                     inner.drafts.remove_account(&key);
                     inner.contacts_forget_account(&key);
+                    inner.pgp.forget_account(&key);
+                    inner.mls.forget_account(&key);
                     inner.quick_forget_account(&key);
                     inner.comfort_forget_account(&key);
                     inner.convo_forget_account(&key);

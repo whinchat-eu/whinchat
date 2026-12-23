@@ -430,6 +430,21 @@ impl Pgp {
         self.changed();
     }
 
+    /// An account was removed: the settings of its conversations go (`<account>|...`).
+    pub fn forget_account(&self, account: &str) {
+        let prefix = format!("{account}|");
+        {
+            let mut g = self.lock();
+            let before = g.file.conv.len();
+            g.file.conv.retain(|k, _| !k.starts_with(&prefix));
+            if g.file.conv.len() == before {
+                return;
+            }
+            Self::persist(&mut g);
+        }
+        self.changed();
+    }
+
     /// Removes the file, the key of it and everything in memory (delete all data).
     pub fn destroy(&self) {
         let mut g = self.lock();

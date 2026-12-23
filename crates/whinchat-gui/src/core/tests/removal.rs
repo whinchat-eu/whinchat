@@ -53,6 +53,15 @@ async fn removing_an_account_leaves_nothing_of_it_in_the_keyring_or_the_files() 
         h.core.sched_view().items_json.contains("corp:p1")
     })
     .await;
+    // An OpenPGP setting and an MLS session of one of its conversations (sealed files).
+    let pgp = h.core.pgp();
+    pgp.set_enabled(true);
+    pgp.set_conv("corp:p1|c2", true, &[], None);
+    assert_eq!(pgp.plan("corp:p1|c2"), crate::core::pgp::Plan::Encrypt);
+    let mls = h.core.mls();
+    mls.set_enabled(true);
+    mls.start("corp:p1|c2").unwrap();
+    assert_ne!(mls.plan("corp:p1|c2"), crate::core::mls::Plan::Plain);
     let mut before = Vec::new();
     files(&dir, &mut before);
     assert!(before.iter().any(|(p, _)| p.contains("corp%3Ap1")));
@@ -87,6 +96,16 @@ async fn removing_an_account_leaves_nothing_of_it_in_the_keyring_or_the_files() 
     assert!(
         !h.core.quick_bookmarks("", "", "").contains("corp:p1"),
         "bookmark"
+    );
+    assert_eq!(
+        h.core.pgp().plan("corp:p1|c2"),
+        crate::core::pgp::Plan::Plain,
+        "OpenPGP setting"
+    );
+    assert_eq!(
+        h.core.mls().plan("corp:p1|c2"),
+        crate::core::mls::Plan::Plain,
+        "MLS session"
     );
     // A scheduled message of the account stays on purpose, marked as one that cannot be sent,
     // so its text is not lost without a word; the person deletes it (`docs/scheduling-rules.md`).

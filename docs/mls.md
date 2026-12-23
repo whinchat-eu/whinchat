@@ -198,7 +198,8 @@ stay unreadable.
   with the old keys. The person rebuilds the session. A file that does not open is set aside as
   `mls-state.bin.unreadable`. The settings backup ([backup.md](backup.md)) never contains MLS
   state or keys.
-- "Delete all local data" removes the file, the set-aside copy and the keyring entry.
+- "Delete all local data" removes the file, the set-aside copy and the keyring entry. Removing an
+  account removes the sessions, pins and remembered texts of its conversations.
 - No plaintext, key or wire payload is written to the log or the traffic log.
 
 ### Lock level
