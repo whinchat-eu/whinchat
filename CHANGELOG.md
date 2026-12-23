@@ -675,6 +675,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads as "switched off" with no sessions, which let a protected chat send in plain text. The
   feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
   A saved session whose group state does not load is broken, not idle.
+- MLS: an older copy of the state put back, a state or a session of another version, and switching
+  the feature off while the state is lost no longer let a protected chat send in plain text; the
+  settings page offers "start again" as well.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").
