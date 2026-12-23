@@ -154,7 +154,7 @@ Item {
                                 : st === "failed" ? App.tr("plugin-state-failed", App.revision)
                                 : st === "idle" ? App.tr("plugin-state-idle", App.revision)
                                 : App.tr("plugin-state-off", App.revision)
-                            color: st === "failed" ? Theme.danger : st === "running" ? Theme.accent : Theme.muted
+                            color: st === "failed" ? Theme.danger : st === "running" ? Theme.link : Theme.muted
                             font.bold: true
                             Accessible.name: text
                         }
