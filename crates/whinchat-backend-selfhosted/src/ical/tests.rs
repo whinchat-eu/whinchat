@@ -731,3 +731,20 @@ fn many_excluded_dates_are_cheap() {
     assert!(events_in_range(&root, r).is_empty());
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
+
+#[test]
+fn an_endless_duration_does_not_overflow() {
+    // About i64::MAX milliseconds: the end would wrap round.
+    for rule in [
+        "",
+        "RRULE:FREQ=DAILY;COUNT=3\r\n",
+        "RDATE:20261217T090000Z\r\n",
+    ] {
+        let t = wrap(&format!(
+            "BEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261216T090000Z\r\nDURATION:P106751991167D\r\n{rule}END:VEVENT\r\nBEGIN:VEVENT\r\nUID:d\r\nRECURRENCE-ID:20261218T090000Z\r\nDTSTART:20261218T100000Z\r\nDURATION:P106751991167D\r\nEND:VEVENT\r\n"
+        ));
+        let v = all(&t, WIDE);
+        assert!(!v.is_empty());
+        assert!(v.iter().all(|i| i.event.end_ms >= i.event.start_ms));
+    }
+}

@@ -46,6 +46,8 @@ pub const ORIGIN_PROPERTY: &str = "X-WHINCHAT-ORIGIN";
 
 const DAY_S: i64 = 86_400;
 const DAY_MS: i64 = DAY_S * 1000;
+/// The longest event read: ten thousand years.
+const MAX_LEN_MS: i64 = 10_000 * 366 * DAY_MS;
 
 /// Why a text is not an iCalendar object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -929,13 +931,14 @@ fn vevent<'a>(c: &'a Component, vtimezones: &[&Component]) -> Option<Vevent<'a>>
     } else {
         0
     };
-    // An end before the start is a malformed event: it keeps no length.
+    // An end before the start is a malformed event: it keeps no length. A
+    // length beyond any calendar is cut, so start plus length cannot overflow.
     let len_ms = if len_ms < 0 {
         0
     } else if start.all_day && len_ms == 0 {
         DAY_MS
     } else {
-        len_ms
+        len_ms.min(MAX_LEN_MS)
     };
     let status = c
         .prop("STATUS")
