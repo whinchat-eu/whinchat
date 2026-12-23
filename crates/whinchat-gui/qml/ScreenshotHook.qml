@@ -198,9 +198,10 @@ Item {
                 window.wizardItem.step = Math.max(0, window.wizardItem.steps.indexOf(name.slice(7)))
             } else if (name.startsWith("settings:")) {
                 window.openSettings(name.slice(9))
-                // The network page ends with the list of ways: show it.
+                // The network page ends with the list of ways: show it, from the proxy heading on
+                // (the end alone cut the heading where the tabs take two rows, as in German).
                 if (name === "settings:network")
-                    later2.run(() => scrollTo(""), 500)
+                    later2.run(() => scrollTo("netProxyTitle"), 500)
             }
         }
     }

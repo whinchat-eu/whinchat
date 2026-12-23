@@ -97,6 +97,7 @@ SettingsPage {
     }
 
     Txt {
+        objectName: "netProxyTitle"
         text: App.tr("net-proxy-title", App.revision)
         font.bold: true
         Layout.topMargin: Theme.s3
