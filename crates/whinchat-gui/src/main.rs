@@ -460,6 +460,26 @@ fn main() {
     let in_process = cfg!(all(debug_assertions, feature = "in-process"))
         && !options.demo
         && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
+    let paths = local_paths(&options, in_process);
+    // One program per profile, and never one that is older than the files: both end here, before
+    // anything of the profile is moved, read into the window or written.
+    let _instance = if options.demo {
+        None
+    } else {
+        match core::profilecheck::lock_instance(&paths) {
+            Ok(lock) => lock,
+            Err(text) => {
+                eprintln!("whinchat: {text}");
+                std::process::exit(1);
+            }
+        }
+    };
+    if !options.demo
+        && let Some(file) = core::profilecheck::newer_file(&paths)
+    {
+        eprintln!("whinchat: {}", core::profilecheck::newer_text(&file));
+        std::process::exit(1);
+    }
     #[cfg(unix)]
     if !options.demo {
         migrate_folder_layout(in_process);
@@ -515,7 +535,6 @@ fn main() {
     // `WHINCHAT_NO_KEYRING`) there is no cache.
     let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
         .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
-    let paths = local_paths(&options, in_process);
     // The organisation's policy (the demo has none, so screenshots stay the same). Loaded before
     // the crash recorder starts, so a forbidden report is never written, not even by an early panic.
     let policy = if options.demo {

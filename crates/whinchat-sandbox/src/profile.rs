@@ -352,6 +352,7 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "contacts.bin",
     "quick.bin",
     "pgp-keys.bin",
+    "mls-state.bin",
     "privacy.json",
     "link-previews.json",
     "crash-reports.json",
@@ -367,7 +368,6 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "rotate-keys-on-next-start",
     "devices.json",
     "mentions-seen.json",
-    "mls-state.bin",
     // The lock of the running interface: a host that took it would keep the program from starting.
     ".instance.lock",
 ];
@@ -667,6 +667,8 @@ mod tests {
             "contacts.bin.tmp",
             "gui-accounts.json.unreadable-2",
             ".instance.lock",
+            "mls-state.bin",
+            "mls-state.bin.unreadable",
         ] {
             std::fs::write(base.join(f), "x").unwrap();
         }
@@ -711,6 +713,8 @@ mod tests {
             "contacts.bin.tmp",
             "gui-accounts.json.unreadable-2",
             ".instance.lock",
+            "mls-state.bin",
+            "mls-state.bin.unreadable",
         ] {
             assert!(!p.rw_files.contains(&base.join(name)), "{name}");
         }

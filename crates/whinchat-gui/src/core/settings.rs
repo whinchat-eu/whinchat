@@ -21,7 +21,7 @@ pub const THEMES: &[&str] = &[
 /// and 500 marks of Matrix-sized keys come to about 150 KB, and the keys may be 1 KiB each. A
 /// bigger file is not ours. The limit must stay above what `save` can write, or one big list
 /// would cost every other setting at the next start.
-const MAX_FILE: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_FILE: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

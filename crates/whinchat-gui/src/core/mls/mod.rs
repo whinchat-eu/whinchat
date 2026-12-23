@@ -8,7 +8,7 @@
 //! Lock order: the state of the core, then the lock of this module. Nothing here calls into
 //! the core while the lock is held (the notification only queues a refresh).
 
-mod store;
+pub(crate) mod store;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +37,15 @@ const MAX_SHOWN: usize = 2000;
 const CODE_PREFIX: &str = "whinchat-mls:1?sn=";
 /// Earlier keys of the other side kept per conversation (the key change history).
 const MAX_HISTORY: usize = 10;
+
+/// The backends whose one-to-one chats can hold a session (`State::mls_eligible`).
+pub const BACKENDS: &[&str] = &["talk", "teamserver", "demo"];
+
+/// Whether the conversation (`backend:profile|id`) is of a backend that can hold a session.
+fn may_hold(conv: &str) -> bool {
+    conv.split_once(':')
+        .is_some_and(|(backend, _)| BACKENDS.contains(&backend))
+}
 
 /// What a send in a conversation must do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,10 +408,13 @@ impl Mls {
         keys: Option<Arc<dyn KeyStore>>,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
-        let (store, plain, status) = store::Store::open(path, keys);
-        let file: File = plain
-            .and_then(|p| serde_json::from_slice(&p).ok())
-            .unwrap_or_default();
+        let (store, plain, mut status) = store::Store::open(path, keys);
+        let parsed = plain.map(|p| serde_json::from_slice::<File>(&p).ok());
+        // A seal that opens around content this version does not read is a lost state too.
+        if matches!(parsed, Some(None)) {
+            status = Status::Unreadable;
+        }
+        let file = parsed.flatten().unwrap_or_default();
         let mut convs = HashMap::new();
         for (k, f) in file.convs {
             let mut c = Conv::new();
@@ -442,7 +454,9 @@ impl Mls {
         let mut inner = Inner {
             store,
             status,
-            enabled: file.enabled,
+            // The switch was in the lost file: assumed on, so the sessions it may have held refuse
+            // plain text and the bar offers "start again".
+            enabled: file.enabled || status == Status::Unreadable,
             rule: Rule::Free,
             identity,
             convs,
@@ -515,7 +529,7 @@ impl Mls {
     pub fn plan(&self, conv: &str) -> Plan {
         let g = self.lock();
         let phase = g.convs.get(conv).map_or(Phase::Idle, |c| c.s.phase());
-        if g.status == Status::Unreadable && g.on() {
+        if g.status == Status::Unreadable && g.on() && may_hold(conv) {
             return Plan::Refuse("error-mls-unreadable");
         }
         if !phase.protects() {

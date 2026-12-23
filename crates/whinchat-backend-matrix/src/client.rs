@@ -375,8 +375,9 @@ impl Inner {
     }
 
     /// Builds the SDK client for `server`: our own HTTP client (rustls, TLS
-    /// 1.2 at least, no redirects), no `.well-known` lookup (the address is
-    /// the homeserver's), no retries, and the encrypted sqlite store when it can be kept.
+    /// 1.2 at least, no redirects), no `.well-known` lookup and no homeserver
+    /// taken from a login answer (the address is the homeserver's, the one the
+    /// policy checked), no retries, and the encrypted sqlite store when it can be kept.
     pub async fn build_client(
         &self,
         server: &Server,
@@ -388,7 +389,8 @@ impl Inner {
             // Sent once: the SDK on its own repeats a request after a server error for up to
             // a quarter of an hour and waits as long as a rate limit asks.
             .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
-            .disable_well_known_lookup(true);
+            .disable_well_known_lookup(true)
+            .respect_login_well_known(false);
         if let (Some(dir), Some(pass)) = (self.store_dir(), passphrase) {
             create_private_dir(&dir)
                 .map_err(|_| Error::new(ErrorKind::Service, "The store could not be created"))?;

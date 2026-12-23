@@ -93,7 +93,7 @@ impl State {
         let Some(slot) = self.slot(account) else {
             return false;
         };
-        matches!(slot.meta.backend.as_str(), "talk" | "teamserver" | "demo")
+        crate::core::mls::BACKENDS.contains(&slot.meta.backend.as_str())
             && slot
                 .conversations
                 .iter()

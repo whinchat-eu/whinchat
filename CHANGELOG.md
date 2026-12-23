@@ -514,6 +514,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not as an error of the service.
 - Group calls: a voice whose packets arrived late was played later than its time, with gaps
   of silence; the mixer now drops what such a voice owes, so it stays in time.
+- Profile data: a second start on the same profile ends with a message instead of running the
+  backends twice; a profile saved by a newer version is not opened (nothing in it is changed);
+  an account store or settings file that does not read is moved aside as `.unreadable` instead of
+  being overwritten by the defaults; a sealed file without read permission is never written
+  over; the move of the old folder layout checks the free space before its copy and leaves the
+  layout of a newer version alone; a missing OpenPGP key list is reported (nothing is encrypted
+  until the copy is back or an empty list is chosen) instead of starting empty. See
+  `docs/data-layout.md`, "When the profile does not open".
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.
@@ -648,6 +656,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The host of the first corporate account no longer gets `mls-state.bin`: it could overwrite
+  the sealed MLS state, which then opened as lost.
+- MLS: a lost state (a file that does not open, is gone while the keyring counter says one was
+  written, holds content this version does not read, or a keyring that does not answer) no longer
+  reads as "switched off" with no sessions, which let a protected chat send in plain text. The
+  feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
+  A saved session whose group state does not load is broken, not idle.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").
@@ -785,6 +800,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
   key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
   licence.
+- Teams: a redirect of a request that carries the Skype token is no longer followed to a
+  SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
+  survive a change of host.
+- Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
+  client kept the token, and sent the password for the cross-signing setup, to that address,
+  also over plain http and past the security policy's checks.
+- Teams: a queued message whose replay was still checking for its server copy when the account
+  signed out could go out under the next sign-in's token. The sign-in session is now taken before
+  that check (and when Retry is pressed).
 
 ### Packaging
 

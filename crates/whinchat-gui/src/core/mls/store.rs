@@ -3,7 +3,8 @@
 //! XChaCha20-Poly1305 with a random 256-bit key in the system keyring (entry `cache:mls-v1`),
 //! never in a file; the keyring entry also keeps a write counter. Without a keyring nothing is
 //! written (`Status::Memory`). A file that does not open is set aside as
-//! `mls-state.bin.unreadable`. A file older than the counter (a backup put back) is returned as
+//! `mls-state.bin.unreadable`; a missing file while the keyring counter says one was written is
+//! `Unreadable` too. A file older than the counter (a backup put back) is returned as
 //! `RolledBack`: the caller keeps its identity and remembered texts but never its group secrets.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore};
 use crate::core::fsutil;
 
-const MAGIC: &[u8; 8] = b"WCMLS001";
+pub(crate) const MAGIC: &[u8; 8] = b"WCMLS001";
 const NONCE_BYTES: usize = 24;
 const KEY_NAME: &str = "mls-v1";
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -83,6 +84,15 @@ impl Store {
             return (s, None, Status::Memory);
         };
         if std::fs::symlink_metadata(&p).is_err() {
+            // A keyring counter means a file was written: a deleted one is a lost state, not a
+            // fresh start. A keyring that does not answer here tells nothing (never used).
+            if let Ok(Some(r)) = keys.load(KEY_NAME)
+                && r.counter > 0
+            {
+                s.counter = r.counter;
+                s.key = Some(r.key);
+                return (s, None, Status::Unreadable);
+            }
             return (s, None, Status::Stored);
         }
         let Ok(record) = keys.load(KEY_NAME) else {
