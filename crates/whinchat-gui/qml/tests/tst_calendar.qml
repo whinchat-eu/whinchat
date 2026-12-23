@@ -134,6 +134,14 @@ Item {
             const bar = g.barRepeater.itemAt(0)
             verify(bar.Accessible.name.indexOf("Family trip") > 0, bar.Accessible.name)
             verify(g.blocks.every(b => !g.shown[b.index].allDay), "no all-day block in the hours")
+            // P12: the French label ("Toute la journée") was cut in the narrow time column.
+            App.setLanguage("fr")
+            wait(30)
+            const label = g.allDayLabel
+            compare(label.text, "Toute la journée")
+            verify(!label.truncated, "the label is not cut")
+            verify(label.y + label.height <= g.allDayStrip.height, "the strip holds the label")
+            App.setLanguage("en")
         }
         function test_the_current_time_has_a_line_on_today() {
             openWeekFromToday()
