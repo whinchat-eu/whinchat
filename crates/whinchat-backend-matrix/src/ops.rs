@@ -157,8 +157,12 @@ impl Inner {
         let server = self.server()?;
         self.check_transport(&server, self.policy()).await?;
         // A fresh sign-in starts from a fresh store; one left by an earlier
-        // attempt may be encrypted with a passphrase that is gone.
-        if let Some(data) = &self.env.data_dir {
+        // attempt may be encrypted with a passphrase that is gone. Without the
+        // keyring the new sign-in keeps its store in memory, and the one on disk
+        // may still belong to the session in the keyring: it stays.
+        if self.env.secrets.is_keyring()
+            && let Some(data) = &self.env.data_dir
+        {
             crate::profile::remove_store(data, &self.profile);
         }
         let passphrase = new_store_passphrase()?;

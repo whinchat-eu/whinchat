@@ -321,7 +321,10 @@ impl Inner {
         let token = login_token(address, &pending.redirect)?;
         let server = self.server()?;
         self.check_transport(&server, self.policy()).await?;
-        if let Some(data) = &self.env.data_dir {
+        // As for the password: only a keyring sign-in replaces the store on disk.
+        if self.env.secrets.is_keyring()
+            && let Some(data) = &self.env.data_dir
+        {
             crate::profile::remove_store(data, &self.profile);
         }
         let passphrase = crate::ops::new_store_passphrase()?;

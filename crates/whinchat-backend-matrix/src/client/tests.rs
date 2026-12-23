@@ -296,3 +296,40 @@ async fn the_user_agent_names_the_program_without_its_version() {
         .collect();
     assert_eq!(agents, ["Whinchat"], "{head}");
 }
+
+/// Without the keyring (it was locked at start, so the account looks signed out) a new sign-in
+/// keeps its store in memory: the store on disk may still belong to the session in the keyring
+/// and is left alone, by the password and by the browser sign-in.
+#[tokio::test]
+async fn a_sign_in_without_the_keyring_leaves_the_store_on_disk() {
+    use whinchat_tls::test_faults::{Fault, FaultProxy};
+    let unused: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let proxy = FaultProxy::https(unused);
+    proxy.inject("", Fault::status(403), usize::MAX);
+    let data =
+        std::env::temp_dir().join(format!("whinchat-matrix-keep-store-{}", std::process::id()));
+    let kept = profile::store_dir(&data, "p").join("matrix-sdk-crypto.sqlite3");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, b"old session").unwrap();
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        state_dir: None,
+        data_dir: Some(data.clone()),
+        extra_roots: vec![proxy.root_der()],
+        direct: true,
+        timing: Timing::default(),
+    };
+    let server = Server::parse(&proxy.url(), SecurityPolicy::default()).unwrap();
+    let i = Arc::new(Inner::new("p", env, Some(server)).unwrap());
+    i.sign_in_password("u", "pw", AccountKind::Personal)
+        .await
+        .unwrap_err();
+    assert!(kept.exists(), "the password sign-in removed the store");
+    let redirect = "http://127.0.0.1:39001/sso/abc";
+    let p = i.begin_sso(None, redirect).unwrap();
+    i.complete_sso(&p, &format!("{redirect}?loginToken=t"))
+        .await
+        .unwrap_err();
+    assert!(kept.exists(), "the browser sign-in removed the store");
+    let _ = std::fs::remove_dir_all(&data);
+}
