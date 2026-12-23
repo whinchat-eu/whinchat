@@ -49,9 +49,42 @@ struct World {
     list_profiles: bool,
 }
 
+/// The longest socket name a world binds (`other.sock`) and the largest pid (`pid_max`).
+const LONGEST_SOCKET: &str = "other.sock";
+const LONGEST_PID: &str = "4194304";
+
+/// Where a world lives: the build's scratch folder, unless the unix sockets in it would not
+/// fit the 107 bytes of `sun_path` (a deep build folder such as an AUR helper's
+/// `~/.cache/paru/clone/whinchat/src/...`); then the temp dir.
+fn world_base(target_tmp: &Path, name: &str) -> PathBuf {
+    let socket = |base: &Path| {
+        base.join(format!("escape-{name}-{LONGEST_PID}"))
+            .join(LONGEST_SOCKET)
+            .as_os_str()
+            .len()
+    };
+    if socket(target_tmp) <= 107 {
+        target_tmp.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    }
+}
+
+#[test]
+fn a_deep_build_folder_still_leaves_room_for_the_sockets() {
+    let deep = PathBuf::from(format!(
+        "/home/{}/.cache/paru/clone/whinchat/src/whinchat-0.1.0-alpha.1/target/tmp",
+        "u".repeat(20)
+    ));
+    let base = world_base(&deep, "plugin-landlock");
+    assert_eq!(base, std::env::temp_dir());
+    let short = Path::new("/tmp/t");
+    assert_eq!(world_base(short, "plugin-landlock"), short);
+}
+
 impl World {
     fn new(name: &str) -> Self {
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        let root = world_base(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
             .join(format!("escape-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in [
