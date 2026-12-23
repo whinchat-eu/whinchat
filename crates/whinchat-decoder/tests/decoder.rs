@@ -550,6 +550,14 @@ async fn a_decoder_that_breaks_its_limits_is_not_believed() {
 
 #[tokio::test]
 async fn the_decoder_gets_no_descriptor_of_its_parent() {
+    // Listing the descriptors needs the switch off; a release build always sandboxes
+    // (docs/sandbox.md), and a sandboxed process is not dumpable. The debug run checks it.
+    if !whinchat_sandbox::developer_switch_compiled_in() {
+        eprintln!(
+            "SKIPPED the_decoder_gets_no_descriptor_of_its_parent: release build, WHINCHAT_SANDBOX is not read"
+        );
+        return;
+    }
     // Leaks a descriptor without close-on-exec, as a careless library could.
     // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
     let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };

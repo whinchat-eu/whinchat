@@ -349,7 +349,8 @@ fn main() -> ExitCode {
         // Memory beyond the cap of the profile.
         "alloc" => {
             let n: usize = arg.parse().unwrap_or(0);
-            outcome(std::panic::catch_unwind(|| vec![1u8; n].len()).is_ok())
+            // black_box: an optimised build would drop the unused allocation and report ALLOWED.
+            outcome(std::panic::catch_unwind(|| std::hint::black_box(vec![1u8; n]).len()).is_ok())
         }
         "state" => {
             // SAFETY: queries.

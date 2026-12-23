@@ -139,6 +139,14 @@ async fn each_host_sandboxes_itself_and_says_so() {
 /// host: the sandbox leaves open descriptors usable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
+    // Listing the descriptors needs the switch off; a release build always sandboxes
+    // (docs/sandbox.md), and a sandboxed process is not dumpable. The debug run checks it.
+    if !whinchat_sandbox::developer_switch_compiled_in() {
+        eprintln!(
+            "SKIPPED the_host_gets_no_descriptor_of_the_interface_but_its_socket: release build, WHINCHAT_SANDBOX is not read"
+        );
+        return;
+    }
     let scratch = Scratch::new("fds");
     // A file of its own, found by its path: the number of a descriptor says nothing
     // about the host, whose runtime opens descriptors with the same numbers.
