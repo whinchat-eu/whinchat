@@ -911,7 +911,7 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
         seed
     };
     let mut ix = index::Index::new(DEFAULT_MAX_INDEXED);
-    let t = std::time::Instant::now();
+    let t = thread_cpu();
     for n in 0..N {
         let len = 6 + (next() % 12) as usize;
         let text: Vec<&str> = (0..len)
@@ -939,7 +939,7 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
             },
         );
     }
-    let build = t.elapsed();
+    let build = thread_cpu() - t;
     assert_eq!(ix.live(), N);
     let queries = [
         "alpha0",
@@ -952,9 +952,9 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
     ];
     let mut worst = std::time::Duration::ZERO;
     for q in queries {
-        let t = std::time::Instant::now();
+        let t = thread_cpu();
         let f = ix.search(q, &Filters::default(), 50, T0);
-        let took = t.elapsed();
+        let took = thread_cpu() - t;
         worst = worst.max(took);
         println!(
             "cache perf: query {q:?}: {} of {} hits in {:?}",
@@ -963,10 +963,23 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
             took
         );
     }
-    println!("cache perf: {N} messages indexed in {build:?}, worst query {worst:?}");
-    // Generous bounds: this also runs in a debug build on a busy machine.
+    println!("cache perf: {N} messages indexed in {build:?}, worst query {worst:?} (CPU time)");
+    // Generous bounds for a debug build. CPU time of this thread, not the wall clock: other
+    // processes on a busy machine do not count against it, a slower algorithm still does.
     assert!(build.as_secs() < 120, "{build:?}");
     assert!(worst.as_millis() < 2000, "{worst:?}");
+}
+
+/// The CPU time this thread has used.
+fn thread_cpu() -> std::time::Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable `timespec`; the clock id is a constant.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut ts) };
+    assert_eq!(rc, 0, "the thread's CPU clock");
+    std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }
 
 // ---- key rotation ----
