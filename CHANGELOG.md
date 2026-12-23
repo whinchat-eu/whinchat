@@ -487,6 +487,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Matrix: with presence switched off (and before the settings of the interface arrive) the
+  homeserver showed the account online, because each sync left the presence to the SDK's
+  default. Every sync now asks to stay offline while presence is off.
 - Mattermost: with read receipts switched off, the read state still went to the server (also
   when "unread" was taken back). It stays here now. With presence switched off, the own status
   is no longer asked for.
@@ -663,6 +666,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads as "switched off" with no sessions, which let a protected chat send in plain text. The
   feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
   A saved session whose group state does not load is broken, not idle.
+- The log scrubber also removes the quoted value of a credential field that is not JSON (a
+  tracing field `password="…"`, a struct's debug form `access_token: "…"` or `Some("…")`) and
+  Synapse access tokens (`syt_…`) on their own.
+- `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
+  limits; `SECURITY.md` sums it up.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

@@ -104,6 +104,11 @@ in the same change.
   locked the older way (iterated S2K), behind the passphrase of the backup file. See
   `docs/keys-and-trust.md`.
 
+## Security
+
+What is protected against whom, and the known gaps (sandbox, TLS, memory, data at rest, single
+sign-on, the Telegram proxy window, `rusty-opus`), are in `docs/threat-model.md`.
+
 ## Platform and packaging
 
 - The sandbox needs a Linux kernel with Landlock; some protections need Landlock ABI 9.

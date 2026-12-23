@@ -44,6 +44,7 @@ mod fault;
 mod firststart;
 mod focus;
 mod keys;
+mod markers;
 mod media;
 mod messaging;
 mod mlsplain;
