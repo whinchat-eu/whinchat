@@ -275,7 +275,14 @@ impl Pgp {
     /// Chooses the keys of a conversation and whether it is encrypted.
     pub fn set_conv(&self, conv: &str, enabled: bool, recipients: &[String], sign: Option<bool>) {
         let mut g = self.lock();
-        if g.locked || !self.enabled() || conv.is_empty() || conv.len() > 512 {
+        // While the keyring does not answer, the list in memory is dropped when the stored one
+        // is read: a conversation set to OpenPGP in it would then send in the clear.
+        if g.locked
+            || g.store.is_blocked()
+            || !self.enabled()
+            || conv.is_empty()
+            || conv.len() > 512
+        {
             return;
         }
         if !g.file.conv.contains_key(conv) && g.file.conv.len() >= super::store::MAX_CONVERSATIONS {

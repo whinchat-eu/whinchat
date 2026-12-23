@@ -598,7 +598,7 @@ fn the_keyring_is_not_asked_before_anything_is_stored_and_a_stored_file_is_never
     // The keyring does not answer at the start: the list is in memory, and the file stays.
     keys.down.store(true, Ordering::SeqCst);
     let r = rig_with(Some(path.clone()), Some(keys.clone()));
-    assert_eq!(r.view("")["status"], "memory");
+    assert_eq!(r.view("")["status"], "blocked");
     keys.down.store(false, Ordering::SeqCst);
     r.pgp.set_enabled(true);
     r.pgp.import_bytes(
@@ -1002,4 +1002,78 @@ fn only_starting_with_an_empty_list_ends_the_block_of_a_lost_one() {
         assert_eq!(r.view("")["status"], "stored", "{how}");
         assert_eq!(r.pgp.plan("a|old"), Plan::Plain, "{how}");
     }
+}
+
+/// The list was gone while the keyring did not answer at the start: that looks like a profile
+/// that never had one. When the keyring answers at the first write and knows of a list, the
+/// list is missing: that write does not turn the loss into a fresh, empty list (in which no
+/// conversation is set to OpenPGP), and the next start still shows it.
+#[test]
+fn a_lost_list_the_keyring_tells_of_only_later_is_never_turned_into_a_fresh_one() {
+    use crate::core::pgp::Plan;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+        r.pgp.set_conv("a|old", true, &[], None);
+    }
+    std::fs::remove_file(&path).unwrap();
+    keys.down.store(true, Ordering::SeqCst);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    keys.down.store(false, Ordering::SeqCst);
+    r.pgp.set_enabled(true);
+    assert_eq!(r.view("")["status"], "missing");
+    assert!(!path.exists());
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    drop(r);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "missing");
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+}
+
+/// While the keyring does not answer, the list in memory is not the stored one: what is set in
+/// it is dropped when the keyring answers and the stored list is read. A conversation set to
+/// OpenPGP then would send in the clear, so none is set meanwhile. The person has a way out:
+/// starting with an empty list for this run, which keeps the stored file for the next start.
+#[test]
+fn while_the_keyring_does_not_answer_nothing_is_set_that_would_be_dropped_and_there_is_a_way_out() {
+    use crate::core::pgp::Plan;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+        r.pgp.set_conv("a|old", true, &[], None);
+    }
+    let stored = std::fs::read(&path).unwrap();
+    keys.down.store(true, Ordering::SeqCst);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "blocked");
+    r.pgp.set_enabled(true);
+    assert_eq!(r.view("")["status"], "blocked");
+    r.pgp.set_conv("a|new", true, &[], None);
+    assert_eq!(r.view("a|new")["convs"]["a|new"]["enabled"], false);
+    assert_eq!(r.pgp.plan("a|new"), Plan::Refuse(SendError::Unavailable));
+    keys.down.store(false, Ordering::SeqCst);
+    assert_eq!(r.pgp.plan("a|old"), Plan::Encrypt);
+    drop(r);
+    // The keyring stays away: starting with an empty list lifts the block for this run only.
+    keys.down.store(true, Ordering::SeqCst);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Unavailable));
+    r.pgp.start_empty_list();
+    assert_eq!(r.view("")["status"], "memory");
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    keys.down.store(false, Ordering::SeqCst);
+    r.pgp.set_enabled(true);
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+    drop(r);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "stored");
+    assert_eq!(r.pgp.plan("a|old"), Plan::Encrypt);
 }

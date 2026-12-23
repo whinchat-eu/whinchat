@@ -17,6 +17,11 @@
 //!   `pgp-keys.bin.unreadable` (one copy), and as with a lost file nothing is written
 //!   until the person says to start with an empty list: nothing is silently destroyed,
 //!   an old state is never silently restored, and the loss never passes unnoticed.
+//! - A file that exists while the keyring does not answer is neither read nor written
+//!   (`Status::Blocked`) until the keyring answers, or the person starts with an empty
+//!   list for this run (the file stays for the next start). A file that is gone while the
+//!   keyring does not answer cannot be told from a list never written; when the keyring
+//!   answers at the first write and knows of a written list, the list is `Missing`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -141,6 +146,8 @@ pub enum Status {
     /// The file is gone, but the keyring knows of a list that was written: nothing is
     /// written until the person chose to start with an empty list.
     Missing,
+    /// A file exists but the keyring did not answer: it is neither read nor written.
+    Blocked,
 }
 
 impl Status {
@@ -151,6 +158,7 @@ impl Status {
             Self::Unreadable => "unreadable",
             Self::RolledBack => "rolled-back",
             Self::Missing => "missing",
+            Self::Blocked => "blocked",
         }
     }
 }
@@ -167,6 +175,9 @@ pub struct Store {
     /// open (`Status::Unreadable`, `Status::RolledBack`): nothing is written, and every save
     /// answers with this status, until [`Store::start_empty`].
     held: Option<Status>,
+    /// No file, and the keyring did not answer when it was looked for: the first write that
+    /// reaches the keyring tells whether a list was written before.
+    unsure: bool,
 }
 
 fn seal(key: &DataKey, plain: &[u8]) -> Option<Vec<u8>> {
@@ -214,6 +225,7 @@ impl Store {
             counter: 0,
             blocked: false,
             held: None,
+            unsure: false,
         };
         let (file, status) = store.reload();
         (store, file, status)
@@ -225,6 +237,7 @@ impl Store {
         self.counter = 0;
         self.blocked = false;
         self.held = None;
+        self.unsure = false;
         let mut file = File::new();
         let (Some(p), Some(keys)) = (self.path.clone(), self.keys.clone()) else {
             return (file, Status::Memory);
@@ -238,13 +251,17 @@ impl Store {
                     self.held = Some(Status::Missing);
                     (file, Status::Missing)
                 }
-                _ => (file, Status::Stored),
+                Ok(_) => (file, Status::Stored),
+                Err(_) => {
+                    self.unsure = true;
+                    (file, Status::Stored)
+                }
             };
         }
         let Ok(record) = keys.load(KEY_NAME) else {
             // The file stays as it is until the keyring answers.
             self.blocked = true;
-            return (file, Status::Memory);
+            return (file, Status::Blocked);
         };
         let counter = record.as_ref().map_or(0, |r| r.counter);
         self.counter = counter;
@@ -294,13 +311,19 @@ impl Store {
             return Status::Memory;
         };
         if self.blocked {
-            return Status::Memory;
+            return Status::Blocked;
         }
         if let Some(held) = self.held {
             return held;
         }
         if self.key.is_none() {
             match keys.load(KEY_NAME) {
+                // The file was gone at the start and the keyring knows of a write now: lost.
+                Ok(Some(r)) if self.unsure && r.counter > 0 => {
+                    self.unsure = false;
+                    self.held = Some(Status::Missing);
+                    return Status::Missing;
+                }
                 Ok(Some(r)) => {
                     self.counter = r.counter;
                     self.key = Some(r.key);
@@ -350,6 +373,12 @@ impl Store {
     /// taken for an old copy).
     pub fn start_empty(&mut self) {
         self.held = None;
+        // The keyring does not answer: the empty list lives in memory for this run, and the
+        // file, neither read nor written, is read at the next start.
+        if self.blocked {
+            self.blocked = false;
+            self.path = None;
+        }
     }
 
     /// Forgets everything: the file, the set-aside copy and the key in the keyring.
