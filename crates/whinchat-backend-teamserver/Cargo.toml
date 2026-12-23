@@ -40,6 +40,8 @@ whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard", "
 whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
 # The MLS wire messages of the interface travel through this backend unchanged (docs/mls.md).
 whinchat-mls = { path = "../whinchat-mls" }
+# The fault tests run on the multi-threaded runtime (the workspace build enables it elsewhere).
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true
