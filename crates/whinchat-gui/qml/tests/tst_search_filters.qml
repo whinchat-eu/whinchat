@@ -24,6 +24,9 @@ Item {
             picker.cursor = { y: 2026, m: 2, d: 10 }
             filters.reset()
             filters.expanded = true
+            results.height = 300
+            App.convSearchJson = ""
+            App.searchJson = ""
         }
         function find(item, pred) {
             for (const c of item.children) {
@@ -66,6 +69,32 @@ Item {
             const top = field.mapToItem(results, 0, 0).y
             verify(top >= 0 && shownBottom(field) - top >= field.height - 1, "the person field is in view")
             results.filters.expanded = false
+        }
+
+        // P12: many matching conversations in a low sidebar pushed the list over the accounts row.
+        function test_many_conversation_hits_stay_inside_a_low_pane() {
+            const hits = []
+            for (let i = 0; i < 12; i++)
+                hits.push({ accountId: "a", convId: "c" + i, accountName: "Demo", accountColor: "#2563eb",
+                            accountAbbr: "DA", title: "Synthetic room " + i, fromServer: false })
+            App.searchJson = JSON.stringify({ query: "room", building: false, total: 0, hits: [] })
+            App.convSearchJson = JSON.stringify({ query: "room", running: false, server: true, asked: false, hits: hits })
+            results.height = 220
+            wait(50)
+            for (const it of [results.filters, results.hitView]) {
+                const bottom = shownBottom(it)
+                verify(bottom <= results.height + 1, String(it) + ": " + bottom + " > " + results.height)
+            }
+            // Every child of the column is drawn inside the pane.
+            const column = results.hitView.parent
+            for (const c of column.children) {
+                if (!c.visible) continue
+                const bottom = shownBottom(c)
+                verify(bottom <= results.height + 1, String(c) + ": " + bottom + " > " + results.height)
+            }
+            results.height = 300
+            App.convSearchJson = ""
+            App.searchJson = ""
         }
 
         // ---- DateGrid.js ----

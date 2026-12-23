@@ -7,6 +7,8 @@ import eu.whinchat.app
 // the field of the sidebar holds more than two characters. `opened` names the message of a hit.
 Item {
     id: root
+    // Whatever is left over in a very low pane never runs over the accounts row below.
+    clip: true
     property string query: ""
     signal opened(string accountId, string convId, string messageId)
     // A contact (the unified list of the people) was chosen: its card opens.
@@ -157,7 +159,8 @@ Item {
                 Accessible.role: Accessible.Heading
                 Accessible.name: text
             }
-            // At most six rows high: the message hits below keep their room.
+            // At most six rows high, and at most a third of a low pane: the message hits below keep
+            // their room.
             ListView {
                 id: convView
                 model: root.convHits
@@ -166,7 +169,8 @@ Item {
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2))
+                Layout.preferredHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2),
+                                                 Math.max(2 * (Theme.px(32) + 2), root.height / 3))
                 ScrollBar.vertical: AppScrollBar { night: true }
                 delegate: Rectangle {
                     id: convHit
