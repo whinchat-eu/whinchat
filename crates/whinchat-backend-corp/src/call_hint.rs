@@ -107,6 +107,7 @@ fn notice_of(ev: &Value, me: Option<&str>) -> Option<CallNotice> {
         .map(str::to_string)
         .or_else(|| xml_text(content, "displayName"))
         .unwrap_or_default();
+    // The id comes from the push unbounded; the wire refuses one above its limit.
     Some(CallNotice {
         conversation: ConversationId(conversation),
         // Whether the call carries video is not in the message; audio is the placeholder.
@@ -114,6 +115,7 @@ fn notice_of(ev: &Value, me: Option<&str>) -> Option<CallNotice> {
         peer: clean_name(&name),
         what,
     })
+    .filter(CallNotice::is_sane)
 }
 
 #[cfg(test)]
@@ -252,5 +254,18 @@ mod tests {
         );
         assert_eq!(n[0].peer, "");
         assert!(n[0].is_sane());
+    }
+
+    #[test]
+    fn a_call_in_a_chat_with_a_too_long_id_says_nothing() {
+        let started = "<partlist alt=\"\"></partlist>";
+        let link = |id: &str| json!({"conversationLink": format!("https://x/v1/users/ME/conversations/{id}")});
+        let long = format!("19:{}@thread.v2", "a".repeat(600));
+        assert!(notices(&push(started, "8:orgid:ann", link(&long)), Some(ME)).is_empty());
+        let fine = notices(
+            &push(started, "8:orgid:ann", link("19:b@thread.v2")),
+            Some(ME),
+        );
+        assert_eq!(fine[0].conversation.0, "19:b@thread.v2");
     }
 }
