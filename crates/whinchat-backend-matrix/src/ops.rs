@@ -81,6 +81,80 @@ pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option
     serde_json::from_str(ev.raw().json().get()).ok()
 }
 
+/// Whether an event of `kind` is shown as a message or changes one (an
+/// edit, a reaction, a poll).
+fn message_like(kind: &str) -> bool {
+    matches!(kind, "m.room.message" | "m.reaction")
+        || crate::poll::is_start(kind)
+        || crate::poll::is_response(kind)
+        || crate::poll::is_end(kind)
+}
+
+/// A message-like event that came in plain into an encrypted room: any
+/// member can send one, or the server under any sender, and the room's lock
+/// would vouch for it. It is not shown (calls are refused the same way).
+fn plain_in_encrypted(ev: &Value, event_encrypted: bool, room_encrypted: bool) -> bool {
+    room_encrypted
+        && !event_encrypted
+        && ev
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(message_like)
+}
+
+/// The events (oldest first, each with whether it came encrypted) that may
+/// be shown: without the ones [`plain_in_encrypted`]. With `history` (a page
+/// of the past) the plain events before the room's encryption event in the
+/// page stay: they were sent before the room was encrypted.
+// shortcut: a server can put a forged encryption event into a page whose real one is older,
+// to show plain events before it as history; the live stream never trusts that.
+pub fn shown_events(
+    events: Vec<(Value, bool)>,
+    room_encrypted: bool,
+    history: bool,
+) -> Vec<(Value, bool)> {
+    let switch = |v: &Value| {
+        v.get("type").and_then(Value::as_str) == Some("m.room.encryption")
+            && v.get("state_key").and_then(Value::as_str) == Some("")
+    };
+    let mut guarded = room_encrypted && !(history && events.iter().any(|(v, _)| switch(v)));
+    events
+        .into_iter()
+        .filter(|(v, encrypted)| {
+            guarded |= switch(v);
+            !plain_in_encrypted(v, *encrypted, guarded)
+        })
+        .collect()
+}
+
+/// One event of `room` fetched on its own, as JSON; `None` for a message-like
+/// one that came in plain into the encrypted room.
+pub fn trusted_json_of(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room: &Room,
+) -> Option<Value> {
+    let v = json_of(ev)?;
+    let room_encrypted = room.encryption_state().is_encrypted();
+    (!plain_in_encrypted(&v, ev.encryption_info().is_some(), room_encrypted)).then_some(v)
+}
+
+/// A page of `room` (newest first, as the server sends it) as JSON, oldest
+/// first, without the events [`shown_events`] leaves out.
+fn page_json(
+    chunk: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    room: &Room,
+) -> Vec<Value> {
+    let events = chunk
+        .iter()
+        .rev()
+        .filter_map(|ev| Some((json_of(ev)?, ev.encryption_info().is_some())))
+        .collect();
+    shown_events(events, room.encryption_state().is_encrypted(), true)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect()
+}
+
 /// Display names of the room's known members by Matrix id.
 pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
     let members = if sync {
@@ -357,9 +431,10 @@ impl Inner {
             room: room.room_id().as_str(),
             names: &names,
         };
-        page.chunk
+        page_json(&page.chunk, room)
             .iter()
-            .find_map(|ev| match decode(&json_of(ev)?, &ctx) {
+            .rev()
+            .find_map(|ev| match decode(ev, &ctx) {
                 Decoded::Message(m) if !m.deleted => {
                     Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
                 }
@@ -386,7 +461,7 @@ impl Inner {
         // than asked for and keep the newest `limit` messages.
         let ask = u32::try_from(limit.saturating_mul(3).clamp(20, 500)).unwrap_or(500);
         let page = room.messages(back(ask)).await.map_err(|e| map_err(&e))?;
-        let events: Vec<Value> = page.chunk.iter().rev().filter_map(json_of).collect();
+        let events = page_json(&page.chunk, &room);
         let mut ids = Vec::new();
         for ev in &events {
             if let Decoded::Message(m) = decode(ev, &ctx) {
@@ -528,7 +603,7 @@ impl Inner {
             .event(&event_id(id)?, None)
             .await
             .map_err(|e| map_err(&e))?;
-        if let Some(v) = json_of(&ev) {
+        if let Some(v) = trusted_json_of(&ev, room) {
             lock(&self.timeline).apply(&v, &ctx);
         }
         Ok(())
@@ -547,7 +622,7 @@ impl Inner {
         if let Some(Change::NeedsTarget(t)) = changes.first().cloned() {
             if let Ok(id) = t.parse::<OwnedEventId>()
                 && let Ok(target) = room.event(&id, None).await
-                && let Some(v) = json_of(&target)
+                && let Some(v) = trusted_json_of(&target, room)
             {
                 let mut tl = lock(&self.timeline);
                 tl.apply(&v, &ctx);
@@ -1341,6 +1416,60 @@ mod tests {
             edit_event("$1", &edit, true).unwrap_err().message(),
             TOO_LONG
         );
+    }
+
+    /// A plain message, edit, reaction or poll in an encrypted room is what a member or the
+    /// server could send under any sender: never shown live; in a page of the past only
+    /// before the room's encryption event. Encrypted ones, undecryptable ones (still
+    /// `m.room.encrypted`), deletions, state and anything in a plain room stay.
+    #[test]
+    fn plain_messages_in_an_encrypted_room_are_not_shown() {
+        let ev = |kind: &str, id: &str| {
+            json!({"type": kind, "event_id": id, "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"}})
+        };
+        let switch = json!({"type": "m.room.encryption", "state_key": "", "event_id": "$enc",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+        let ids = |v: Vec<(Value, bool)>| -> Vec<String> {
+            v.iter()
+                .map(|(e, _)| e["event_id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let batch = vec![
+            (ev("m.room.message", "$plain"), false),
+            (ev("m.room.message", "$sealed"), true),
+            (ev("m.reaction", "$react"), false),
+            (ev("m.poll.start", "$poll"), false),
+            (ev("org.matrix.msc3381.poll.response", "$vote"), false),
+            (ev("m.room.encrypted", "$utd"), false),
+            (ev("m.room.redaction", "$del"), false),
+            (ev("m.room.member", "$join"), false),
+        ];
+        assert_eq!(
+            ids(shown_events(batch.clone(), true, false)),
+            ["$sealed", "$utd", "$del", "$join"]
+        );
+        assert_eq!(
+            ids(shown_events(batch.clone(), false, false)).len(),
+            batch.len()
+        );
+        // History: plain before the encryption event stays, after it not; live, never.
+        let page = vec![
+            (ev("m.room.message", "$old"), false),
+            (switch, false),
+            (ev("m.room.message", "$new"), false),
+            (ev("m.room.message", "$e2e"), true),
+        ];
+        assert_eq!(
+            ids(shown_events(page.clone(), true, true)),
+            ["$old", "$enc", "$e2e"]
+        );
+        assert_eq!(
+            ids(shown_events(page.clone(), true, false)),
+            ["$enc", "$e2e"]
+        );
+        // A page without the encryption event is all after it.
+        assert_eq!(ids(shown_events(page[2..].to_vec(), true, true)), ["$e2e"]);
     }
 }
 
