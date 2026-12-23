@@ -354,7 +354,7 @@ security-legend = Was die Symbole bedeuten
 
 ## Datenschutz
 privacy-external-on-click = Externe Inhalte nur auf Klick laden
-privacy-external-on-click-hint = Bilder, Link-Vorschauen und GIFs von anderen Servern werden erst nach einem Klick auf „Laden“ abgerufen. Bis dahin erfährt der andere Server nicht, dass du die Nachricht gelesen hast.
+privacy-external-on-click-hint = Link-Vorschauen, die ein Dienst auf seinem Server erstellt, erscheinen erst nach einem Klick auf „Laden“; bis dahin wird dafür nichts abgerufen. Bilder hinter Adressen in einer Nachricht werden nie geladen: Sie bleiben Links.
 privacy-hide-notification-text = Benachrichtigungen ohne Nachrichtentext
 privacy-hide-notification-text-hint = Benachrichtigungen sagen nur, dass etwas Neues angekommen ist.
 privacy-accounts = Pro Konto
@@ -2590,7 +2590,7 @@ wizard-welcome-privacy = Diese Einrichtung sendet nichts irgendwohin und schalte
 wizard-language-text = Die Sprache des ganzen Programms. Sie wechselt, sobald du eine wählst.
 wizard-look-text = Die Farben des Programms. Themen mit hohem Kontrast stehen in der Liste. Die kompakte Ansicht macht Listen und Nachrichten dichter.
 wizard-privacy-text = Whinchat spricht nur mit den Diensten deiner Konten und mit nichts sonst, solange du es nicht einschaltest. Das sind die wichtigsten Entscheidungen; jede sagt, was sie tut.
-wizard-privacy-external-hint = Bilder und GIFs von anderen Servern laden erst nach einem Klick. Ein ist die vorsichtige Wahl.
+wizard-privacy-external-hint = Link-Vorschauen deines Dienstes erscheinen erst nach einem Klick; Bilder hinter Adressen in einer Nachricht bleiben Links. Ein ist die vorsichtige Wahl.
 wizard-privacy-previews-hint = Aus: kein Vorschau-Knopf und keine Anfrage. Ein: Ein Klick auf „Vorschau“ lädt genau diese eine Seite.
 wizard-privacy-updates-hint = Aus: Whinchat sucht nie nach einer neuen Version. Ein: eine Anfrage an die Release-Seite des Projekts, ohne persönliche Kennung.
 wizard-privacy-more = Weitere Möglichkeiten, etwa Absturzberichte und was jedes Konto sendet, findest du unter Einstellungen > Datenschutz.

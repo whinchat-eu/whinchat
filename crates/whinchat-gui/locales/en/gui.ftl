@@ -354,7 +354,7 @@ security-legend = What the symbols mean
 
 ## Privacy
 privacy-external-on-click = Load external content only on click
-privacy-external-on-click-hint = Images, link previews and GIFs from other servers are fetched only after you click "Load". Until then the other server does not learn that you read the message.
+privacy-external-on-click-hint = Link previews that a service made on its server appear only after you click "Load"; until then nothing is fetched for them. Pictures at addresses in a message are never loaded: they stay links.
 privacy-hide-notification-text = Notifications without message text
 privacy-hide-notification-text-hint = Notifications only say that something new arrived.
 privacy-accounts = Per account
@@ -2590,7 +2590,7 @@ wizard-welcome-privacy = This setup sends nothing anywhere and turns nothing on 
 wizard-language-text = The language of the whole program. It changes as soon as you pick one.
 wizard-look-text = The colours of the program. Themes with high contrast are in the list. The compact view makes lists and messages denser.
 wizard-privacy-text = Whinchat only talks to the services of your accounts, and to nothing else unless you switch it on. These are the choices that matter most; each says what it does.
-wizard-privacy-external-hint = Images and GIFs from other servers load only after you click. On is the careful choice.
+wizard-privacy-external-hint = Link previews made by your service appear only after a click; pictures at addresses in a message stay links. On is the careful choice.
 wizard-privacy-previews-hint = Off: no preview button and no request. On: a click on "Preview" fetches that one page.
 wizard-privacy-updates-hint = Off: Whinchat never looks for a new version. On: one request to the release page of the project, with no personal identifier.
 wizard-privacy-more = More choices, such as crash reports and what each account sends, are under Settings > Privacy.

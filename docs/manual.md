@@ -73,8 +73,9 @@ lists every host.
 
 - **Off until you switch it on:** the check for updates, crash reports, OpenPGP messages, local
   translation and summary, plugins.
-- **Careful by default:** images and GIFs from other servers load only when you click; a link
-  preview is fetched only when you press "Preview"; tracking parameters are cut from links.
+- **Careful by default:** pictures at addresses in a message are never loaded, they stay links; a
+  link preview that a service made appears only when you click "Load", and the program fetches
+  one itself only when you press "Preview"; tracking parameters are cut from links.
 - **Panic lock:** Ctrl+Alt+L (you can change the key) covers the window and empties the views; the
   tray menu has "Lock now" too (`docs/privacy-features.md`). The microphone and the camera stop at
   once.

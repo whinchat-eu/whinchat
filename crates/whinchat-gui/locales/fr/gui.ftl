@@ -355,7 +355,7 @@ security-legend = Signification des symboles
 
 ## Machine translated: Confidentialité
 privacy-external-on-click = Charger le contenu externe seulement après un clic
-privacy-external-on-click-hint = Les images, aperçus de liens et GIF d'autres serveurs ne sont récupérés qu'après un clic sur « Charger ». D'ici là, l'autre serveur ne sait pas que tu as lu le message.
+privacy-external-on-click-hint = Les aperçus de liens qu'un service crée sur son serveur n'apparaissent qu'après un clic sur « Charger » ; d'ici là, rien n'est récupéré pour eux. Les images derrière les adresses d'un message ne sont jamais chargées : elles restent des liens.
 privacy-hide-notification-text = Notifications sans texte du message
 privacy-hide-notification-text-hint = Les notifications indiquent seulement que quelque chose de nouveau est arrivé.
 privacy-accounts = Par compte
@@ -2591,7 +2591,7 @@ wizard-welcome-privacy = Cette configuration n'envoie rien nulle part et n'activ
 wizard-language-text = La langue de tout le programme. Elle change dès que tu en choisis une.
 wizard-look-text = Les couleurs du programme. Les thèmes à contraste élevé sont dans la liste. L'affichage compact rend les listes et les messages plus denses.
 wizard-privacy-text = Whinchat ne parle qu'aux services de tes comptes, et à rien d'autre tant que tu ne l'actives pas. Voici les choix les plus importants ; chacun dit ce qu'il fait.
-wizard-privacy-external-hint = Les images et GIF d'autres serveurs ne se chargent qu'après un clic. Activé est le choix prudent.
+wizard-privacy-external-hint = Les aperçus de liens de ton service n'apparaissent qu'après un clic ; les images derrière les adresses d'un message restent des liens. Activé est le choix prudent.
 wizard-privacy-previews-hint = Désactivé : pas de bouton d'aperçu et aucune requête. Activé : un clic sur « Aperçu » charge cette seule page.
 wizard-privacy-updates-hint = Désactivé : Whinchat ne cherche jamais de nouvelle version. Activé : une requête vers la page des versions du projet, sans identifiant personnel.
 wizard-privacy-more = D'autres choix, comme les rapports de plantage et ce que chaque compte envoie, sont sous Paramètres > Confidentialité.

@@ -77,9 +77,10 @@ wird; das Datenblatt listet jeden Server.
 
 - **Aus, bis du es einschaltest:** die Suche nach Updates, Absturzberichte, OpenPGP-Nachrichten,
   lokale Übersetzung und Zusammenfassung, Plugins.
-- **Vorsichtig von Anfang an:** Bilder und GIFs von anderen Servern laden erst auf Klick; eine
-  Linkvorschau wird erst geholt, wenn du „Vorschau“ drückst; Tracking-Parameter werden aus Links
-  entfernt.
+- **Vorsichtig von Anfang an:** Bilder hinter Adressen in einer Nachricht werden nie geladen, sie
+  bleiben Links; eine Link-Vorschau, die ein Dienst erstellt hat, erscheint erst nach einem Klick
+  auf „Laden“, und selbst holt das Programm eine erst, wenn du „Vorschau“ drückst;
+  Tracking-Parameter werden aus Links entfernt.
 - **Panik-Sperre:** Strg+Alt+L (die Taste kannst du ändern) deckt das Fenster ab und leert die
   Ansichten; das Menü im Infobereich hat auch „Jetzt sperren“. Mikrofon und Kamera gehen dabei
   sofort aus.

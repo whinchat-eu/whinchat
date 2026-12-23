@@ -77,9 +77,10 @@ de données liste chaque serveur.
 
 - **Éteint tant que tu ne l'actives pas :** la recherche de mises à jour, les rapports de plantage,
   les messages OpenPGP, la traduction et le résumé locaux, les plugins.
-- **Prudent par défaut :** les images et GIF d'autres serveurs ne se chargent qu'au clic ; l'aperçu
-  d'un lien n'est chargé que si tu appuies sur « Aperçu » ; les paramètres de pistage sont retirés
-  des liens.
+- **Prudent par défaut :** les images derrière les adresses d'un message ne sont jamais chargées,
+  elles restent des liens ; l'aperçu de lien créé par un service n'apparaît qu'après un clic sur
+  « Charger », et le programme n'en charge un lui-même que si tu appuies sur « Aperçu » ; les
+  paramètres de pistage sont retirés des liens.
 - **Verrou de panique :** Ctrl+Alt+L (tu peux changer la touche) couvre la fenêtre et vide les vues ;
   le menu de la zone de notification a aussi « Verrouiller maintenant ». Le micro et la caméra
   s'arrêtent aussitôt.

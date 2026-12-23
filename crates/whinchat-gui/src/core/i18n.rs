@@ -214,6 +214,24 @@ mod tests {
         }
     }
 
+    /// Pictures at addresses in a message are never loaded (they stay links); the switch only
+    /// holds back the link previews a service made. The hints must not promise otherwise.
+    #[test]
+    fn the_external_content_hints_do_not_promise_pictures_after_a_click() {
+        for (lang, picture, link) in [
+            ("en", "Images", "link"),
+            ("de", "Bilder und GIFs", "Link"),
+            ("fr", "images et GIF", "lien"),
+        ] {
+            let l = localizer(lang);
+            for k in ["privacy-external-on-click-hint", "wizard-privacy-external-hint"] {
+                let t = l.tr(k);
+                assert!(!t.contains(picture) && !t.contains("GIF"), "{lang} {k}: {t}");
+                assert!(t.contains(link), "{lang} {k}: {t}");
+            }
+        }
+    }
+
     #[test]
     fn every_backend_has_a_name_and_a_hint_in_every_language() {
         for lang in ["en", "de", "fr"] {
