@@ -692,6 +692,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same way, and no longer gives way to a new empty list at the next change on the settings
   page (switching on, an import, a conversation setting, a removed account), which turned the
   chats set to OpenPGP into plain text. Only "Start with an empty key list" ends the block.
+- A file name in the message menu ("Save …") and in the tooltips of the file buttons is shown as
+  text. Both labels read markup (an `<img>` in the menu entry crashes Qt 6.12); received names
+  reach them only through `sanitize_filename`, which already replaces `<` and `>`, so this is
+  a second line of defence.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

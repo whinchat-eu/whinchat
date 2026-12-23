@@ -426,8 +426,17 @@ Rectangle {
         Repeater {
             model: msgMenu.b && msgMenu.b.canDownload && !msgMenu.b.deleted ? msgMenu.b.attachments : []
             delegate: MenuItem {
+                id: saveEntry
                 required property var modelData
                 text: App.trArgs("attach-download", JSON.stringify({ name: modelData.name }), App.revision)
+                // The sender chose the name: the entry's own label reads markup (an `<img>` loads
+                // from its server, and ends the program on Qt 6.12).
+                contentItem: Txt {
+                    text: saveEntry.text
+                    elide: Text.ElideMiddle
+                    wrapMode: Text.NoWrap
+                    verticalAlignment: Text.AlignVCenter
+                }
                 onTriggered: root.download(msgMenu.b, modelData)
             }
         }
