@@ -70,6 +70,8 @@ pub mod test_support;
 pub mod fuzzing;
 
 #[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
 mod events_tests;
 #[cfg(test)]
 mod fuzz_tests;

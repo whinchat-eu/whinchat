@@ -886,3 +886,65 @@ async fn a_file_that_changes_size_during_a_session_upload_never_completes_it() {
         .unwrap_err();
     assert!(format!("{e:#}").contains("Reading the file"), "{e:#}");
 }
+
+// --- The shared contract of the backends -----------------------------------
+
+#[tokio::test]
+async fn the_backend_keeps_the_contract() {
+    use whinchat_protocol::contract::{self, Fixture};
+    use whinchat_protocol::{AccountId, ConversationId, MessageId};
+    let server = MockServer::start();
+    let conv_url = format!("{CHAT}/v1/users/ME/conversations/19%3Aattach-1%40thread.v2");
+    let mine = json!({
+        "id": "1800", "clientmessageid": "c1800", "messagetype": "RichText/Html",
+        "contenttype": "Text", "content": "<p>mine</p>",
+        "from": format!("{CHAT}/v1/users/ME/contacts/8:orgid:{ME_OID}"),
+        "imdisplayname": "Demo Me", "conversationid": THREAD,
+        "originalarrivaltime": "2026-11-01T10:00:00.000Z",
+        "composetime": "2026-11-01T10:00:00.000Z",
+    });
+    mock_chat_upload(&server, &format!("{GRAPH}/me/drive/root:/"));
+    server.json(
+        "GET",
+        &conv_url,
+        200,
+        json!({ "lastMessage": mine.clone() }),
+    );
+    let listed = mine.clone();
+    server.on("GET", &format!("{conv_url}/messages"), move |r| {
+        if r.url.contains("/messages/1800") {
+            Reply::json(200, listed.clone())
+        } else {
+            Reply::json(200, json!({ "messages": [listed.clone()] }))
+        }
+    });
+    server.json("PUT", &conv_url, 200, json!({}));
+    server.json("DELETE", &conv_url, 200, json!({}));
+    let body = png(3_000);
+    let sent = body.clone();
+    server.on("GET", &format!("{GRAPH}/shares/u!"), move |_| {
+        Reply::bytes(200, "image/png", sent.clone())
+    });
+    let b = crate::corp_backend::CorpBackend::with_profile("contract").unwrap();
+    b.instance().run(|| {
+        crate::config::test_config::set(Some(crate::test_support::signed_in_config()));
+    });
+    // Reading the message list is the messages' own flow: with read receipts off the count
+    // here still needs the newest message.
+    let requests = || {
+        server
+            .requests()
+            .iter()
+            .filter(|r| !(r.method == "GET" && r.path().ends_with("/messages")))
+            .count()
+    };
+    contract::all(&Fixture {
+        backend: &b,
+        account: AccountId(ME_OID.into()),
+        conversation: ConversationId(THREAD.into()),
+        own_message: MessageId("1800".into()),
+        attachment: Some((id_of(&file("pic.png", OBJECT)), body)),
+        requests: Some(&requests),
+    })
+    .await;
+}

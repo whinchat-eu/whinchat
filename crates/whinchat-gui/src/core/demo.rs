@@ -1503,11 +1503,8 @@ impl Backend for DemoBackend {
             }
             // A sent file is kept as a name and a size only; a download of it
             // shows invented text of that size.
+            // (`push_own` holds the data lock: the closure must not take it again.)
             self.shared.push_own(conversation, |m, _| {
-                let n = {
-                    let d = lock(&self.shared.data);
-                    d.counter
-                };
                 m.attachments = vec![upload.name.clone()];
                 // A voice message plays the demo's tone again; other files are invented text.
                 let voice = upload.voice.is_some();
@@ -1515,7 +1512,7 @@ impl Backend for DemoBackend {
                     id: AttachmentId(if voice {
                         "demo-voice".to_string()
                     } else {
-                        format!("demo-sent-{n}")
+                        format!("demo-sent-{}", m.id.0)
                     }),
                     name: upload.name.clone(),
                     mime: upload.mime.clone(),
@@ -1703,6 +1700,72 @@ mod tests {
         );
         assert!(list.iter().any(|c| c.unread > 0));
         assert_eq!(b.conversations(&acct(), 3).await.unwrap().len(), 3);
+    }
+
+    /// A sent file comes back in the list; sending it took a lock the demo already held.
+    #[test]
+    fn a_sent_file_is_listed_without_a_lockup() {
+        let b = Arc::new(demo());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sender = b.clone();
+        std::thread::spawn(move || {
+            let c = futures::executor::block_on(sender.conversations(&acct(), 8))
+                .unwrap()
+                .remove(0)
+                .id;
+            let up = AttachmentUpload {
+                name: "a.txt".into(),
+                mime: "text/plain".into(),
+                size: 3,
+                bytes_source: AttachmentSource::Inline(b"abc".to_vec()),
+                voice: None,
+            };
+            let sent = futures::executor::block_on(sender.send_attachment(&acct(), &c, &up));
+            let _ = tx.send((sent, c));
+        });
+        let (sent, c) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the demo locked up");
+        sent.unwrap();
+        let list = futures::executor::block_on(b.messages(&acct(), &c, 50)).unwrap();
+        let file = list.iter().rev().find(|m| m.attachments == ["a.txt"]);
+        assert!(file.is_some_and(|m| m.attachment_info[0].id.0.starts_with("demo-sent-")));
+    }
+
+    /// The shared contract of the backends (no network here, so no request is counted).
+    #[tokio::test]
+    async fn the_demo_keeps_the_contract() {
+        use whinchat_protocol::contract::{self, Fixture};
+        let b = demo();
+        let c = b.conversations(&acct(), 8).await.unwrap().remove(0).id;
+        b.send_message(&acct(), &c, "mine").await.unwrap();
+        let up = AttachmentUpload {
+            name: "a.txt".into(),
+            mime: "text/plain".into(),
+            size: 20,
+            bytes_source: AttachmentSource::Inline(vec![b'a'; 20]),
+            voice: None,
+        };
+        b.send_attachment(&acct(), &c, &up).await.unwrap();
+        let list = b.messages(&acct(), &c, 50).await.unwrap();
+        let mine = list.iter().rev().find(|m| m.from_me && m.text == "mine");
+        let file = list.iter().rev().find_map(|m| m.attachment_info.first());
+        // What the demo invents for a file it was sent.
+        let bytes = b"Synthetic demo content, nothing real is in this file.\n"
+            .iter()
+            .copied()
+            .cycle()
+            .take(20)
+            .collect();
+        contract::all(&Fixture {
+            backend: &b,
+            account: acct(),
+            conversation: c.clone(),
+            own_message: mine.unwrap().id.clone(),
+            attachment: Some((file.unwrap().id.clone(), bytes)),
+            requests: None,
+        })
+        .await;
     }
 
     #[tokio::test]

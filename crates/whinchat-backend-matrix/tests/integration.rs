@@ -1843,3 +1843,57 @@ async fn only_a_chat_of_two_can_be_called() {
         ErrorKind::Unsupported
     );
 }
+
+/// The shared contract of the backends. Requests to the homeserver are not counted here: that
+/// a switched-off call sends nothing is the unit test
+/// `a_switched_off_feature_is_hidden_and_refused_before_any_request`.
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn the_backend_keeps_the_contract() {
+    use whinchat_protocol::contract::{self, Fixture};
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let text = unique("contract own");
+    a.send_message(&ame, &g, &text).await.unwrap();
+    let bytes: Vec<u8> = (0..3000u32).map(|n| (n % 241) as u8).collect();
+    let name = format!("contract-{}.bin", std::process::id());
+    a.send_attachment(
+        &ame,
+        &g,
+        &AttachmentUpload {
+            voice: None,
+            name: name.clone(),
+            mime: "application/octet-stream".into(),
+            size: bytes.len() as u64,
+            bytes_source: AttachmentSource::Inline(bytes.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    let hist = a.messages(&ame, &g, 20).await.unwrap();
+    let mine = hist
+        .iter()
+        .rev()
+        .find(|m| m.text == text)
+        .unwrap()
+        .id
+        .clone();
+    let file = hist
+        .iter()
+        .rev()
+        .find(|m| m.attachments == [name.clone()])
+        .unwrap()
+        .attachment_info[0]
+        .id
+        .clone();
+    contract::all(&Fixture {
+        backend: &a,
+        account: ame.clone(),
+        conversation: g,
+        own_message: mine,
+        attachment: Some((file, bytes)),
+        requests: None,
+    })
+    .await;
+}

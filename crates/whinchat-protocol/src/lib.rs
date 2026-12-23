@@ -8,6 +8,8 @@ pub mod backend;
 pub mod calendar;
 pub mod calls;
 pub mod content;
+#[cfg(feature = "contract")]
+pub mod contract;
 pub mod error;
 pub mod event;
 pub mod filename;

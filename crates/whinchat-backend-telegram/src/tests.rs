@@ -2504,3 +2504,42 @@ async fn a_call_that_rings_is_a_hint_and_the_call_api_is_never_used() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn the_backend_keeps_the_contract() {
+    use whinchat_protocol::contract::{self, Fixture};
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    b.conversations(&acc, 10).await.unwrap(); // fills the chat cache
+    let data = pdf(150_000);
+    rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: data.clone(),
+            thumbnail: None,
+        },
+    );
+    let list = b.messages(&acc, &conv, 10).await.unwrap();
+    let id = list.last().unwrap().attachment_info[0].id.clone();
+    // Removing TDLib's local copy after a download goes nowhere, and it runs late.
+    let requests = || {
+        rig.fake
+            .world()
+            .requests
+            .iter()
+            .filter(|r| r["@type"] != "deleteFile")
+            .count()
+    };
+    contract::all(&Fixture {
+        backend: &b,
+        account: acc.clone(),
+        conversation: conv,
+        own_message: MessageId((2 * STEP).to_string()),
+        attachment: Some((id, data)),
+        requests: Some(&requests),
+    })
+    .await;
+}

@@ -23,6 +23,8 @@ libc = { version = "0.2", optional = true }
 # Test builds refuse the real profile (`paths::refuse_real_profile`); every crate turns it on
 # in its dev-dependencies, so no shipped binary has it.
 test-guard = ["dep:libc"]
+# The shared suite of the backends' tests (`contract`); never in a release.
+contract = []
 
 [lints]
 workspace = true

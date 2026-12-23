@@ -1285,3 +1285,58 @@ fn the_sheet_and_the_capabilities_name_attachments() {
             .contains(&whinchat_protocol::DataCategory::Files)
     );
 }
+
+// --- The shared contract of the backends -----------------------------------
+
+#[tokio::test]
+async fn the_backend_keeps_the_contract() {
+    use whinchat_protocol::MessageId;
+    use whinchat_protocol::contract::{self, Fixture};
+    let raw = Raw::start();
+    raw.talk_accepts_uploads();
+    // (Registered last, so it answers before the one of the uploads.)
+    raw.reply(
+        "GET",
+        "/ocs/v2.php/cloud/capabilities",
+        Out::ocs(
+            &json!({"capabilities": {"spreed": {
+                "features": crate::actions_tests::ALL,
+                "config": {"attachments": {"allowed": true, "folder": "/Talk"}},
+            }}})
+            .to_string(),
+        ),
+    );
+    raw.reply("GET", "/ocs/v2.php/apps/spreed/api/v4/room", Out::ocs("[]"));
+    let chat = format!("/ocs/v2.php/apps/spreed/api/v1/chat/{ROOM}");
+    raw.reply(
+        "GET",
+        &chat,
+        Out::ocs(&format!(
+            r#"[{{"id":9,"token":"{ROOM}","actorType":"users","actorId":"alice","actorDisplayName":"Demo alice","timestamp":1700000000,"message":"x","messageParameters":[],"messageType":"comment"}}]"#
+        )),
+    );
+    raw.reply("POST", &chat, Out::json(201, "{}"));
+    raw.reply("PUT", &chat, Out::json(200, "{}"));
+    raw.reply("DELETE", &chat, Out::json(200, "{}"));
+    let file = png(300);
+    raw.reply(
+        "GET",
+        "/remote.php/dav/files/alice/",
+        Out::new(200, "image/png", file.clone()),
+    );
+    let dir = TmpDir::new();
+    let (b, acc) = backend(&raw, &dir);
+    // The server's capabilities decide the message actions: asked with the first list.
+    b.conversations(&acc, 5).await.unwrap();
+    let a = one("a.png", "Talk/a.png", file.len() as u64, "image/png");
+    let requests = || raw.requests().len();
+    contract::all(&Fixture {
+        backend: &b,
+        account: acc.clone(),
+        conversation: room(),
+        own_message: MessageId("9".into()),
+        attachment: Some((a.id, file)),
+        requests: Some(&requests),
+    })
+    .await;
+}

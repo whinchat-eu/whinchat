@@ -592,6 +592,10 @@ impl Inner {
     // ---- presence and people ----
 
     pub async fn presence(&self) -> Result<Presence> {
+        // (Switched off: the server is not asked.)
+        if !self.privacy().feature_enabled(feature::PRESENCE) {
+            return Ok(Presence::Unknown);
+        }
         let st: Status = self
             .fetch(Req::get(
                 "/users/me/status",

@@ -487,6 +487,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mattermost: with read receipts switched off, the read state still went to the server (also
+  when "unread" was taken back). It stays here now. With presence switched off, the own status
+  is no longer asked for.
+- A feature switched off in the data sheet is hidden in every backend: Matrix no longer sends
+  attachments, reactions, edits and deletions, people searches and single sign-on requests with
+  their switch off, and Talk, Mattermost, Teams and the demo hide what they already refused
+  (attachments, presence, link previews, the calendar). The switch "Show when I am typing" is
+  gone: no backend sends typing notices.
+- A shared test suite (`whinchat_protocol::contract`) runs the same checks against every
+  backend's mock: sending, editing, deleting, reading, files and switched-off features.
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.

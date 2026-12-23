@@ -18,6 +18,15 @@ Rules that hold for everything below:
   changes) arrives through `Event`, never through callbacks.
 - Code that builds a `Message` or `Capabilities` uses `..Default::default()`, so
   it stays valid when fields are added.
+- A feature the person switched off in the data sheet is not offered: its
+  `Capabilities` flag is `false`, and its calls fail with `PermissionDenied` (or
+  `Unsupported`) before any request. The switches of the privacy page itself stay:
+  `read_receipts` (reading then tells the service nothing) and `typing_indicator`,
+  which no backend sets, because no call of the trait sends typing notices.
+- `whinchat_protocol::contract` (feature `contract`, tests only) checks these rules and
+  sending, editing, deleting, reading and files once for all backends. Every backend
+  runs it against its own mock or fake (`the_backend_keeps_the_contract`; Matrix
+  against the local Synapse in `tests/integration.rs`, the demo without a network).
 
 ## Attachments (`Capabilities::attachments`, `max_attachment_bytes`)
 

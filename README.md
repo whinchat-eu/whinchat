@@ -153,7 +153,7 @@ What exists today:
 - **Optional quantum-safe-only mode.** A global setting that refuses every
   connection without a post-quantum key exchange (off by default). The
   handshake is checked before any request data is sent, also through a proxy.
-- **Privacy settings.** Per account: read receipts and typing indicator, and
+- **Privacy settings.** Per account: read receipts, and
   every optional feature of the data sheet (for example link previews, GIFs, external
   images, presence). Globally: load external content only on click (on by
   default), notifications without message text, and "delete all local data".
