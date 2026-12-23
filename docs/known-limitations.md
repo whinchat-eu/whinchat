@@ -47,9 +47,14 @@ in the same change.
   elsewhere it searches the list the backend has read. A search the service could not answer
   shows an error with a retry, not "no hits". Setting or clearing the list filter at 5,000 rows
   takes 90 to 140 ms.
-- **Matrix, read receipts off:** a private read receipt (`m.read.private`) and the `m.fully_read`
-  marker still go to your own homeserver (so the unread count follows you to your other devices);
-  nobody else sees them. Whether to send nothing at all is still open.
+- **Matrix, read receipts off:** today a private read receipt (`m.read.private`) and the
+  `m.fully_read` marker still go to your own homeserver (so the unread count follows you to your
+  other devices); nobody else sees them. Whether to send nothing at all is still open.
+- **Presence off does not make an account look offline at once.** Matrix changes only the presence
+  that the next sync reports and sends no request of its own, so the account stays "online" until
+  the homeserver times it out. Mattermost probably sets the status online on the server whenever
+  the WebSocket is active, whatever the switch says (not verified). Whether TDLib shows a Telegram
+  account online by itself is not verified.
 - **Typing notices** are neither sent nor shown, so there is no switch for them.
 
 ## Calls

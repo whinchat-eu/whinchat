@@ -174,8 +174,12 @@ sheet.
   `m.fully_read` marker still go to your own homeserver, so the unread count follows you to your
   other devices. Other people are not told. Whether to send nothing at all is an open decision of
   the project.
-- **Matrix**, presence off: every sync asks the homeserver to keep you offline, and switching it off
-  sends "offline" once.
+- **Matrix**, presence off: every sync from then on asks the homeserver to keep you offline.
+  Switching it off sends no request of its own, so the account stays "online" for others until
+  the homeserver times that presence out.
+- **Mattermost**, presence off: Whinchat neither asks nor sets the status, but the server probably
+  marks the account online on its own when the WebSocket is active (not verified).
+- **Telegram**, presence off: whether TDLib shows you online by itself is not verified.
 - Typing indicators are sent by no backend.
 
 ## Supply chain
