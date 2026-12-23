@@ -196,18 +196,20 @@ fn the_first_corp_account_gets_no_file_of_the_interface() {
     );
     names.extend(names_in_the_source());
     names.extend(QT_ENTRIES.iter().map(|n| (*n).to_string()));
+    // The lock of the running interface, held while it runs.
+    names.push(".instance.lock".into());
     names.retain(|n| !NOT_INTERFACE_FILES.contains(&n.as_str()));
     names.sort();
     names.dedup();
     // Every name, in every app folder, plus the corporate backend's own file as a control.
     let apps: Vec<_> = xdg.iter().map(|(_, d)| d.join("whinchat")).collect();
     // A half-written file of the interface (`fsutil::write_private_atomic`, the sealed
-    // stores) at the moment the host starts: Landlock ties the rule to the file, which the
-    // rename then makes the real one.
+    // stores) at the moment the host starts or left by a crash: Landlock ties the rule to the
+    // file, which the rename then makes the real one. And a further set-aside copy.
     let pid = std::process::id();
     let temps: Vec<String> = names
         .iter()
-        .map(|n| format!("{n}.{pid}-0.tmp"))
+        .flat_map(|n| [format!("{n}.{pid}-0.tmp"), format!("{n}.unreadable-2")])
         .chain([format!(".{pid}-1.tmp")])
         .collect();
     names.extend(temps);
