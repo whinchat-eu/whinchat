@@ -250,6 +250,15 @@ impl Inner {
         Ok(joined.to_string())
     }
 
+    /// The path from the server root of one of the client's own paths
+    /// (`/remote.php/dav/...`): under the sub path of the server
+    /// (`/nextcloud`), which joining an absolute path would drop.
+    fn own_path(&self, path: &str) -> Result<String> {
+        let url = url::Url::parse(&self.server()?.endpoint(path))
+            .map_err(|_| service("The server address is invalid"))?;
+        Ok(url.path().to_string())
+    }
+
     async fn propfind(&self, url: &str, depth: &str, body: String) -> Result<Vec<DavResponse>> {
         let resp = self
             .send(
@@ -272,7 +281,7 @@ impl Inner {
             return Ok(h);
         }
         let user = self.session().await?.user;
-        let fallback = format!("{DAV_ROOT}calendars/{}/", enc(&user));
+        let fallback = self.own_path(&format!("{DAV_ROOT}calendars/{}/", enc(&user)))?;
         let found = self.discover_home().await;
         let home = match found {
             Ok(h) => h,
@@ -287,7 +296,7 @@ impl Inner {
     }
 
     async fn discover_home(&self) -> Result<String> {
-        let root = self.dav_url(DAV_ROOT)?;
+        let root = self.dav_url(&self.own_path(DAV_ROOT)?)?;
         let principals = self
             .propfind(&root, "0", dav_xml::propfind_principal())
             .await?;

@@ -179,6 +179,62 @@ async fn a_server_that_points_to_another_host_is_not_followed() {
     assert!(mock.requests().iter().all(|r| r.path != "/principals/"));
 }
 
+/// A sign-in of alice on `mock` with Nextcloud in the sub path `/nc`.
+fn signed_in_under_nc(mock: &Mock) -> (TalkBackend, AccountId) {
+    let at = format!("{}/nc", mock.url());
+    let secrets = Arc::new(MemoryStore::default());
+    secrets.set(&stored(&at, "alice")).unwrap();
+    let b = TalkBackend::build("p1", env(&secrets, None, Vec::new()), Some(&at), LAX).unwrap();
+    (b, AccountId("alice".into()))
+}
+
+#[tokio::test]
+async fn a_server_in_a_sub_path_keeps_it() {
+    let nc = |p: &str| format!("/nc{p}");
+    let personal = xml(&format!(
+        "<d:response><d:href>{}personal/</d:href>{}</d:response>",
+        nc(HOME),
+        propstat("<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>")
+    ));
+    // Discovery: the hrefs of the server already carry the sub path.
+    let mock = Mock::http();
+    mock.on(
+        "PROPFIND",
+        &nc(ROOT),
+        vec![xml(&format!(
+            "<d:response><d:href>{}</d:href>{}</d:response>",
+            nc(ROOT),
+            propstat(&format!(
+                "<d:current-user-principal><d:href>{}</d:href></d:current-user-principal>",
+                nc(PRINCIPAL)
+            ))
+        ))],
+    );
+    mock.on(
+        "PROPFIND",
+        &nc(PRINCIPAL),
+        vec![xml(&format!(
+            "<d:response><d:href>{}</d:href>{}</d:response>",
+            nc(PRINCIPAL),
+            propstat(&format!(
+                "<cal:calendar-home-set><d:href>{}</d:href></cal:calendar-home-set>",
+                nc(HOME)
+            ))
+        ))],
+    );
+    mock.on("PROPFIND", &nc(HOME), vec![personal.clone()]);
+    let (b, me) = signed_in_under_nc(&mock);
+    assert_eq!(b.list_calendars(&me).await.unwrap().len(), 1);
+    assert_eq!(mock.requests().len(), 3);
+    // The usual path when discovery fails is under the sub path too.
+    let mock = Mock::http();
+    mock.on("PROPFIND", &nc(HOME), vec![personal]);
+    let (b, me) = signed_in_under_nc(&mock);
+    assert_eq!(b.list_calendars(&me).await.unwrap().len(), 1);
+    let paths: Vec<_> = mock.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, [nc(ROOT), nc(HOME)]);
+}
+
 #[tokio::test]
 async fn events_are_read_expanded_and_ordered() {
     let mock = Mock::http();
