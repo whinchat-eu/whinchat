@@ -369,7 +369,9 @@ impl Pgp {
                 g.refuse_all = g.store.is_blocked()
                     || matches!(
                         g.status,
-                        store::Status::Unreadable | store::Status::RolledBack
+                        store::Status::Unreadable
+                            | store::Status::RolledBack
+                            | store::Status::Missing
                     );
                 g.known = g
                     .file

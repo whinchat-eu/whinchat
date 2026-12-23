@@ -663,6 +663,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads as "switched off" with no sessions, which let a protected chat send in plain text. The
   feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
   A saved session whose group state does not load is broken, not idle.
+- OpenPGP: with the key list missing (the keyring knows it was written), no message is sent at all
+  until the person starts with an empty list: which conversations were set to OpenPGP was in the
+  lost file, so "normal sending" could be plain text in one of them. A conversation set to
+  OpenPGP while OpenPGP is switched off as a whole refuses to send instead of sending in the
+  clear.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

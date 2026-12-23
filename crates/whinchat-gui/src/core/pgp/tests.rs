@@ -436,7 +436,7 @@ fn a_conversation_set_to_encrypt_never_goes_out_in_the_clear_when_the_keys_are_a
     assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
     // The lock took the list: the conversation that was set to encrypt is refused.
     r.pgp.lock_keys();
-    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse(SendError::Unavailable));
     assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
     r.pgp.unlock_keys();
     assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
@@ -627,6 +627,7 @@ fn a_lost_key_list_is_not_taken_for_an_empty_one_until_the_person_says_so() {
         r.pgp.set_enabled(true);
         r.pgp
             .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+        r.pgp.set_conv("a|old", true, &[], None);
         assert_eq!(r.view("")["status"], "stored");
     }
     let saved = std::fs::read(&path).unwrap();
@@ -645,9 +646,15 @@ fn a_lost_key_list_is_not_taken_for_an_empty_one_until_the_person_says_so() {
         encrypt(&r, "a|c", &bob_fp, PLAIN),
         Err(SendError::Unavailable)
     );
-    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse);
-    // ... while a conversation without it still sends.
-    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse(SendError::Unavailable));
+    // ... and no conversation sends: which ones were set to OpenPGP was in the lost list, so
+    // "normal sending" could be plain text in one that was ("a|old"). Also behind the lock.
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Unavailable));
+    r.pgp.lock_keys();
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    r.pgp.unlock_keys();
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
     drop(r);
     // The copy put back is read as before.
     std::fs::write(&path, &saved).unwrap();
@@ -920,3 +927,23 @@ mod network {
 }
 
 mod keymgmt;
+
+/// OpenPGP switched off as a whole: a conversation set to OpenPGP does not fall back to plain
+/// text (its button is gone from the composer, nothing in it says so). It refuses with the reason;
+/// the others send as usual.
+#[test]
+fn switched_off_as_a_whole_a_conversation_set_to_it_sends_nothing() {
+    use crate::core::pgp::Plan;
+    let r = rig();
+    r.pgp.set_enabled(true);
+    r.pgp.set_conv("a|c", true, &[], None);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
+    r.pgp.set_enabled(false);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse(SendError::Disabled));
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    // Off for the conversation (with the feature on again), then off as a whole: plain.
+    r.pgp.set_enabled(true);
+    r.pgp.set_conv("a|c", false, &[], None);
+    r.pgp.set_enabled(false);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Plain);
+}

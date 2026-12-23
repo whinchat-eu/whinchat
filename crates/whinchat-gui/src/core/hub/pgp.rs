@@ -47,7 +47,7 @@ impl Inner {
         }
         match self.pgp.plan(key) {
             Plan::Plain => return Ok(text.to_string()),
-            Plan::Refuse => return Err(crate::core::pgp::SendError::Unavailable.key()),
+            Plan::Refuse(reason) => return Err(reason.key()),
             Plan::Encrypt => {}
         }
         self.pgp
