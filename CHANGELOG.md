@@ -935,6 +935,42 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Link previews: a link within the length limit whose normal form (percent-encoded, punycode)
   is longer got a "Preview" button, and the fetch then refused it. Such a link now gets no
   button, as the rules of the fetch would refuse it. Found by fuzzing.
+- Backends: a message history, an update or an answer with more elements than the interface
+  takes in one piece (very many reactions, mentions or space links) broke the connection to the
+  backend, for a history on every load. Lists now come in smaller parts, an update that does not
+  fit makes the interface fetch its state again, and an answer that does not fit gives an error.
+- Matrix: a message shows each mentioned person once and at most 100 mentions, and keeps at most
+  100 different reactions (more new kinds are not shown; reactions of a kind already shown still
+  count). A room member could otherwise break the loading of the room with a few messages.
+- Matrix spaces: with many large spaces the list stays within what the interface takes; spaces
+  late in the list may show fewer rooms instead of the connection breaking.
+- Matrix: editing a long message, or sending one with many quotes or much formatting, could pass
+  the length check and then fail with "The file is too large for the server". Such a message is
+  now refused as too long before it is sent, also in encrypted rooms.
+- Teams: a call message in a chat with an unusually long id no longer breaks the connection to the
+  account; it gives no call hint.
+- Proxy: a password or user name containing `%` no longer makes every connection through the
+  proxy fail with an authentication error.
+- Proxy: an address that becomes too long once its host is converted for the network is refused
+  in the settings, instead of being saved and then blocking every connection.
+- Calendars load and save on a Nextcloud installed in a sub path (for example
+  `https://host/nextcloud`); before, Whinchat looked for them at the root of the host.
+- Plugins: a web address within the length limit whose normal form is longer is refused as a bad
+  address at once, instead of being reported to the plugin as a failed request.
+- AI: a summary model name or server address with umlauts or other wide characters is kept at
+  the next start, and so is a server address pasted with a tab or another control character. A
+  conversation whose key the settings file cannot hold can no longer be switched to automatic
+  translation (the setting was dropped at the next start), and 500 auto-translated conversations
+  with long ids no longer make the settings file too large to read, which reset every AI setting.
+- Translation: a long message with many quotes, backslashes, line breaks or control characters is
+  translated; before, it was refused although it was within the length limit.
+- Link previews: the interface's own second check could let a title, description or site name
+  cut after a space run one character over its limit.
+- Scheduled messages: after a restart, a file with a long name no longer loses its extension (such
+  as ".pdf").
+- Rules: a change that would make the rule list larger than the app reads back is refused with
+  "The file is too large." instead of being saved, which set all rules aside at the next start.
+  An export of a rule list near the limit can be imported again.
 - Network settings: a CA file that is missing or cannot be read is no longer called "too big";
   only a file that exists and is too large is, every other case names the read error.
 - Manual: searching jumps to the hit again. Typing chooses the first hit, and the reader no
