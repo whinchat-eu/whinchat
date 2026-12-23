@@ -59,7 +59,10 @@ check() {
     _rustenv
     # Tests never touch a real profile, keyring or session bus.
     export QT_QPA_PLATFORM=offscreen DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
+    # Every XDG folder: a test build refuses to run when one points at the real profile.
     export XDG_CONFIG_HOME="$srcdir/xdg/config" XDG_DATA_HOME="$srcdir/xdg/data" XDG_CACHE_HOME="$srcdir/xdg/cache"
+    export XDG_STATE_HOME="$srcdir/xdg/state" XDG_RUNTIME_DIR="$srcdir/xdg/runtime" WHINCHAT_NO_KEYRING=1
+    install -dm700 "$XDG_RUNTIME_DIR"
     cargo test --frozen --release --workspace
 }
 
@@ -87,5 +90,6 @@ package() {
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/eu.whinchat.Whinchat.svg"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 THIRD-PARTY-LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES.md"
+    install -Dm644 THIRD-PARTY-CRATES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-CRATES.txt"
     install -Dm644 assets/branding/LICENSE "$pkgdir/usr/share/licenses/$pkgname/BRANDING-LICENSE"
 }

@@ -60,6 +60,16 @@ if ! cmp -s "$OUT/$NAME.tar.gz" "$OUT/.again.tar.gz"; then
     exit 1
 fi
 rm -f "$OUT/.again.tar.gz"
+# The content is exactly the committed tree of REF below one top directory: every file, no
+# other entry, nothing outside the prefix (tar -t against git ls-tree).
+want=$(git ls-tree -r -t --name-only "$REF" | sed "s|^|$NAME/|" | LC_ALL=C sort)
+got=$(tar -tzf "$OUT/$NAME.tar.gz" | sed 's|/$||' | grep -vx "$NAME" | LC_ALL=C sort)
+if [ "$want" != "$got" ]; then
+    echo "the tarball does not hold exactly the files of $REF:" >&2
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | head -20 >&2
+    exit 1
+fi
+echo "tarball content matches $REF ($(printf '%s\n' "$want" | wc -l) entries)"
 (cd "$OUT" && sha256sum "$NAME.tar.gz" > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
 echo "wrote $OUT/$NAME.tar.gz and $OUT/SHA256SUMS (from $REF, reproducible)"
 cat "$OUT/SHA256SUMS"

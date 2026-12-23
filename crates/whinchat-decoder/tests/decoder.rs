@@ -475,7 +475,9 @@ fn lying(name: &str, response: Response) -> (PathBuf, Decoder) {
     std::fs::write(dir.join("reply.bin"), frame).unwrap();
     let (dir, d) = fake(
         name,
-        &format!("cat '{}/reply.bin'\nexec sleep 30", dir.display()),
+        // It reads what it is sent: a fake that never reads blocks the sender once the pipe is
+        // full, and a pipe can be one page small when the user holds many (pipe-user-pages-soft).
+        &format!("cat '{}/reply.bin'\nexec cat >/dev/null", dir.display()),
     );
     // The answer comes at once, so a long limit costs nothing; the short one of `fake`
     // turned a slow start under load into `Unavailable` (seen on a busy CI runner).
@@ -550,6 +552,14 @@ async fn a_decoder_that_breaks_its_limits_is_not_believed() {
 
 #[tokio::test]
 async fn the_decoder_gets_no_descriptor_of_its_parent() {
+    // Listing the descriptors needs the switch off; a release build always sandboxes
+    // (docs/sandbox.md), and a sandboxed process is not dumpable. The debug run checks it.
+    if !whinchat_sandbox::developer_switch_compiled_in() {
+        eprintln!(
+            "SKIPPED the_decoder_gets_no_descriptor_of_its_parent: release build, WHINCHAT_SANDBOX is not read"
+        );
+        return;
+    }
     // Leaks a descriptor without close-on-exec, as a careless library could.
     // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
     let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
@@ -965,7 +975,8 @@ async fn a_decoder_that_lies_about_a_voice_is_not_believed() {
     ] {
         let (dir, d) = lying(name, resp);
         let got = if name == "voice-ogg" {
-            d.encode_voice(&[0; 12_000]).await.map(|_| ())
+            // More than a pipe holds (64 KiB): the request must not depend on the pipe size.
+            d.encode_voice(&vec![0; 96_000]).await.map(|_| ())
         } else {
             d.decode_voice(VOICE).await.map(|_| ())
         };

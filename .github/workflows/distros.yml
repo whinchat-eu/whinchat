@@ -106,4 +106,5 @@ jobs:
           sudo apt-get install -y flatpak appstream desktop-file-utils
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.flatpak.Builder
-      - run: scripts/flatpak-lint.sh
+      # --net: the CI may fetch the addresses of the metainfo; a local run stays offline.
+      - run: scripts/flatpak-lint.sh --net

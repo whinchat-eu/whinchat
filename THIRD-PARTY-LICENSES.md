@@ -1,5 +1,12 @@
 # Third-party licences
 
+Every crate from crates.io that is built into one of the programs is listed, with its licence
+and the licence texts it ships, in `THIRD-PARTY-CRATES.txt` (generated from `Cargo.lock` by
+`scripts/third-party-crates.sh`; the CI fails when it is out of date). Both packages install it
+next to this file. This file covers the rest: code taken over from other projects, C code that
+crates build in, fonts, icons, the libraries that are not bundled, and why some crates were
+chosen. The crate sections below are notes, not the complete list.
+
 ## OST
 
 Parts of the protocol layer are derived from OST.
@@ -107,6 +114,24 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
 - `webpki-root-certs` (CDLA-Permissive-2.0, the Mozilla root list, in the tree
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
+
+## libdbus (C library, built in)
+
+The keyring of the interface and of the command line client (`whinchat-keyring`, through
+`dbus-secret-service-keyring-store` with its feature `vendored`) talks to the Secret Service
+through libdbus. With `vendored`, the crate `libdbus-sys` compiles the C sources of libdbus, the
+reference implementation of D-Bus, and links them statically into `whinchat` and
+`whinchat-cli`; the system's libdbus is not used. The backend hosts do not link it.
+
+Source:    https://gitlab.freedesktop.org/dbus/dbus (as carried in the crate `libdbus-sys`,
+           folder `vendor/dbus`)
+Copyright: the authors named in each source file (Red Hat, Inc. and others)
+Licence:   AFL-2.1 OR GPL-2.0-or-later; Whinchat uses it under GPL-2.0-or-later, which allows
+           GPL-3.0-or-later
+
+The crate's own licence (MIT OR Apache-2.0) covers only its Rust code; the full licence file
+of libdbus (`vendor/dbus/COPYING`, both licence texts) is in `THIRD-PARTY-CRATES.txt`. The
+source of the exact version is in the crate on crates.io.
 
 ## Talk calls (Rust crates)
 
@@ -329,10 +354,15 @@ containers on the developer's machine. They are test fixtures: not linked, copie
 ## Phosphor Icons
 
 The icons in `crates/whinchat-gui/qml/assets/icons/` (and `qml/IconData.js`,
-generated from them by `tools/gen-icons.sh`) are unmodified Phosphor Icons,
-with one exception: the four `security-*.svg` files (protection levels) are
-original Whinchat drawings, not Phosphor Icons. See "Whinchat security icons"
-below.
+generated from them by `tools/gen-icons.sh`) are unmodified Phosphor Icons, with these
+exceptions:
+
+- `caret-right.svg` is Phosphor's `caret-left` mirrored: a modified Phosphor Icon, under the
+  same MIT licence.
+- The four `security-*.svg` files (protection levels) and `calendar-blank.svg`, `play.svg`,
+  `pause.svg`, `stop.svg`, `microphone.svg` and `images.svg` are original Whinchat drawings, not
+  Phosphor Icons, covered by the licence of this repository (see "Whinchat security icons"
+  below and `crates/whinchat-gui/qml/assets/icons/README.md`).
 
 Source:    https://github.com/phosphor-icons/core (`assets/regular`, `assets/fill`)
 Copyright: (c) 2023 Phosphor Icons

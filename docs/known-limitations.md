@@ -110,8 +110,9 @@ in the same change.
 - The sandbox needs a Linux kernel with Landlock; some protections need Landlock ABI 9.
 - The program needs Qt 6.5 or newer for its window; with an older Qt it ends with a message.
 - The French translation is machine-made and not reviewed.
-- There are no published packages yet. The Flatpak and the Arch package are built and checked
-  locally (`scripts/package-check.sh`); the Arch checksum and the AppStream screenshots are filled
-  in on release day (`docs/releasing.md`).
+- There are no published packages yet. The Flatpak and the Arch package were built from the source
+  tarball in clean containers, installed, started with `--demo`, updated from an older build and
+  removed (`docs/packaging.md`, "Verified (fourth pass)"); the Arch checksum and the AppStream
+  screenshots are filled in on release day (`docs/releasing.md`).
 - Whinchat is a spare-time project and not an audited product. Weigh that before you rely on it
   with accounts that matter.

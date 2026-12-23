@@ -33,11 +33,11 @@
     <keyword>Teams</keyword>
     <keyword>Nextcloud Talk</keyword>
   </keywords>
-  <!-- Screenshots: both files are in the website repository (public/screenshots/, rendered
-       from the QML preview with demo data by scripts/refresh-screenshots.sh, scenes
-       "store-*"), 1280x800 as declared. They are reachable once the site is deployed; until
-       then the Flathub lint reports them as pending. Before the first release, check that the
-       pictures still show the released build. -->
+  <!-- Screenshots: both files are in the website repository (public/screenshots/), taken
+       from the real program in demo mode by its scripts/demo-screenshots.sh (synthetic
+       accounts, no network), 1280x800 as declared. They are reachable once the site is
+       deployed; until then the Flathub lint reports them as pending. Before the first release,
+       render them again with the release build. -->
   <screenshots>
     <screenshot type="default">
       <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/main-window.png</image>

@@ -22,11 +22,11 @@ finish-args:
   # the consent text of the app, see docs/media.md and docs/device-privacy.md). Through
   # PulseAudio (PipeWire answers it too). Qt Multimedia of the runtime talks to it.
   - --socket=pulseaudio
-  # Camera: no --device=all on purpose. Calls carry no video yet (the engine answers
-  # "unsupported"), so nothing needs /dev/video*. When video ships, the camera needs either
-  # --device=all (Qt Multimedia's default backend lists V4L2 devices; not verified without a
-  # camera) or a PipeWire camera path; decide then (docs/packaging.md). Screen sharing will use the
-  # ScreenCast portal (org.freedesktop.portal.Desktop), which is reachable without a permission.
+  # Camera: no --device=all on purpose (it would hand over every device node). Video calls
+  # exist, but Qt Multimedia opens the camera through V4L2 device nodes, not the camera portal,
+  # so in the Flatpak a video call goes on without our picture (docs/packaging.md). Screen
+  # sharing uses the ScreenCast portal (org.freedesktop.portal.Desktop), which is reachable
+  # without a permission.
   # Secret Service (keyring) for tokens. There is no portal for it that the keyring
   # crate uses, so the name is needed.
   - --talk-name=org.freedesktop.secrets
@@ -92,6 +92,9 @@ modules:
       - install -Dm644 assets/branding/svg/whinchat-icon.svg /app/share/icons/hicolor/scalable/apps/eu.whinchat.Whinchat.svg
       - install -Dm644 LICENSE /app/share/licenses/eu.whinchat.Whinchat/LICENSE
       - install -Dm644 THIRD-PARTY-LICENSES.md /app/share/licenses/eu.whinchat.Whinchat/THIRD-PARTY-LICENSES.md
+      - install -Dm644 THIRD-PARTY-CRATES.txt /app/share/licenses/eu.whinchat.Whinchat/THIRD-PARTY-CRATES.txt
+      # The icons and the logo are CC BY-SA 4.0 (assets/branding/LICENSE), not GPL.
+      - install -Dm644 assets/branding/LICENSE /app/share/licenses/eu.whinchat.Whinchat/BRANDING-LICENSE
     sources:
       # The build script replaces this with a clean export of the committed tree.
       # For a release: type git, url, tag and commit instead.

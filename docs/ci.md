@@ -7,14 +7,15 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | Workflow | Trigger | Job | Blocks? | Runtime (GitHub runner, estimate) |
 | --- | --- | --- | --- | --- |
 | `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
-| `ci.yml` | same | `release-ready` (`scripts/check-release-ready.sh --warn-only`) | no, only warnings | 2 min |
+| `ci.yml` | same | `release-tests` (`cargo test --release` of `whinchat-sandbox`, `whinchat-decoder` and `whinchat-host`: the profile the packages test in) | not a required check yet | 10-15 min |
+| `ci.yml` | same | `release-ready`: `cargo-sources.json` and `THIRD-PARTY-CRATES.txt` must match `Cargo.lock` (fails the job), then `tools/test-release-scripts.sh` and `scripts/check-release-ready.sh --warn-only` (only warnings) | the two freshness checks fail the job; not a required check | 3 min |
 | `ci.yml` | same | `matrix-integration` (`tools/test-egress.sh`, then `scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `teamserver-integration` (`scripts/teamserver-integration.sh`: the Mattermost tests against local Mattermost and PostgreSQL containers; `docs/mattermost.md`) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target, 61 targets: 30 min build plus 33 min run) | no (`continue-on-error`) | 60-70 min |
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
 | `distros.yml` | same | `flatpak-lint` | no (`continue-on-error`) | 5 min |
-| `flatpak.yml` | tag `v*`, Wednesdays 04:17 UTC, on demand | `flatpak-build` (`scripts/package-check.sh --flatpak-only --keep`: build, permissions, files, offscreen `--demo`, sandbox of host, decoder, media program and plugin host; uploads the bundle and the screenshot) | no (`continue-on-error`) | 40-70 min, about 25 GB |
+| `flatpak.yml` | tag `v*`, Wednesdays 04:17 UTC, on demand, a push that changes the Flatpak files or `Cargo.lock` | `flatpak-build` (`scripts/package-check.sh --flatpak-only --keep`: build, permissions, files, offscreen `--demo`, sandbox of host, decoder, media program and plugin host; uploads the bundle and the screenshot) | no (`continue-on-error`) | 40-70 min, about 25 GB |
 | `reproducible.yml` | push on `main`/`dev`, Mondays 04:23 UTC, on demand | `repro` | no (`continue-on-error`, a difference is a warning) | 40-90 min |
 | `release-artifacts.yml` | tag `v*`, on demand, push that changes the release scripts (dry run) | `artifacts` | not a check: makes files | 10 min |
 
@@ -178,9 +179,13 @@ while, and add the job to the branch protection only after that.
 
 `scripts/flatpak-lint.sh` runs, on the manifest and the metainfo, `flatpak-builder-lint`
 (from the Flatpak app `org.flatpak.Builder`, installed from Flathub in the job),
-`appstreamcli validate --no-net` and `desktop-file-validate`. Findings that only say that an
+`appstreamcli validate --no-net` and `desktop-file-validate`. The job passes `--net`; without
+it (a local run) the linter runs in a network namespace of its own and fetches nothing. The
+script reads both output forms of the linter: the `E:`/`W:` lines of the AppStream check and
+the JSON object (`errors`, `warnings`) of the manifest check. Findings that only say that an
 address does not answer (`url-not-reachable`, `screenshot-image-not-found`: the project site
-is not published yet) are listed as pending and do not fail the script; any other finding does.
+is not published yet, or the run is offline) are listed as pending and do not fail the script;
+any other finding does, and so does an exit status without a finding the script knows.
 The job itself never blocks. Not covered: the lint of a finished build (`builddir`, `repo`),
 which needs the Flatpak build of `scripts/package-check.sh`.
 
@@ -196,12 +201,11 @@ there, the app must start offscreen with `--demo` and write a picture, and the h
 program and plugin host must start under their own Landlock and seccomp sandbox. The bundle and the
 picture are kept 7 days. The workspace is `/mnt/whinchat-pkg` (the runner's big disk).
 
-It runs on a version tag, on Wednesdays and on demand, never on a push: 40 to 70 minutes and about
-25 GB. It reports only (`continue-on-error`). **It has not run on GitHub yet**: the steps were run
-on a developer machine (`docs/packaging.md`, "Verified (third pass)"); what is untested is the
-runner itself (`flatpak-builder` from apt, bubblewrap and the AppArmor restriction of user
-namespaces on the runner image, the disk). If it fails there, read the log of the failing step
-first; the most likely finding is the user-namespace sysctl line.
+It runs on a version tag, on Wednesdays, on demand and on a push that changes the Flatpak files
+or `Cargo.lock` (a new crate needs `cargo-sources.json` regenerated): 40 to 70 minutes and about
+25 GB. It reports only (`continue-on-error`), so a red job still shows the workflow as a success:
+read the job, not the workflow. It has run on GitHub; the same build was also made from the
+source tarball in a clean container (`docs/packaging.md`, "Verified (fourth pass)").
 
 ## `release-artifacts.yml`
 
@@ -279,7 +283,9 @@ Tests never read or write the real profile, the keyring or the session bus:
 | the QML tests under the CI's Qt (Ubuntu 26.04, Qt 6.10) | `tools/run-gui-tests-container.sh` (podman; builds the image on the first run, no network at test time, checkout mounted read-only) |
 | the Matrix server-side tests (mute, mark unread, ...) | `sh scripts/matrix-integration.sh [test name]` (local Synapse container; the CI job `matrix-integration` runs it too) |
 | a distribution | `scripts/ci-distro.sh container docker.io/library/debian:13` |
-| Flatpak lint | `scripts/flatpak-lint.sh` (needs `flatpak install --user flathub org.flatpak.Builder`) |
+| Flatpak lint | `scripts/flatpak-lint.sh` (offline; `--net` to fetch the addresses; needs `flatpak install --user flathub org.flatpak.Builder`) |
+| files generated from `Cargo.lock` | `scripts/flatpak-cargo-sources.sh --check`, `scripts/third-party-crates.sh --check` |
+| release dry run with a throwaway key | `tools/release-dry-run.sh` |
 | release scripts | `tools/test-release-scripts.sh` |
 | SBOM | `scripts/make-sbom.sh X --out dist` |
 | reproducible build | `scripts/repro-check.sh --work /path/with/12/GB/free` |

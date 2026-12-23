@@ -36,6 +36,12 @@ refuse "modified file refused" "$MK" 1.2.3 --out "$T/out3"
 git checkout -q src/a.txt; echo y > untracked.txt
 refuse "untracked file refused" "$MK" 1.2.3 --out "$T/out3"
 rm untracked.txt
+# The content check: the tarball holds exactly the committed tree; a file that git archive
+# leaves out (export-ignore) stops the run.
+grep -q "tarball content matches v1.2.3 (3 entries)" <<<"$("$MK" 1.2.3 --out "$T/out1" 2>&1)" && ok "tarball content is checked" || bad "tarball content check"
+echo 'src/run.sh export-ignore' > .gitattributes && git add .gitattributes && git commit -qm attrs && git tag v1.2.4
+refuse "a tarball without a committed file is refused" "$MK" 1.2.4 --out "$T/out8"
+git rm -q .gitattributes && git commit -qm noattrs
 # A ref instead of the tag is a dry run with a warning.
 expect "--ref builds with a warning" "$MK" 9.9.9 --ref main --out "$T/out4"
 # Signing through a command: a fake signer.
@@ -84,6 +90,57 @@ if grep -q ' 0\.5\.10$' <<<"$(cargo cyclonedx --version 2>/dev/null)" && cargo m
 else
     echo "SKIPPED sbom run: cargo-cyclonedx 0.5.10 or the crate registry is not available here"
 fi
+
+# flatpak-lint.sh with fake tools: the findings decide, not only the exit status, and the
+# linter stays offline unless --net.
+F=$T/fakebin; mkdir -p "$F"
+cat > "$F/flatpak-builder-lint" <<'SH'
+#!/bin/sh
+kind=$1
+case $kind in manifest) out=${FAKE_MANIFEST:-} st=${FAKE_MANIFEST_STATUS:-0} ;; *) out=${FAKE_APPSTREAM:-} st=${FAKE_APPSTREAM_STATUS:-0} ;; esac
+[ -n "$out" ] && printf '%s\n' "$out"
+exit "$st"
+SH
+printf '#!/bin/sh\nexit 0\n' > "$F/appstreamcli"; cp "$F/appstreamcli" "$F/desktop-file-validate"
+printf '#!/bin/sh\n[ "$1" = -rn ] && shift\necho used >> "%s/unshare.log"\nexec "$@"\n' "$T" > "$F/unshare"
+chmod +x "$F"/*
+LINTER=$ROOT/scripts/flatpak-lint.sh
+lintrun() { PATH="$F:$PATH" "$LINTER" "$@"; }
+PENDING_W='W: eu.whinchat.Whinchat:25: url-not-reachable
+W: eu.whinchat.Whinchat:43: screenshot-image-not-found'
+FAKE_MANIFEST='{"errors": ["finish-args-arbitrary-dbus-access"], "info": []}' FAKE_MANIFEST_STATUS=1 \
+    refuse "flatpak-lint: a JSON error of the manifest lint fails" lintrun --net
+FAKE_MANIFEST='{"warnings": ["module-whinchat-source-dir"]}' FAKE_MANIFEST_STATUS=1 \
+    refuse "flatpak-lint: a JSON warning of the manifest lint fails" lintrun --net
+FAKE_APPSTREAM=$PENDING_W FAKE_APPSTREAM_STATUS=3 expect "flatpak-lint: only pending addresses pass" lintrun --net
+FAKE_APPSTREAM="$PENDING_W
+W: eu.whinchat.Whinchat:12: description-first-para-too-short" FAKE_APPSTREAM_STATUS=3 \
+    refuse "flatpak-lint: another warning next to the pending ones fails" lintrun --net
+FAKE_APPSTREAM='Traceback (most recent call last):' FAKE_APPSTREAM_STATUS=1 \
+    refuse "flatpak-lint: an exit status without a known finding fails" lintrun --net
+rm -f "$T/unshare.log"
+expect "flatpak-lint: clean fakes pass offline" lintrun
+expect "flatpak-lint: offline by default (network namespace)" test -s "$T/unshare.log"
+rm -f "$T/unshare.log"
+expect "flatpak-lint: --net goes online" lintrun --net
+expect "flatpak-lint: --net uses no network namespace" test ! -e "$T/unshare.log"
+
+# check() of the PKGBUILD gives the tests scratch folders for every XDG variable: a test build
+# refuses to run when one points at the builder's real profile (they missed STATE and RUNTIME).
+for v in XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR; do
+    expect "PKGBUILD check() sets $v below \$srcdir" bash -c "sed -n '/^check()/,/^}/p' '$ROOT/packaging/arch/PKGBUILD' | grep -q '$v=\"\$srcdir/'"
+done
+
+# The files generated from Cargo.lock must be current (offline; the licence check needs the
+# crate sources and is SKIPPED loudly without them).
+cd "$ROOT" || exit 2
+expect "cargo-sources.json matches Cargo.lock" scripts/flatpak-cargo-sources.sh --check
+st=0; scripts/third-party-crates.sh --check >"$T/out" 2>&1 || st=$?
+case $st in
+    0) ok "THIRD-PARTY-CRATES.txt matches Cargo.lock" ;;
+    2) echo "SKIPPED THIRD-PARTY-CRATES.txt check: $(cat "$T/out")" ;;
+    *) bad "THIRD-PARTY-CRATES.txt matches Cargo.lock"; sed 's/^/     /' "$T/out" ;;
+esac
 
 # check-release-ready.sh against the real repository state: it must run and report.
 cd "$ROOT" || exit 2
