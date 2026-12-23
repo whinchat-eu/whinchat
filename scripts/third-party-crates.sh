@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writes THIRD-PARTY-CRATES.txt: every crate from crates.io that is built into one of the seven
-# shipped programs (normal and build dependencies for x86_64 Linux, no dev dependencies), with
+# shipped programs (cargo tree, normal and build dependencies for x86_64 Linux, the two cargo
+# runs of the packages: the media program on its own), with
 # its version, its SPDX licence and the licence files it ships, the texts deduplicated. A crate
 # with native code (`links`) also contributes the licence files of the C code it carries (for
 # example the vendored libdbus in libdbus-sys, AWS-LC in aws-lc-sys). A crate that ships no
@@ -24,33 +25,35 @@ case ${1:-} in
 esac
 
 meta=$(mktemp "${TMPDIR:-/tmp}/whinchat-tpc.XXXXXX")
-trap 'rm -f "$meta" "$meta.out"' EXIT
-if ! cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu >"$meta" 2>/dev/null; then
-    echo "cargo metadata failed: the crate sources are missing (cargo fetch --locked) or Cargo.lock is out of date" >&2
+trap 'rm -f "$meta" "$meta.out" "$meta.tree"' EXIT
+TARGET=x86_64-unknown-linux-gnu
+# What is compiled, with the features the packages' two cargo runs resolve (cargo metadata alone
+# would also list optional crates that no build enables).
+tree() { cargo tree --locked --offline -e normal,build --target "$TARGET" --prefix none -f '{p}' "$@"; }
+if ! cargo metadata --locked --offline --format-version 1 --filter-platform "$TARGET" >"$meta" 2>/dev/null \
+    || ! { tree -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-plugin-host -p whinchat-translate -p whinchat-cli \
+           && tree -p whinchat-media; } >"$meta.tree" 2>/dev/null; then
+    echo "cargo metadata or cargo tree failed: the crate sources are missing (cargo fetch --locked) or Cargo.lock is out of date" >&2
     exit 2
 fi
-python3 -I - "$meta" packaging/licenses >"$meta.out" <<'PY'
+python3 -I - "$meta" packaging/licenses "$meta.tree" >"$meta.out" <<'PY'
 import json, os, re, sys
 
-meta, std_dir = sys.argv[1], sys.argv[2]
+meta, std_dir, tree = sys.argv[1], sys.argv[2], sys.argv[3]
 m = json.load(open(meta, encoding="utf-8"))
-SHIPPED = ["whinchat-gui", "whinchat-host", "whinchat-decoder", "whinchat-media",
-           "whinchat-plugin-host", "whinchat-translate", "whinchat-cli"]
-pkgs = {p["id"]: p for p in m["packages"]}
-nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
-todo = [p["id"] for p in m["packages"] if p["name"] in SHIPPED and p["source"] is None]
-if len(todo) != len(SHIPPED):
-    sys.exit("not every shipped package is in the workspace")
-seen = set()
-while todo:
-    i = todo.pop()
-    if i in seen:
-        continue
-    seen.add(i)
-    for d in nodes[i]["deps"]:
-        if any(k["kind"] in (None, "build") for k in d["dep_kinds"]):
-            todo.append(d["pkg"])
-crates = sorted((pkgs[i] for i in seen if pkgs[i]["source"]), key=lambda p: (p["name"], p["version"]))
+built = set()
+for line in open(tree, encoding="utf-8"):
+    # "name vX.Y.Z", "name vX.Y.Z (proc-macro)", "name vX.Y.Z (*)"; path crates carry "(/...)".
+    f = line.split()
+    if len(f) >= 2 and f[1].startswith("v") and "(/" not in line:
+        built.add((f[0], f[1][1:]))
+if not built:
+    sys.exit("cargo tree listed no crate")
+by_key = {(p["name"], p["version"]): p for p in m["packages"] if p["source"]}
+lost = sorted(built - set(by_key))
+if lost:
+    sys.exit("cargo tree names crates that cargo metadata does not know: %s" % lost[:5])
+crates = sorted((by_key[k] for k in built), key=lambda p: (p["name"], p["version"]))
 unknown = [p["name"] for p in crates if not p["source"].startswith("registry+")]
 if unknown:
     sys.exit("only crates.io sources are handled: " + ", ".join(unknown))
