@@ -32,15 +32,17 @@ FAILED=0
 step() { printf '\n== %s\n' "$*"; }
 clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS "$@"; }
 
-step "crate sources and crate licences are current"
 mkdir -p "$WHINCHAT_PKG_WORK"
-# Offline checks of the committed files; the builds use HEAD, so a stale file is a failure.
-if [ "$DO_FLATPAK" = 1 ]; then
-    scripts/flatpak-cargo-sources.sh --check && ok "cargo-sources.json matches Cargo.lock" \
-        || fail "cargo-sources.json is stale: run scripts/flatpak-cargo-sources.sh, commit it and rerun"
+if [ "$BUILD" = 1 ]; then
+    step "crate sources and crate licences are current"
+    # Offline checks of the committed files; the builds use HEAD, so a stale file is a failure.
+    if [ "$DO_FLATPAK" = 1 ]; then
+        scripts/flatpak-cargo-sources.sh --check && ok "cargo-sources.json matches Cargo.lock" \
+            || fail "cargo-sources.json is stale: run scripts/flatpak-cargo-sources.sh, commit it and rerun"
+    fi
+    cargo fetch --locked --quiet && scripts/third-party-crates.sh --check && ok "THIRD-PARTY-CRATES.txt matches Cargo.lock" \
+        || fail "THIRD-PARTY-CRATES.txt is stale: run scripts/third-party-crates.sh, commit it and rerun"
 fi
-cargo fetch --locked --quiet && scripts/third-party-crates.sh --check && ok "THIRD-PARTY-CRATES.txt matches Cargo.lock" \
-    || fail "THIRD-PARTY-CRATES.txt is stale: run scripts/third-party-crates.sh, commit it and rerun"
 
 step "metainfo and desktop file"
 appstreamcli validate --no-net packaging/flatpak/$ID.metainfo.xml && ok "appstreamcli validate --no-net" || fail "appstreamcli"
