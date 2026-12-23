@@ -682,3 +682,52 @@ fn events_of_a_series_are_marked_recurring() {
     );
     assert!(all(&odd, WIDE).iter().all(|i| i.event.recurring));
 }
+
+/// A list property of `n` times a second apart from 2026-12-16 09:00 UTC, in
+/// lines that stay below the line limit.
+fn time_list(name: &str, n: i64) -> String {
+    let base = ms(2026, 12, 16, 9, 0);
+    let stamps: Vec<String> = (0..n).map(|i| utc_stamp(base + i * 1000)).collect();
+    stamps
+        .chunks(5000)
+        .map(|c| format!("{name}:{}\r\n", c.join(",")))
+        .collect()
+}
+
+#[test]
+fn long_texts_and_many_instances_of_one_resource_are_bounded() {
+    let long = "x".repeat(100_000);
+    let master = |uid: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261216T090000Z\r\nDTEND:20261216T091000Z\r\nSUMMARY:{long}\r\nLOCATION:{long}\r\nORGANIZER;CN={long}:mailto:a@example.invalid\r\n{}END:VEVENT\r\n",
+            time_list("RDATE", 2000)
+        )
+    };
+    let day = range(ms(2026, 12, 16, 0, 0), ms(2026, 12, 17, 0, 0));
+    // The texts of every instance are cut to what an event may carry.
+    let v = all(&wrap(&master("one")), day);
+    assert_eq!(v.len(), MAX_INSTANCES);
+    for i in &v {
+        let e = &i.event;
+        for t in [&e.title, &e.location, &e.organizer] {
+            assert_eq!(t.as_deref().map(|t| t.chars().count()), Some(MAX_TITLE));
+        }
+    }
+    // Several series in one resource share one budget.
+    let many: String = (0..10).map(|i| master(&format!("s{i}"))).collect();
+    assert!(all(&wrap(&many), day).len() <= MAX_INSTANCES);
+}
+
+#[test]
+fn many_excluded_dates_are_cheap() {
+    let t = wrap(&format!(
+        "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261216T090000Z\r\nDTEND:20261216T090001Z\r\n{}{}END:VEVENT\r\n",
+        time_list("RDATE", 40_000),
+        time_list("EXDATE", 40_000)
+    ));
+    let root = parse(&t).unwrap();
+    let r = range(ms(2026, 12, 16, 0, 0), ms(2026, 12, 18, 0, 0));
+    let started = std::time::Instant::now();
+    assert!(events_in_range(&root, r).is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
