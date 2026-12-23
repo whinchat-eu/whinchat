@@ -10,8 +10,8 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use whinchat_ipc::testing::{FAKE_ACCOUNT, FakeBackend, FakeFactory};
 use whinchat_ipc::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, Request, Response, WIRE_VERSION,
-    Welcome, WireError, encode_frame, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS, Request,
+    Response, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame, write_encoded,
 };
 use whinchat_ipc::{
     BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend, ServeOptions, serve_with,
@@ -491,6 +491,37 @@ async fn lists_arrive_in_chunks_and_collect_to_the_whole() {
     assert_eq!(r.conversations(&acct(), 7).await.unwrap().len(), 7);
     let c: Vec<_> = r.conversations_chunked(&acct(), 150).collect().await;
     assert_eq!(c.len(), 2);
+}
+
+#[tokio::test]
+async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connection() {
+    // 100 messages with 300 reactions each are 30 100 elements, more than the client takes in
+    // one frame.
+    let backend = Arc::new(FakeBackend {
+        nested: 300,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let mut chunks = r.messages_chunked(&acct(), &conv(), 250);
+    let mut total = 0;
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.unwrap();
+        assert!(chunk.len() * 301 <= MAX_NESTED_ITEMS);
+        assert!(chunk.iter().all(|m| m.reactions.len() == 300));
+        total += chunk.len();
+    }
+    assert_eq!(total, 250);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+
+    // A message above the limit on its own is an error, and the connection stays.
+    let backend = Arc::new(FakeBackend {
+        nested: MAX_NESTED_ITEMS,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let err = r.messages(&acct(), &conv(), 5).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Service);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
 }
 
 #[tokio::test]

@@ -17,9 +17,9 @@ use whinchat_protocol::{
 use whinchat_sandbox::SandboxReport;
 
 use crate::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, MAX_FRAME_BYTES,
-    MAX_LIST_ITEMS, Request, Response, WIRE_VERSION, Welcome, WireError, WireEvent, encode_frame,
-    encoded_size, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, ListItem, MAX_FRAME_BYTES,
+    MAX_LIST_ITEMS, MAX_NESTED_ITEMS, Request, Response, WIRE_VERSION, Welcome, WireError,
+    WireEvent, encode_frame, encoded_size, read_frame, write_encoded,
 };
 
 /// Settings of [`serve_with`]. The defaults are the production values; tests
@@ -789,8 +789,9 @@ impl Ctx {
     }
 
     /// Sends a list as chunks, then `Done`. Chunks hold at most
-    /// `chunk_items` items and stay below the frame limit.
-    async fn send_list<T: serde::Serialize>(
+    /// `chunk_items` items and stay below the frame limit and the element
+    /// limit the client checks.
+    async fn send_list<T: serde::Serialize + ListItem>(
         &self,
         id: u64,
         mut items: Vec<T>,
@@ -801,14 +802,18 @@ impl Ctx {
         let total = items.len() as u64;
         let mut chunk = Vec::new();
         let mut bytes = 0;
+        let mut nested = 0;
         for item in items {
             let size = encoded_size(&item);
-            if size + 64 > MAX_FRAME_BYTES {
+            let n = item.nested();
+            if size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS {
                 let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
                 return self.respond(id, Response::Err(e)).await;
             }
             if !chunk.is_empty()
-                && (chunk.len() >= self.opts.chunk_items || bytes + size + 64 > MAX_FRAME_BYTES)
+                && (chunk.len() >= self.opts.chunk_items
+                    || bytes + size + 64 > MAX_FRAME_BYTES
+                    || nested + n > MAX_NESTED_ITEMS)
             {
                 self.send(&Frame::Data {
                     id,
@@ -816,8 +821,10 @@ impl Ctx {
                 })
                 .await;
                 bytes = 0;
+                nested = 0;
             }
             bytes += size;
+            nested += n;
             chunk.push(item);
         }
         if !chunk.is_empty() {

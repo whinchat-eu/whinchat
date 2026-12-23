@@ -646,6 +646,24 @@ fn message_nested(m: &Message) -> usize {
         + m.poll.as_ref().map_or(0, |p| p.options.len())
 }
 
+/// What one item of a list chunk adds to the elements [`MAX_NESTED_ITEMS`] bounds, so the
+/// server can close a chunk before the client would refuse it.
+pub(crate) trait ListItem {
+    fn nested(&self) -> usize {
+        1
+    }
+}
+
+impl ListItem for Conversation {}
+impl ListItem for CalendarEvent {}
+impl ListItem for Person {}
+
+impl ListItem for Message {
+    fn nested(&self) -> usize {
+        message_nested(self) + 1
+    }
+}
+
 fn event_nested(e: &Event) -> usize {
     match e {
         Event::Message(m) | Event::MessageEdited(m) => message_nested(m),
