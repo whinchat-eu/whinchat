@@ -29,6 +29,10 @@ pub const MAX_SPACES: usize = 256;
 pub const MAX_CHILDREN: usize = 1000;
 pub const MAX_HIERARCHY: usize = 1000;
 const MAX_VIA: usize = 8;
+/// The most parents and children all listed spaces carry together. The list crosses to the
+/// interface in one IPC frame, which holds at most 20 000 list elements, the spaces
+/// themselves included.
+const MAX_LINKS: usize = 20_000 - MAX_SPACES;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_TOPIC_CHARS: usize = 500;
 /// The longest answer of `/hierarchy` that is read (one page).
@@ -134,6 +138,18 @@ pub fn confirmed_parents(
         })
         .cloned()
         .collect()
+}
+
+/// Cuts the parents and children of `spaces` to [`MAX_LINKS`] in all; the spaces late in
+/// the list lose theirs first.
+fn fit_links(spaces: &mut [Space]) {
+    let mut left = MAX_LINKS;
+    for s in spaces {
+        s.parents.truncate(left);
+        left -= s.parents.len();
+        s.children.truncate(left);
+        left -= s.children.len();
+    }
 }
 
 /// One page of a hierarchy answer, parsed.
@@ -333,6 +349,7 @@ impl Inner {
                 invited: *invited,
             });
         }
+        fit_links(&mut out);
         self.record("messages", DataCategory::Contacts, 0, 0);
         Ok(out)
     }
