@@ -1,0 +1,25 @@
+{
+  "accent": "",
+  "compact": false,
+  "fontScale": 100,
+  "language": "de",
+  "loadExternalOnClick": true,
+  "notificationHideContent": true,
+  "notifications": {
+    "all": {
+      "enabled": true,
+      "hideContent": false,
+      "schedule": []
+    },
+    "areas": [],
+    "closeToTray": false,
+    "version": 1
+  },
+  "reducedMotion": "system",
+  "requireQuantumSafe": false,
+  "sendMode": "enter",
+  "showAbbr": false,
+  "split": false,
+  "splitRatio": 50,
+  "theme": "dark"
+}

@@ -1,0 +1,56 @@
+{
+  "accent": "",
+  "alarm": {
+    "contacts": [],
+    "enabled": false,
+    "keywords": [],
+    "senders": [],
+    "sound": false,
+    "version": 1
+  },
+  "calls": {
+    "notify": true,
+    "ringSound": true,
+    "ringVolume": 70,
+    "version": 1
+  },
+  "callsHideIp": false,
+  "comfort": {
+    "markedUnread": [],
+    "mutes": [],
+    "recentEmoji": [],
+    "version": 1
+  },
+  "compact": false,
+  "firstStartDone": false,
+  "focus": {
+    "active": null,
+    "profiles": [],
+    "suppressed": "",
+    "version": 1
+  },
+  "fontScale": 100,
+  "formatBar": true,
+  "language": "de",
+  "loadExternalOnClick": true,
+  "notificationHideContent": true,
+  "notifications": {
+    "all": {
+      "enabled": true,
+      "hideContent": false,
+      "schedule": []
+    },
+    "areas": [],
+    "closeToTray": false,
+    "version": 1
+  },
+  "reducedMotion": "system",
+  "requireQuantumSafe": false,
+  "restoreWindows": true,
+  "sendMode": "enter",
+  "showAbbr": false,
+  "split": false,
+  "splitRatio": 50,
+  "theme": "dark",
+  "windows": []
+}

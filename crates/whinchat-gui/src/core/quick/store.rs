@@ -25,7 +25,7 @@ use super::data::QuickData;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore};
 use crate::core::fsutil;
 
-const MAGIC: &[u8; 8] = b"WCQUICK1";
+pub(crate) const MAGIC: &[u8; 8] = b"WCQUICK1";
 const NONCE_BYTES: usize = 24;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// The name of the entry in the key store.
@@ -179,6 +179,11 @@ impl QuickStore {
                 }
                 None => inner.status = Status::Unreadable,
             }
+        } else if std::fs::symlink_metadata(path).is_ok() {
+            // There but not readable (no permission, too big): never written over; a later
+            // read (before the next write) may work.
+            inner.status = Status::Unreadable;
+            inner.blocked = true;
         } else if let Some(r) = &record {
             // No file: whatever was there is gone, the count goes on.
             inner.generation = r.counter;

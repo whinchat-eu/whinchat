@@ -285,6 +285,17 @@ fn ensure_with(bases: &Bases, backend: &str, inject: &mut Inject) -> Result<(), 
     let Some(primary) = primary_dir(bases, backend) else {
         return Ok(());
     };
+    if let Some(found) = newer_marker(&primary) {
+        // A newer version moved the folders on: this one must not touch them.
+        return Err(LayoutError {
+            backend: backend.to_string(),
+            rolled_back: true,
+            backup: None,
+            cause: format!(
+                "the folders have the layout {found} of a newer version of Whinchat; this version does not change them, use the newer one"
+            ),
+        });
+    }
     if primary.join(MARKER).is_file() {
         if primary.join(JOURNAL).exists() {
             finish_leftovers(bases, backend, &primary);
@@ -316,6 +327,15 @@ fn ensure_with(bases: &Bases, backend: &str, inject: &mut Inject) -> Result<(), 
         ));
     }
     result
+}
+
+/// The marker of a later layout than this version knows (`.layout-3` and up), if any.
+fn newer_marker(primary: &Path) -> Option<String> {
+    fs::read_dir(primary).ok()?.flatten().find_map(|e| {
+        let name = e.file_name().into_string().ok()?;
+        let n: u32 = name.strip_prefix(".layout-")?.parse().ok()?;
+        (n > 2).then_some(name)
+    })
 }
 
 /// The folder of the backend in the app folder that holds its marker.
@@ -967,6 +987,28 @@ fn make_backup(
     inject: &mut Inject,
 ) -> Result<(), Stop> {
     let sides: BTreeSet<Side> = plan.backup.iter().map(|(s, _)| *s).collect();
+    // A copy that cannot fit is not begun (the disk would be full for everything else
+    // too); one that fails half way anyway (an estimate, or the space went meanwhile)
+    // is removed below.
+    for side in &sides {
+        let need = copy_bytes(bases, plan, *side)?;
+        let free = inject
+            .free
+            .or_else(|| free_bytes(bases.side(*side)))
+            .unwrap_or(u64::MAX);
+        if need > free {
+            let mib = |b: u64| b.div_ceil(1 << 20);
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                format!(
+                    "there is not enough free space for a copy of the old data: {} MiB needed, {} MiB free",
+                    mib(need),
+                    mib(free)
+                ),
+            )
+            .into());
+        }
+    }
     let mut made = Vec::new();
     let result = (|| -> Result<(), Stop> {
         for side in &sides {
@@ -1011,6 +1053,41 @@ fn make_backup(
         }
     }
     result
+}
+
+/// What the copy of the plan's entries on `side` takes on the disk, about: every file
+/// rounded up to whole blocks, a block per folder and link, and room for the journal.
+fn copy_bytes(bases: &Bases, plan: &Plan, side: Side) -> io::Result<u64> {
+    const BLOCK: u64 = 4096;
+    let mut need = 64 * BLOCK;
+    for (_, item) in plan.backup.iter().filter(|(s, _)| *s == side) {
+        let src = bases.side(side).join(item);
+        if !exists(&src) {
+            continue;
+        }
+        for (_, kind) in summary(&src)? {
+            let size = kind
+                .strip_prefix("f:")
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
+            need = need.saturating_add(size.div_ceil(BLOCK).max(1) * BLOCK);
+        }
+    }
+    Ok(need)
+}
+
+/// The bytes an unprivileged process may still write below `dir` (`None`: not known).
+// The field types of `statvfs` differ between platforms (`u64` here).
+#[allow(clippy::useless_conversion)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `c` is a valid C string and `st` a properly sized, writable struct.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
+        return None;
+    }
+    Some(u64::from(st.f_bavail).saturating_mul(u64::from(st.f_frsize)))
 }
 
 fn copy_matches(bases: &Bases, backend: &str, n: u32, plan: &Plan) -> bool {
@@ -1301,6 +1378,11 @@ pub(crate) struct Inject {
     at: Option<usize>,
     crash: bool,
     seen: usize,
+    /// The free space the copy sees, instead of the file system's (tests).
+    free: Option<u64>,
+    /// At the step, the process kills itself (`SIGKILL`) instead (tests).
+    #[cfg(test)]
+    kill: bool,
 }
 
 impl Inject {
@@ -1313,7 +1395,27 @@ impl Inject {
         Self {
             at: Some(step),
             crash,
-            seen: 0,
+            ..Self::default()
+        }
+    }
+
+    /// A run whose process is killed at `step`.
+    #[cfg(test)]
+    pub(crate) fn kill_at(step: usize) -> Self {
+        Self {
+            at: Some(step),
+            kill: true,
+            ..Self::default()
+        }
+    }
+
+    /// A run that sees only `bytes` of free space and stops nowhere else.
+    #[cfg(test)]
+    pub(crate) fn free_space(bytes: u64) -> Self {
+        Self {
+            at: Some(usize::MAX),
+            free: Some(bytes),
+            ..Self::default()
         }
     }
 
@@ -1324,6 +1426,11 @@ impl Inject {
     fn step(&mut self) -> Result<(), Stop> {
         let here = self.seen;
         self.seen += 1;
+        #[cfg(test)]
+        if self.kill && self.at == Some(here) {
+            // SAFETY: a plain system call; nothing runs after it.
+            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        }
         match self.at {
             Some(n) if n == here => Err(if self.crash {
                 Stop::Crash

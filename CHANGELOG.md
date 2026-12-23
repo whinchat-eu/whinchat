@@ -514,6 +514,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not as an error of the service.
 - Group calls: a voice whose packets arrived late was played later than its time, with gaps
   of silence; the mixer now drops what such a voice owes, so it stays in time.
+- Profile data: a second start on the same profile ends with a message instead of running the
+  backends twice; a profile saved by a newer version is not opened (nothing in it is changed);
+  an account store or settings file that does not read is moved aside as `.unreadable` instead of
+  being overwritten by the defaults; a sealed file without read permission is never written
+  over; the move of the old folder layout checks the free space before its copy and leaves the
+  layout of a newer version alone; a missing OpenPGP key list is reported (nothing is encrypted
+  until the copy is back or an empty list is chosen) instead of starting empty. See
+  `docs/data-layout.md`, "When the profile does not open".
 - OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
   second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
   minutes now applies; a signature from further in the future is still bad.

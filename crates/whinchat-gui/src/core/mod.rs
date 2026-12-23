@@ -56,6 +56,7 @@ pub mod qrscan;
 pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView};
 mod privprefs;
 pub mod process;
+pub mod profilecheck;
 pub mod quick;
 mod richsend;
 pub mod rows;

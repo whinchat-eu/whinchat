@@ -90,6 +90,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "unlockKeys"]
         fn unlock_keys(self: &Pgp);
+        /// The stored key list was lost: go on with an empty one (`status` `missing`).
+        #[qinvokable]
+        #[cxx_name = "startEmptyList"]
+        fn start_empty_list(self: &Pgp);
         // ---- key management (docs/keys-and-trust.md) ----
         /// `level`: `unknown`, `seen`, `verified` or `blocked`.
         #[qinvokable]
@@ -319,6 +323,12 @@ impl qobject::Pgp {
     pub fn unlock_keys(&self) {
         if let Some(p) = service() {
             p.unlock_keys();
+        }
+    }
+
+    pub fn start_empty_list(&self) {
+        if let Some(p) = service() {
+            p.start_empty_list();
         }
     }
 
