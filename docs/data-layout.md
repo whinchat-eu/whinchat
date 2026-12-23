@@ -18,7 +18,11 @@ and `$XDG_DATA_HOME/whinchat`.
 | Mattermost (`teamserver`) | `<config>/teamserver/<p>` | `profile.json` (server address, no secret), `staging/`; the token is in the keyring only (`teamserver:<p>`) |
 | Telegram | `<data>/telegram/<p>` | `profile.json` (marker, no secret), `db/` (TDLib's encrypted database and files), `staging/` |
 
-Passwords, tokens and database keys are in the keyring, never in these folders.
+Passwords, tokens and database keys are in the keyring, never in these folders. One
+exception, an explicit opt-in: a Corporate account keeps its tokens in its `config.toml`
+(mode 0600, not encrypted) when `WHINCHAT_NO_KEYRING=1` is set, or when there is no keyring
+and its configuration has `allow_token_file`. The other backends keep a secret in memory only
+when there is no keyring.
 `<backend>/` itself holds nothing but the profile folders and three bookkeeping files
 of the move below (`.layout-2`, `.layout.lock`, and while a move runs `.layout-journal`);
 no host can read it. The sandbox also makes `<backend>/<p>` in cache, state and runtime
