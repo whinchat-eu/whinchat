@@ -160,6 +160,22 @@ if [ -x "$CHECK" ]; then
     WHINCHAT_CHANGELOG=$T/cl-empty.md "$CHECK" --version 9.9.9 --release >"$T/cl-out" 2>&1 || true
     expect "an empty [Unreleased] is fine" grep -q '^ok     CHANGELOG.md \[Unreleased\] is empty' "$T/cl-out"
     expect "one heading each is fine" grep -q '^ok     the section of 9.9.9 has each heading once' "$T/cl-out"
+    # The date placeholder of the changelog is an ERROR with --release, a WARN without; a real
+    # date must be the metainfo's.
+    printf '## [Unreleased]\n\n## [9.9.9] - YYYY-MM-DD\n\n### Added\n\n- old\n' > "$T/cl-nodate.md"
+    WHINCHAT_CHANGELOG=$T/cl-nodate.md "$CHECK" --version 9.9.9 --release >"$T/cl-out" 2>&1 || true
+    expect "--release: the date placeholder is an error" grep -q "^ERROR  CHANGELOG.md has no real date for 9.9.9 ('YYYY-MM-DD')" "$T/cl-out"
+    WHINCHAT_CHANGELOG=$T/cl-nodate.md "$CHECK" --version 9.9.9 >"$T/cl-out" 2>&1 || true
+    expect "without --release: the date placeholder only warns" grep -q "^WARN   CHANGELOG.md has no real date for 9.9.9" "$T/cl-out"
+    mv=$(sed -n 's/.*<release version="\([^"]*\)" date="\([0-9-]*\)".*/\1 \2/p' packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml | head -1)
+    if [ -n "$mv" ]; then
+        printf '## [Unreleased]\n\n## [%s] - %s\n\n### Added\n\n- one\n' ${mv} > "$T/cl-same.md"
+        WHINCHAT_CHANGELOG=$T/cl-same.md "$CHECK" --version "${mv% *}" >"$T/cl-out" 2>&1 || true
+        expect "the date of the metainfo is fine" grep -q "^ok     CHANGELOG.md dates ${mv% *} ${mv#* }, like the metainfo" "$T/cl-out"
+        printf '## [Unreleased]\n\n## [%s] - 2001-02-03\n\n### Added\n\n- one\n' "${mv% *}" > "$T/cl-other.md"
+        WHINCHAT_CHANGELOG=$T/cl-other.md "$CHECK" --version "${mv% *}" --release >"$T/cl-out" 2>&1 || true
+        expect "--release: another date than the metainfo's is an error" grep -q "^ERROR  CHANGELOG.md dates ${mv% *} 2001-02-03, the metainfo" "$T/cl-out"
+    fi
 fi
 echo; [ "$fails" -eq 0 ] && echo "all release script tests passed" || echo "$fails FAILED"
 exit "$fails"

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - YYYY-MM-DD
+
+The first public pre-release. Everything marked experimental has only met simulated
+services and local test servers, never a real account.
+
+**The release date is not decided yet.** `YYYY-MM-DD` above is a placeholder: the owner
+replaces it, and the date in the metainfo, with the day of the tag (`docs/releasing.md`).
+`scripts/check-release-ready.sh --release` refuses the placeholder.
+
 ### Added
 
 #### Calls
@@ -485,365 +494,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   different directories and compares them; `.github/workflows/reproducible.yml` runs it
   weekly and on `main`/`dev` as a warning that never blocks.
 
-### Fixed
-
-- Matrix: with presence switched off (and before the settings of the interface arrive) the
-  homeserver showed the account online, because each sync left the presence to the SDK's
-  default. Every sync now asks to stay offline while presence is off.
-- Mattermost: with read receipts switched off, the read state still went to the server (also
-  when "unread" was taken back). It stays here now. With presence switched off, the own status
-  is no longer asked for.
-- A feature switched off in the data sheet is hidden in every backend: Matrix no longer sends
-  attachments, reactions, edits and deletions, people searches and single sign-on requests with
-  their switch off, and Talk, Mattermost, Teams and the demo hide what they already refused
-  (attachments, presence, link previews, the calendar). The switch "Show when I am typing" is
-  gone: no backend sends typing notices.
-- A shared test suite (`whinchat_protocol::contract`) runs the same checks against every
-  backend's mock: sending, editing, deleting, reading, files and switched-off features.
-- The title search on the servers says when an account's search failed and offers to search
-  again; before, a failure looked like "no other conversations with this name".
-- Matrix: rooms with the same last activity are listed in the order of their room id, so the
-  list and its pages agree.
-- An account whose service refused the session (its event stream ended) only looked offline;
-  the window now says that the sign-in expired and how to sign in again.
-- Teams: an answer that is not valid JSON was a network error ("check your connection"); it is a
-  service error now.
-- The hint for a network error also names the server address and the certificate authorities
-  under Settings > Network (a certificate the account does not trust is told as a network error).
-- Matrix: a request that met a server error or a rate limit was repeated for up to a quarter of
-  an hour (or as long as the server asked), so a send or a page of history could hang that long;
-  it is now sent once, like on the other services, and fails with a clear error.
-- Matrix: a gateway that cannot reach the homeserver (502, 503, 504) is told as a network error,
-  not as an error of the service.
-- Group calls: a voice whose packets arrived late was played later than its time, with gaps
-  of silence; the mixer now drops what such a voice owes, so it stays in time.
-- Profile data: a second start on the same profile ends with a message instead of running the
-  backends twice; a profile saved by a newer version is not opened (nothing in it is changed);
-  an account store or settings file that does not read is moved aside as `.unreadable` instead of
-  being overwritten by the defaults; a sealed file without read permission is never written
-  over; the move of the old folder layout checks the free space before its copy and leaves the
-  layout of a newer version alone; a missing OpenPGP key list is reported (nothing is encrypted
-  until the copy is back or an empty list is chosen) instead of starting empty. See
-  `docs/data-layout.md`, "When the profile does not open".
-- OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
-  second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
-  minutes now applies; a signature from further in the future is still bad.
-- OpenPGP with gpg-agent: about one key in 256 (an ECC point whose first byte after the prefix is
-  0x40 as well) got a wrong key grip, so the agent never found it. Only the prefix is dropped now.
-- Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
-  allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
-  TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
-- Talk calls placed by Whinchat to the Talk web client connect: our ICE candidates named the media section "0", but our offers name their sections at random, and the browser refused the candidates. They now name the section of our own offer or answer (internal signaling and the signaling server). Found by the interop tests.
-- Talk calls placed by Whinchat to the Talk web client no longer time out when both sides offer (glare: the web client offers when it joins the call). The backend took the connection id of the web client's offer, which the caller ignores, and then dropped the web client's answer to our offer. The caller keeps its connection id now; the web client answers our offer (`docs/talk.md`, "Glare").
-- Calls with Element Web: Element now plays what Whinchat sends. The answer of the media program named its streams with the ids of the caller's own streams, so Element took them for its own and dropped them (no sound from Whinchat). The answer names its own streams now, and our offers put sound and pictures into one stream. Found by the interop tests (`docs/calls.md`, "Interop with web clients").
-- Talk group calls through a real signaling server (2.2) and Janus (1.4), found with the new local
-  test setup (`scripts/hpb-instance.sh`, `CALL_HPB=1 sh scripts/call-integration.sh`): the media
-  engine never started its connectivity checks toward an ICE-lite peer such as Janus, so no
-  session connected; participants who joined after this side were never received (the in-call
-  update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
-  were played one after the other as one stream of twice the length instead of mixed; and the
-  candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
-  Janus drops as browsers do (the same fix as the Talk web client entry above). The caller of a
-  one-to-one Talk call through a signaling server heard nothing: the other side was announced
-  before its joining answered the call, and its session was never opened.
-- Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
-  rings a call; "Delete all local data" ends running calls and wipes the call log and
-  `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
-  privacy switch (capabilities, start, incoming invite); quitting the program hangs up running
-  calls so the peer is told.
-- Calls, privacy review: under "Hide my IP address" the media process can no longer open a socket
-  to a STUN server of the call, and an SDP or candidate that names a direct address is not
-  forwarded (the call ends as blocked); the signaling WebSocket of Talk calls obeys
-  `require_proxy` and `network.deny_hosts` (it used to read neither); the settings test of the
-  microphone and the camera is refused by the core where the policy forbids calls or video, and
-  ends when the window is hidden; sound captured before a microphone is opened is dropped; a
-  device that reports a sample rate below 4 kHz is refused.
-- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
-- Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
-- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
-- A PNG whose palette is no whole number of colours made the decoder process crash (a panic in
-  the PNG library, inside the sandbox; the next picture started a new decoder). Such a palette
-  is now refused before the library sees it. Found by the new fuzz target `decoder_qr`.
-- The message input had no room in a narrow window: at 360 px it was 0 px wide (nothing could be
-  typed), at 480 px a few letters. Below 600 px the input and the send button now get a line of
-  their own and the buttons (attach, record, poll, snippets, later, format, emoji) wrap below.
-- The paused voice recording in a narrow window (360 px, German, French) pushed "Fortsetzen",
-  "Abbrechen" and "Senden" past the right edge and over the note: below 560 px the buttons show
-  their icons only (with names and tips), and the note gives way.
-- The help in a narrow window (360 px, German) no longer runs past the right edge: the call padlock
-  "Bis zum Server verschlüsselt, nicht Ende-zu-Ende" was one line wider than the window and widened
-  the whole dialog. The padlock label of the help wraps now.
-- Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
-- Performance and stability (see `docs/performance.md`): a conversation that moves up the list
-  because of a new message no longer resets the whole list model (rows that move are removed and
-  inserted, the list keeps its scroll position and selection, and a long message list is rebuilt
-  about ten times faster, because the plain text of a message is made once); the cache log no
-  longer grows past the index bound (messages dropped by the bound count as dead records and the
-  log is compacted; start-up reads about 40 % less), the cache index is also bounded in bytes
-  (256 MiB), a write that failed halfway no longer leaves a piece of a frame in front of the
-  next one, a disk that refuses the cache folder is shown as `write-failed` and not as a missing
-  keyring, and what the disk missed is written again later; a disk that refuses the account store
-  or the settings file now shows a banner ("could not be saved") instead of failing silently.
-- The pin bar of a conversation loaded no pins: the account and the conversation id arrive one after the other, and the request went out with an empty id. Also the "@ me" badge and the demo had no state to show.
-- The menus of the conversation list (and the pause menu and the area menu of the rail) had no width and did not show on Qt 6.12.
-- A stored panic shortcut that the app or the text field uses is now said at every start (a line at the top and in the security settings), never switched off or changed silently.
-- The messaging and conversation objects were never started in `Main.qml`: the composer had no attach, voice, poll or formatting buttons (what the backends offer never reached the interface), and pins, threads and polls got no state. Both are started now, and a test checks that `Main.qml` starts every object with an `init`.
-- Final UI review: chat windows no longer offer thread entries they cannot open, the pin bar jumps in its own pane or window, shortcuts rest and the panic lock closes every dialog (viewer, gallery, poll, space rooms, chat window dialogs), dates in lists follow the app language, a missing import preview text, gallery voice durations round like the voice card, the panic key cannot be a writing or app shortcut, and smaller accessibility and text fixes.
-- Matrix: `matrix-sdk` and its crypto crates are updated from 0.20.0 to 0.20.1, which fixes five
-  advisories in the verification and cross-signing code (RUSTSEC-2026-0699 to 0703: a
-  homeserver could add keys to an identity, replace a running emoji verification, inject its own
-  master key during QR verification, get a recovery-key entry to verify its identity, or use
-  in-room verification invites to reach encrypted history). `Cargo.lock`, `fuzz/Cargo.lock` and
-  the Flatpak crate list are updated.
-- Rich text, after a review: HTML with a link over many line breaks no longer grows to
-  megabytes (the link is written once, link addresses and repeated marks have a budget); a
-  backslash before an ordinary character is text again (`\\server\share` goes out as typed);
-  code blocks keep their lines in the display and the preview; a `*` or `~` in a link address
-  no longer breaks the link inside bold or italic; a mention is one unit for marks; links with
-  non-ASCII host names, bad ports or `mailto:` queries are no links; Matrix refuses formatting
-  that does not fit instead of sending it without the formatting, and Telegram refuses more
-  than 500 entities instead of cutting mentions; an OpenPGP edit encrypts the same text as a
-  send.
-- Final bug hunt (Rust side): single sign-on and the capabilities that a backend reports after
-  its handshake (Talk, privacy dependent features) now reach the interface when the backend
-  runs in its own process; a space counts unread like the account does; the panic lock also
-  hides spaces and the sign-in, verification and key backup views; notifications, alarm words,
-  rules, "@ me" and pin snippets and the search use the text people read, not its Markdown
-  source; a poll, a voice note or a bare file is not offered for editing; the settings import
-  marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
-- Applying an import reports `write` when the settings file or the account store cannot be
-  written (nothing is applied, the way back is kept), instead of "applied".
-- Review fixes for the conversation, comfort and window features: "Delete all local data"
-  also forgets the seen marks of the "@ me" list in memory, so they are not written back; polls,
-  threads and pins work in chats in windows of their own; a message dated far in the future no
-  longer sets the seen mark (and the list order) for good (at most 5 minutes ahead of the clock
-  count); the panic lock ends the focus of a window; `Spaces`, `SpaceRooms`, `SsoOptions` and the
-  `via` list of a join count towards the limit of nested list elements of an IPC frame; a
-  deeply nested formatted text (more than 32 levels) is refused when read instead of
-  overflowing the stack of the process; a mute the service holds is kept (and tried again at
-  every tick) until the service has taken it back, also after a restart and after "Clear all";
-  a damaged end time of a mute drops the entry instead of muting for ever; a mute can be lifted
-  for a conversation that is gone; the mute list, the "@ me" list, the pins, the thread panel
-  and the window titles are empty while the panic lock is on; `gui.json` is read up to
-  2 MiB, so a full list of mutes and marks cannot make every other setting fall back to
-  defaults; loading the history of a chat in a window nobody works in no longer clears its
-  "unread" mark or its notification, a new window counts as worked in only when it reports
-  focus, and unlocking loads each window once. `docs/data-layout.md` lists the keys `comfort` and
-  `windows` of `gui.json` and the quote of a draft.
-- The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
-  moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
-
-### Changed
-
-- Encrypted backups (settings, OpenPGP key) are written with scrypt 2^17 (128 MiB) instead of
-  2^18. On import the work factor is read first: up to 256 MiB opens as before (older backups
-  included), 512 MiB or 1 GiB only after the person allows the memory in the dialog, more is
-  refused before the passphrase is used. `docs/backup.md`.
-- OpenPGP: new keys lock their secret parts with Argon2id (64 MiB) and AES-256/OCB instead of the
-  iterated SHA-256 S2K; the key stays a v4 key (same public key). The key backup holds a copy
-  locked again with the key's passphrase in the iterated form GnuPG 2.4 imports (the dialog asks
-  for that passphrase). Every unlock bounds the Argon2 work (at most 256 MiB); a secret key asking
-  for more is refused at import. `docs/keys-and-trust.md`, "Secret key protection".
-- The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
-  host and requests the one normalised spelling.
-- On the first start after the update, the files of existing Talk, Matrix and Telegram
-  accounts are moved to the new layout, before any host starts. Before it moves anything it
-  copies the old layout to `<backend>.pre-migration-<n>` next to it (owner-only; kept, the
-  program never deletes it; delete it yourself when everything works; "Delete all local
-  data" removes it), moves by rename with a journal (a crash is resumed), and on any
-  error rolls back and leaves your data untouched. The files of Telegram uploads by path
-  (`staging`) now lie in the profile's own folder, where the host can read them.
-  Going back to an older version needs the copy (`docs/data-layout.md`).
-- The cache no longer checks the retention once a day but every minute, and compacts the files
-  when messages expired.
-
-### Security
-
-- Foreign text is never Qt rich text outside the message body: a reaction (any text the sender
-  chose) was shown with Qt's `AutoText`, so `<img src>` in it made the client contact a host of
-  the sender's choice as soon as the message was on screen, and an `<img>` in a pinned message
-  or a display name crashed the program when the list of pins was opened (Qt 6.12). A source
-  test makes every QML `Text` name its format.
-- QML no longer loads a picture from an address in a message. It decoded the bytes in the
-  interface process instead of the sandboxed decoder, ignored `require_proxy`, `deny_hosts` and
-  the public-address check, allowed plain `http` and local addresses, and one "Load" click also
-  loaded the other picture addresses of the message. The click-only link preview is the way to
-  see what is behind such an address.
-- CLI: a line break in a received text no longer starts a line that reads like a message of
-  its own (a forged `me:` line); further lines of a text are indented.
-- The host of the first corporate account no longer gets `mls-state.bin`: it could overwrite
-  the sealed MLS state, which then opened as lost.
-- MLS: a lost state (a file that does not open, is gone while the keyring counter says one was
-  written, holds content this version does not read, or a keyring that does not answer) no longer
-  reads as "switched off" with no sessions, which let a protected chat send in plain text. The
-  feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
-  A saved session whose group state does not load is broken, not idle.
-- The log scrubber also removes the quoted value of a credential field that is not JSON (a
-  tracing field `password="…"`, a struct's debug form `access_token: "…"` or `Some("…")`) and
-  Synapse access tokens (`syt_…`) on their own.
-- `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
-  limits; `SECURITY.md` sums it up.
-- The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
-  holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
-  "The interface process").
-- Calls: an ICE check from a private network (a peer-reflexive address) makes that address a
-  peer only under the same rule as private candidates (the account's server is in a private
-  network, or the person allowed it); before, one check got this device sending into its own
-  network.
-- Calls: whether the account's server is in a private network is no longer asked of the local
-  resolver when the network settings route the server through a proxy (the proxy resolves it).
-- Calls: "Hide my IP address" switched on during a call also holds for that call: a new host or
-  reflexive candidate (for example after an ICE restart on another network) is not sent, and the
-  call ends as blocked for privacy.
-- Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
-  `localhost.` with a final dot, and a name that resolves to such an address are refused like the
-  plain address.
-- MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
-  service could send one in the other side's name; an active or broken session now stays closed
-  ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
-  blocked key no longer ends a session or moves the pinned key.
-- MLS (experimental): a key renewal that brings another identity key than the pinned one is
-  refused (the session is out of step); before, the session went on under the new key while the
-  safety number and the "verified" mark still named the old one.
-- MLS (experimental): a ciphertext that the service shows again as a new message, or an own
-  message it shows as one of the other side, is marked as already read; before, the remembered
-  text was shown again as if it had just been sent.
-- MLS (experimental): a plain text that the service puts into a conversation while its session is
-  active (or broken) is marked "Not end-to-end encrypted"; before, it looked like any other
-  message while the header said end-to-end. What came is judged by the order this installation
-  saw the messages in, not by the service's time; older history is not marked. The mark is kept
-  in the sealed state.
-- Calls: the network pump sends datagrams of the media process only to the peers of its call (the
-  candidates of the other side that the interface accepted, and addresses that sent an ICE check)
-  and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
-  everything else is dropped and counted. Candidates of the other side in a private network are
-  used only when the account's server is in one or the new per-account switch "Calls: allow
-  peers in the local network" is on (default off, not exported); loopback, link-local, broadcast,
-  multicast and cloud metadata addresses are refused in both directions. The media process can no
-  longer map executable memory once its sandbox is on (W^X in its seccomp filter), and data
-  channels (`m=application`) of a peer are rejected in the answer instead of being negotiated.
-- Lock and panic lock stop the microphone, the camera and the media process locally at once
-  (under 200 ms, tested with a backend that does not answer); hang-ups and refusals go to the
-  server in the background with a 20 s bound and never hold up the calls' actor (review F4).
-- The camera of a call follows the call window: it stops while no call window is on screen
-  (minimised or hidden) and comes back when one is shown; the main window in the tray no longer
-  decides it (review F8).
-- Calls: a camera opened for the test of the settings page or for scanning a QR code sends no
-  picture into a video call whose windows are hidden; before, the call got every picture of it.
-- A voice recording pauses (microphone off, recording kept) when its window is minimised or
-  hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
-  microphone again. A started recording is no longer dropped without a click (review F9).
-- A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
-  would have gone out as plain text); like a file, it is refused with a reason.
-- Restoring a key backup or importing a secret key that the key list already holds merges it
-  instead of replacing it, so an older backup can no longer undo a revocation or a later expiry.
-- Mattermost: a post that carries another display name (a webhook or integration) shows the real
-  account in brackets; attachment names and types are made safe like those of the other
-  backends; a user id that is not an id of the server is refused at sign-in.
-- A key that is already in the list and gains an address another contact's key is pinned to (an
-  update that adds a name) is a key change now: it waits for the decision instead of being merged.
-- Names in keys and in key-comparison codes lose direction marks and zero-width characters (a
-  name could read as another one); a code with such a name is refused.
-- Importing an encrypted settings file or key backup reads the scrypt work factor first and
-  accepts at most 2^20 (1 GiB), 2^19 and 2^20 only after the person agrees, not 2^22 (4 GiB) as
-  before: a hostile `.age` file could make the program allocate gigabytes before the passphrase
-  was checked (see Changed for the new export factor).
-- The import preview marks an account change that makes it less private (read receipts, typing
-  indicator, features switched back on, status sync) with a warning, and shows the names of
-  unknown entries without bidi, zero-width and control characters.
-- The import refuses a FIFO or a device as the file (no wait for a writer).
-- **PGP key lookup, crash report upload and update check now follow the network settings
-  and the policy.** The key lookup and the crash report upload used their own HTTP clients and
-  ignored a manual proxy, a broken proxy setting, `require_proxy` and `deny_hosts` (with "No
-  proxy" the proxy of the environment still applied); the update check ignored `require_proxy`
-  and `deny_hosts`. All three now call the one function that plugin HTTP, link
-  previews and model downloads use (`Egress::connect`): the proxy of the settings, a refusal
-  when the setting is broken or a proxy is required and none applies, `deny_hosts`, and a
-  direct connection only to public addresses (resolved and pinned). The mail domain of a key
-  lookup comes from the other side of a conversation: `bob@127.0.0.1`, `bob@2130706433` and
-  a mail domain that is an internal name (`wiki.corp`) no longer reach anything. Consequences: these paths need `https` on port
-  443 (a key server or crash collector on another port, or on an address of your own
-  network, is refused); a key server on this computer (`http://localhost`) is unchanged.
-  Settings > Network lists the three paths. `Egress::connect` now checks scheme, port and
-  login also for a direct connection, and the local-name list has `.svc`, `.test`, `.intra`,
-  `.domain` and `.localnet`.
-- Telegram: `libtdjson` is opened once and checked on the open descriptor (owner, mode),
-  every folder above it and above the target of a link is checked, and the loader gets
-  `/proc/self/fd/<n>`: no second path lookup between check and load. The start of a stored
-  account may still connect before TDLib has the proxy; documented as a residual risk and
-  a step of the human test (`docs/telegram.md`).
-- Matrix single sign-on: the listener serves each connection on its own task with its own
-  time limit and no longer ends the sign-in after 32 stray requests (a probe from a local
-  program or a web page could cancel the sign-in or hold up the browser's return); only the
-  five minutes end the wait. The nonce in the address that the system opener gets is a
-  residual risk on shared computers (`docs/enterprise.md`, "Matrix single sign-on").
-- Matrix single sign-on: a redirect address or a returned address with a blank, tab, line
-  break or other control character is refused before it is parsed (the URL parser silently
-  drops tabs and line breaks, so the checked address was not the given text; found by the
-  `matrix_sso` fuzz target, kept as a seed).
-- Matrix spaces: the servers to join a room through come from the space that lists the room
-  and that the space asked for reaches, nearest first, not from whichever space of the page
-  comes first. Names and topics lose bidirectional marks and zero-width characters (as the
-  names of sign-in providers do now).
-- The sign-in page link only opens `http`, `https` and `mailto` addresses. The policy's
-  `deny_hosts` and `require_proxy` are set before the link previews and plugins can connect.
-- Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
-  `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
-  the host of every profile could read and write one folder shared by all profiles of its
-  backend (Matrix's encrypted stores, Talk's and Telegram's sign-in files), and the
-  corporate backend's first account also got the folders of the other backends, the
-  interface's own files and the copies of an old layout. Now a compromised host of one
-  account cannot read or write another account's folder of the same or of another
-  backend (`an_account_cannot_reach_the_folders_of_the_others` covers all four
-  backends). The one-shot listing of profiles has no write or file right any more. The
-  sandbox also stops making `profiles/<profile>` for the other backends (which showed up
-  as an empty account of the corporate backend).
-- Plugin folder: files are opened without a race (`O_NOFOLLOW`, `O_NONBLOCK`, `openat`
-  relative to an opened folder descriptor) and checked on the opened descriptor (regular
-  file, one link, owned by you, not writable by group or others, size). A FIFO, link,
-  device or folder swapped in after the listing is refused and never blocks. The state
-  files (`settings.json`, `permissions.json`) are read the same way.
-- Drafts (`drafts.bin`) have rollback protection like the message cache: a write counter
-  bound into the encryption and kept in the keyring; an older copy of the file is not
-  applied (neutral note in the composer). Format 2; a file of the first format is read once
-  and replaced.
-- Settings > Cache: "Rotate encryption key" re-encrypts the message cache and the drafts
-  under new keys and deletes the old ones from the keyring (crash-safe with a journal, a
-  cut-off rotation is finished or undone at the next start); also the entry point for the
-  panic lock, with a "rotate on next start" flag. Messages that leave the in-memory
-  index are zeroised.
-- Decoder: hard memory bounds per request (at most 256 MiB decoded, `RLIMIT_AS` 1 GiB,
-  text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
-  before it is converted). Frames: the nested lists of one frame are bounded to 20 000
-  elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
-- `deny.toml` ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387` (RustCrypto `rsa` and
-  `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
-  key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
-  licence.
-- Teams: a redirect of a request that carries the Skype token is no longer followed to a
-  SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
-  survive a change of host.
-- Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
-  client kept the token, and sent the password for the cross-signing setup, to that address,
-  also over plain http and past the security policy's checks.
-- Teams: a queued message whose replay was still checking for its server copy when the account
-  signed out could go out under the next sign-in's token. The sign-in session is now taken before
-  that check (and when Retry is pressed).
-
-### Packaging
-
-- The Flatpak and the Arch package build the media program `whinchat-media` in its own cargo run, so the WebRTC engine is linked into it and not into the interface (features unify inside one cargo run). The build fails if `whinchat` contains `str0m` or `whinchat-media` is missing. The Flatpak is built and checked for real (offline from a regenerated `cargo-sources.json`, Qt Multimedia from the KDE runtime, no `--device=all`, no new permission).
-- `scripts/package-check.sh` checks that `whinchat-media` is in both packages, that it starts under its sandbox in the Flatpak and sends `Ready`, that the engine is only in the media program, and that Qt Multimedia and its backends are in the runtime. The CycloneDX SBOM has a document for `whinchat-media` too, and the reproducible-build check builds it.
-- New workflow `flatpak.yml`: the Flatpak build with the smoke tests on a version tag, weekly and on demand (not blocking). `scripts/flatpak-build.sh` uses a natively installed `flatpak-builder` when there is one.
-- `THIRD-PARTY-LICENSES.md`: sections for the STUN/TURN client and for Qt Multimedia and the system libraries behind calls.
-
-## [0.1.0-alpha.1] - 2026-12-17
-
-The first public pre-release. Everything marked experimental has only met simulated
-services and local test servers, never a real account. The date is a draft: the owner sets
-it to the day of the tag (docs/releasing.md).
-
-### Added
+#### Backends, interface and the foundations
 
 - Experimental plugins (off by default) run in a sandboxed process of their own,
   `whinchat-plugin-host` (one process per plugin, Landlock with no rules, a seccomp list of
@@ -862,60 +513,6 @@ it to the day of the tag (docs/releasing.md).
   English, German and French texts.
 - Packaging builds and installs `whinchat-plugin-host` (`scripts/dev.sh install`, Flatpak,
   Arch).
-
-### Packaging
-
-- Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from
-  `HEAD` and checks crate sources, metainfo, permissions, start, and the Landlock/seccomp
-  sandbox of `whinchat-host` and `whinchat-decoder` inside the Flatpak. Crate sources
-  regenerated from the current `Cargo.lock`. The PKGBUILD depends on `sqlite` (linked) and no
-  longer on `openssl` (not linked) and suggests `qt6-wayland`; `.SRCINFO` regenerated.
-  `scripts/set-repository-url.sh` replaces the placeholder repository URL in one go.
-  `docs/packaging.md` has the measured sizes and times, the permission reasons and the open
-  findings (release build of `whinchat-gui`, `sigaltstack` in the decoder filter under the
-  Flatpak, tray menu).
-
-### Fixed
-
-- Calendar backends: changing or deleting an event without a usable version tag is refused
-  before any request (CalDAV and Graph) instead of overwriting blindly; the CalDAV writer
-  sanitises the UID, escapes line separators (U+2028/9) and reads the origin marker back
-  unescaped like it writes it. The calendar view asked the period end from a binding that
-  might not have been updated yet.
-- `whinchat-gui`: the tray icon now appears. It was a Qt Labs Platform `SystemTrayIcon` whose
-  menu needs Qt Widgets, so under the program's `QGuiApplication` nothing was registered. The core
-  now serves a StatusNotifierItem with a dbusmenu itself (Open, Pause, Quit; the unread number as
-  pixels) through the D-Bus library the notifications already use: no Qt Labs, no new crate.
-  "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
-  the icon; if the panel goes away while the window is hidden, the window comes back.
-
-### Security
-
-- Backend hosts no longer have the session bus. Before, every host could connect to the whole
-  D-Bus session bus, so a compromised host could read any secret of the user's keyring (all
-  accounts, all apps; the Secret Service does not know who asks) and call other bus services
-  (on many desktops the systemd user manager, a way out of the sandbox). Now the interface serves
-  the hosts' keyring requests over a second socket (the secret broker of `whinchat-ipc`,
-  `--secret-fd`), for the keys of the host's own account only (the namespace comes from the
-  profile the supervisor started the host with), with size limits (key 128 bytes, value 64 KiB),
-  a rate limit, one log line per violation without any value, and redacting, zeroizing secret
-  values. The host sandbox allows no unix socket except the local resolver (Landlock ABI 9; on
-  older kernels `socket(AF_UNIX)` fails with `EACCES`), the host gets no `DBUS_SESSION_BUS_ADDRESS`
-  and the backends no longer link the Secret Service client (`whinchat_protocol::secrets` holds
-  the `SecretStore`; the direct keyring is the new crate `whinchat-keyring`, used by the
-  interface, the command line and the `in-process` mode). Keyring entry names are unchanged, so
-  stored sign-ins keep working. `WIRE_VERSION` 5. In the Flatpak, a corporate host now keeps its
-  tokens in the keyring through the interface (the sealed-file store with the Secret portal
-  needs the bus and applies only to programs that have it): a sign-in that was sealed by an
-  earlier build needs one new sign-in.
-
-### Changed
-
-- The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
-  reqwest's `gzip` feature themselves): matrix-sdk turns that feature on for the
-  whole build, which would otherwise make them inflate bodies on their own.
-
-### Added
 
 - `whinchat-gui`: the week of the calendar is now a time grid: hours down the side, one
   column per day, all-day appointments in a strip on top, blocks placed and sized by time,
@@ -1253,6 +850,32 @@ it to the day of the tag (docs/releasing.md).
 
 ### Changed
 
+- Encrypted backups (settings, OpenPGP key) are written with scrypt 2^17 (128 MiB) instead of
+  2^18. On import the work factor is read first: up to 256 MiB opens as before (older backups
+  included), 512 MiB or 1 GiB only after the person allows the memory in the dialog, more is
+  refused before the passphrase is used. `docs/backup.md`.
+- OpenPGP: new keys lock their secret parts with Argon2id (64 MiB) and AES-256/OCB instead of the
+  iterated SHA-256 S2K; the key stays a v4 key (same public key). The key backup holds a copy
+  locked again with the key's passphrase in the iterated form GnuPG 2.4 imports (the dialog asks
+  for that passphrase). Every unlock bounds the Argon2 work (at most 256 MiB); a secret key asking
+  for more is refused at import. `docs/keys-and-trust.md`, "Secret key protection".
+- The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
+  host and requests the one normalised spelling.
+- On the first start after the update, the files of existing Talk, Matrix and Telegram
+  accounts are moved to the new layout, before any host starts. Before it moves anything it
+  copies the old layout to `<backend>.pre-migration-<n>` next to it (owner-only; kept, the
+  program never deletes it; delete it yourself when everything works; "Delete all local
+  data" removes it), moves by rename with a journal (a crash is resumed), and on any
+  error rolls back and leaves your data untouched. The files of Telegram uploads by path
+  (`staging`) now lie in the profile's own folder, where the host can read them.
+  Going back to an older version needs the copy (`docs/data-layout.md`).
+- The cache no longer checks the retention once a day but every minute, and compacts the files
+  when messages expired.
+
+- The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
+  reqwest's `gzip` feature themselves): matrix-sdk turns that feature on for the
+  whole build, which would otherwise make them inflate bodies on their own.
+
 - `whinchat-host` and `whinchat-decoder` refuse to start (exit status 3) when the kernel gives no
   Landlock enforcement or seccomp cannot be installed. Only debug builds and builds
   with the feature `developer` of `whinchat-sandbox` read `WHINCHAT_SANDBOX=off|log`.
@@ -1278,7 +901,181 @@ it to the day of the tag (docs/releasing.md).
 - The chat sync is skipped for personal accounts, which have no such service.
 - Cleanup: comments no longer refer to the former project, its CLI or UI toolkit; confirmations log through `tracing`; the `test-support` feature builds; the policy example path in the licence notes is complete.
 
+- TLS moved from the system's OpenSSL (native-tls) to rustls with aws-lc-rs, in
+  both backends; the new crate `whinchat-tls` holds the shared setup. The
+  post-quantum hybrid X25519MLKEM768 is offered first (key share in the first
+  flight), TLS 1.2 is the lowest version, certificates are checked against the
+  system's trust store (rustls-native-certs), so corporate CAs apply.
+  `libssl-dev` is no longer needed to build; see `docs/tls.md`.
+- `SecurityInfo` (version, key exchange, post-quantum) now comes from the real
+  connections: the connector layer reads what each handshake negotiated and
+  hands it to the account's guard (per host and port, latest). The separate
+  probe handshake, its cache and the "key exchange unknown behind a proxy" case
+  are gone; the origin's handshake is seen through a CONNECT tunnel.
+- `require_quantum_safe` is checked on the real connection after its handshake
+  and before any request data is sent (HTTP and WebSocket); a handshake that
+  was not seen is refused. With an `http://` server it now refuses in the Talk
+  backend too (no TLS, no such key exchange).
+
 ### Fixed
+
+- Matrix: with presence switched off (and before the settings of the interface arrive) the
+  homeserver showed the account online, because each sync left the presence to the SDK's
+  default. Every sync now asks to stay offline while presence is off.
+- Mattermost: with read receipts switched off, the read state still went to the server (also
+  when "unread" was taken back). It stays here now. With presence switched off, the own status
+  is no longer asked for.
+- A feature switched off in the data sheet is hidden in every backend: Matrix no longer sends
+  attachments, reactions, edits and deletions, people searches and single sign-on requests with
+  their switch off, and Talk, Mattermost, Teams and the demo hide what they already refused
+  (attachments, presence, link previews, the calendar). The switch "Show when I am typing" is
+  gone: no backend sends typing notices.
+- A shared test suite (`whinchat_protocol::contract`) runs the same checks against every
+  backend's mock: sending, editing, deleting, reading, files and switched-off features.
+- The title search on the servers says when an account's search failed and offers to search
+  again; before, a failure looked like "no other conversations with this name".
+- Matrix: rooms with the same last activity are listed in the order of their room id, so the
+  list and its pages agree.
+- An account whose service refused the session (its event stream ended) only looked offline;
+  the window now says that the sign-in expired and how to sign in again.
+- Teams: an answer that is not valid JSON was a network error ("check your connection"); it is a
+  service error now.
+- The hint for a network error also names the server address and the certificate authorities
+  under Settings > Network (a certificate the account does not trust is told as a network error).
+- Matrix: a request that met a server error or a rate limit was repeated for up to a quarter of
+  an hour (or as long as the server asked), so a send or a page of history could hang that long;
+  it is now sent once, like on the other services, and fails with a clear error.
+- Matrix: a gateway that cannot reach the homeserver (502, 503, 504) is told as a network error,
+  not as an error of the service.
+- Group calls: a voice whose packets arrived late was played later than its time, with gaps
+  of silence; the mixer now drops what such a voice owes, so it stays in time.
+- Profile data: a second start on the same profile ends with a message instead of running the
+  backends twice; a profile saved by a newer version is not opened (nothing in it is changed);
+  an account store or settings file that does not read is moved aside as `.unreadable` instead of
+  being overwritten by the defaults; a sealed file without read permission is never written
+  over; the move of the old folder layout checks the free space before its copy and leaves the
+  layout of a newer version alone; a missing OpenPGP key list is reported (nothing is encrypted
+  until the copy is back or an empty list is chosen) instead of starting empty. See
+  `docs/data-layout.md`, "When the profile does not open".
+- OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
+  second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
+  minutes now applies; a signature from further in the future is still bad.
+- OpenPGP with gpg-agent: about one key in 256 (an ECC point whose first byte after the prefix is
+  0x40 as well) got a wrong key grip, so the agent never found it. Only the prefix is dropped now.
+- Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
+  allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
+  TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
+- Talk calls placed by Whinchat to the Talk web client connect: our ICE candidates named the media section "0", but our offers name their sections at random, and the browser refused the candidates. They now name the section of our own offer or answer (internal signaling and the signaling server). Found by the interop tests.
+- Talk calls placed by Whinchat to the Talk web client no longer time out when both sides offer (glare: the web client offers when it joins the call). The backend took the connection id of the web client's offer, which the caller ignores, and then dropped the web client's answer to our offer. The caller keeps its connection id now; the web client answers our offer (`docs/talk.md`, "Glare").
+- Calls with Element Web: Element now plays what Whinchat sends. The answer of the media program named its streams with the ids of the caller's own streams, so Element took them for its own and dropped them (no sound from Whinchat). The answer names its own streams now, and our offers put sound and pictures into one stream. Found by the interop tests (`docs/calls.md`, "Interop with web clients").
+- Talk group calls through a real signaling server (2.2) and Janus (1.4), found with the new local
+  test setup (`scripts/hpb-instance.sh`, `CALL_HPB=1 sh scripts/call-integration.sh`): the media
+  engine never started its connectivity checks toward an ICE-lite peer such as Janus, so no
+  session connected; participants who joined after this side were never received (the in-call
+  update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
+  were played one after the other as one stream of twice the length instead of mixed; and the
+  candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
+  Janus drops as browsers do (the same fix as the Talk web client entry above). The caller of a
+  one-to-one Talk call through a signaling server heard nothing: the other side was announced
+  before its joining answered the call, and its session was never opened.
+- Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
+  rings a call; "Delete all local data" ends running calls and wipes the call log and
+  `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
+  privacy switch (capabilities, start, incoming invite); quitting the program hangs up running
+  calls so the peer is told.
+- Calls, privacy review: under "Hide my IP address" the media process can no longer open a socket
+  to a STUN server of the call, and an SDP or candidate that names a direct address is not
+  forwarded (the call ends as blocked); the signaling WebSocket of Talk calls obeys
+  `require_proxy` and `network.deny_hosts` (it used to read neither); the settings test of the
+  microphone and the camera is refused by the core where the policy forbids calls or video, and
+  ends when the window is hidden; sound captured before a microphone is opened is dropped; a
+  device that reports a sample rate below 4 kHz is refused.
+- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
+- Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
+- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
+- A PNG whose palette is no whole number of colours made the decoder process crash (a panic in
+  the PNG library, inside the sandbox; the next picture started a new decoder). Such a palette
+  is now refused before the library sees it. Found by the new fuzz target `decoder_qr`.
+- The message input had no room in a narrow window: at 360 px it was 0 px wide (nothing could be
+  typed), at 480 px a few letters. Below 600 px the input and the send button now get a line of
+  their own and the buttons (attach, record, poll, snippets, later, format, emoji) wrap below.
+- The paused voice recording in a narrow window (360 px, German, French) pushed "Fortsetzen",
+  "Abbrechen" and "Senden" past the right edge and over the note: below 560 px the buttons show
+  their icons only (with names and tips), and the note gives way.
+- The help in a narrow window (360 px, German) no longer runs past the right edge: the call padlock
+  "Bis zum Server verschlüsselt, nicht Ende-zu-Ende" was one line wider than the window and widened
+  the whole dialog. The padlock label of the help wraps now.
+- Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
+- Performance and stability (see `docs/performance.md`): a conversation that moves up the list
+  because of a new message no longer resets the whole list model (rows that move are removed and
+  inserted, the list keeps its scroll position and selection, and a long message list is rebuilt
+  about ten times faster, because the plain text of a message is made once); the cache log no
+  longer grows past the index bound (messages dropped by the bound count as dead records and the
+  log is compacted; start-up reads about 40 % less), the cache index is also bounded in bytes
+  (256 MiB), a write that failed halfway no longer leaves a piece of a frame in front of the
+  next one, a disk that refuses the cache folder is shown as `write-failed` and not as a missing
+  keyring, and what the disk missed is written again later; a disk that refuses the account store
+  or the settings file now shows a banner ("could not be saved") instead of failing silently.
+- The pin bar of a conversation loaded no pins: the account and the conversation id arrive one after the other, and the request went out with an empty id. Also the "@ me" badge and the demo had no state to show.
+- The menus of the conversation list (and the pause menu and the area menu of the rail) had no width and did not show on Qt 6.12.
+- A stored panic shortcut that the app or the text field uses is now said at every start (a line at the top and in the security settings), never switched off or changed silently.
+- The messaging and conversation objects were never started in `Main.qml`: the composer had no attach, voice, poll or formatting buttons (what the backends offer never reached the interface), and pins, threads and polls got no state. Both are started now, and a test checks that `Main.qml` starts every object with an `init`.
+- Final UI review: chat windows no longer offer thread entries they cannot open, the pin bar jumps in its own pane or window, shortcuts rest and the panic lock closes every dialog (viewer, gallery, poll, space rooms, chat window dialogs), dates in lists follow the app language, a missing import preview text, gallery voice durations round like the voice card, the panic key cannot be a writing or app shortcut, and smaller accessibility and text fixes.
+- Matrix: `matrix-sdk` and its crypto crates are updated from 0.20.0 to 0.20.1, which fixes five
+  advisories in the verification and cross-signing code (RUSTSEC-2026-0699 to 0703: a
+  homeserver could add keys to an identity, replace a running emoji verification, inject its own
+  master key during QR verification, get a recovery-key entry to verify its identity, or use
+  in-room verification invites to reach encrypted history). `Cargo.lock`, `fuzz/Cargo.lock` and
+  the Flatpak crate list are updated.
+- Rich text, after a review: HTML with a link over many line breaks no longer grows to
+  megabytes (the link is written once, link addresses and repeated marks have a budget); a
+  backslash before an ordinary character is text again (`\\server\share` goes out as typed);
+  code blocks keep their lines in the display and the preview; a `*` or `~` in a link address
+  no longer breaks the link inside bold or italic; a mention is one unit for marks; links with
+  non-ASCII host names, bad ports or `mailto:` queries are no links; Matrix refuses formatting
+  that does not fit instead of sending it without the formatting, and Telegram refuses more
+  than 500 entities instead of cutting mentions; an OpenPGP edit encrypts the same text as a
+  send.
+- Final bug hunt (Rust side): single sign-on and the capabilities that a backend reports after
+  its handshake (Talk, privacy dependent features) now reach the interface when the backend
+  runs in its own process; a space counts unread like the account does; the panic lock also
+  hides spaces and the sign-in, verification and key backup views; notifications, alarm words,
+  rules, "@ me" and pin snippets and the search use the text people read, not its Markdown
+  source; a poll, a voice note or a bare file is not offered for editing; the settings import
+  marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
+- Applying an import reports `write` when the settings file or the account store cannot be
+  written (nothing is applied, the way back is kept), instead of "applied".
+- Review fixes for the conversation, comfort and window features: "Delete all local data"
+  also forgets the seen marks of the "@ me" list in memory, so they are not written back; polls,
+  threads and pins work in chats in windows of their own; a message dated far in the future no
+  longer sets the seen mark (and the list order) for good (at most 5 minutes ahead of the clock
+  count); the panic lock ends the focus of a window; `Spaces`, `SpaceRooms`, `SsoOptions` and the
+  `via` list of a join count towards the limit of nested list elements of an IPC frame; a
+  deeply nested formatted text (more than 32 levels) is refused when read instead of
+  overflowing the stack of the process; a mute the service holds is kept (and tried again at
+  every tick) until the service has taken it back, also after a restart and after "Clear all";
+  a damaged end time of a mute drops the entry instead of muting for ever; a mute can be lifted
+  for a conversation that is gone; the mute list, the "@ me" list, the pins, the thread panel
+  and the window titles are empty while the panic lock is on; `gui.json` is read up to
+  2 MiB, so a full list of mutes and marks cannot make every other setting fall back to
+  defaults; loading the history of a chat in a window nobody works in no longer clears its
+  "unread" mark or its notification, a new window counts as worked in only when it reports
+  focus, and unlocking loads each window once. `docs/data-layout.md` lists the keys `comfort` and
+  `windows` of `gui.json` and the quote of a draft.
+- The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
+  moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
+
+- Calendar backends: changing or deleting an event without a usable version tag is refused
+  before any request (CalDAV and Graph) instead of overwriting blindly; the CalDAV writer
+  sanitises the UID, escapes line separators (U+2028/9) and reads the origin marker back
+  unescaped like it writes it. The calendar view asked the period end from a binding that
+  might not have been updated yet.
+- `whinchat-gui`: the tray icon now appears. It was a Qt Labs Platform `SystemTrayIcon` whose
+  menu needs Qt Widgets, so under the program's `QGuiApplication` nothing was registered. The core
+  now serves a StatusNotifierItem with a dbusmenu itself (Open, Pause, Quit; the unread number as
+  pixels) through the D-Bus library the notifications already use: no Qt Labs, no new crate.
+  "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
+  the icon; if the panel goes away while the window is hidden, the window comes back.
 
 - Pushed messages keep their send time; presence pushes for the own account
   reach the GUI; the event stream ends at sign-out.
@@ -1296,25 +1093,196 @@ it to the day of the tag (docs/releasing.md).
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
 
-### Changed
-
-- TLS moved from the system's OpenSSL (native-tls) to rustls with aws-lc-rs, in
-  both backends; the new crate `whinchat-tls` holds the shared setup. The
-  post-quantum hybrid X25519MLKEM768 is offered first (key share in the first
-  flight), TLS 1.2 is the lowest version, certificates are checked against the
-  system's trust store (rustls-native-certs), so corporate CAs apply.
-  `libssl-dev` is no longer needed to build; see `docs/tls.md`.
-- `SecurityInfo` (version, key exchange, post-quantum) now comes from the real
-  connections: the connector layer reads what each handshake negotiated and
-  hands it to the account's guard (per host and port, latest). The separate
-  probe handshake, its cache and the "key exchange unknown behind a proxy" case
-  are gone; the origin's handshake is seen through a CONNECT tunnel.
-- `require_quantum_safe` is checked on the real connection after its handshake
-  and before any request data is sent (HTTP and WebSocket); a handshake that
-  was not seen is refused. With an `http://` server it now refuses in the Talk
-  backend too (no TLS, no such key exchange).
-
 ### Security
+
+- Foreign text is never Qt rich text outside the message body: a reaction (any text the sender
+  chose) was shown with Qt's `AutoText`, so `<img src>` in it made the client contact a host of
+  the sender's choice as soon as the message was on screen, and an `<img>` in a pinned message
+  or a display name crashed the program when the list of pins was opened (Qt 6.12). A source
+  test makes every QML `Text` name its format.
+- QML no longer loads a picture from an address in a message. It decoded the bytes in the
+  interface process instead of the sandboxed decoder, ignored `require_proxy`, `deny_hosts` and
+  the public-address check, allowed plain `http` and local addresses, and one "Load" click also
+  loaded the other picture addresses of the message. The click-only link preview is the way to
+  see what is behind such an address.
+- CLI: a line break in a received text no longer starts a line that reads like a message of
+  its own (a forged `me:` line); further lines of a text are indented.
+- The host of the first corporate account no longer gets `mls-state.bin`: it could overwrite
+  the sealed MLS state, which then opened as lost.
+- MLS: a lost state (a file that does not open, is gone while the keyring counter says one was
+  written, holds content this version does not read, or a keyring that does not answer) no longer
+  reads as "switched off" with no sessions, which let a protected chat send in plain text. The
+  feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
+  A saved session whose group state does not load is broken, not idle.
+- The log scrubber also removes the quoted value of a credential field that is not JSON (a
+  tracing field `password="…"`, a struct's debug form `access_token: "…"` or `Some("…")`) and
+  Synapse access tokens (`syt_…`) on their own.
+- `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
+  limits; `SECURITY.md` sums it up.
+- The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
+  holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
+  "The interface process").
+- Calls: an ICE check from a private network (a peer-reflexive address) makes that address a
+  peer only under the same rule as private candidates (the account's server is in a private
+  network, or the person allowed it); before, one check got this device sending into its own
+  network.
+- Calls: whether the account's server is in a private network is no longer asked of the local
+  resolver when the network settings route the server through a proxy (the proxy resolves it).
+- Calls: "Hide my IP address" switched on during a call also holds for that call: a new host or
+  reflexive candidate (for example after an ICE restart on another network) is not sent, and the
+  call ends as blocked for privacy.
+- Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
+  `localhost.` with a final dot, and a name that resolves to such an address are refused like the
+  plain address.
+- MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
+  service could send one in the other side's name; an active or broken session now stays closed
+  ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
+  blocked key no longer ends a session or moves the pinned key.
+- MLS (experimental): a key renewal that brings another identity key than the pinned one is
+  refused (the session is out of step); before, the session went on under the new key while the
+  safety number and the "verified" mark still named the old one.
+- MLS (experimental): a ciphertext that the service shows again as a new message, or an own
+  message it shows as one of the other side, is marked as already read; before, the remembered
+  text was shown again as if it had just been sent.
+- MLS (experimental): a plain text that the service puts into a conversation while its session is
+  active (or broken) is marked "Not end-to-end encrypted"; before, it looked like any other
+  message while the header said end-to-end. What came is judged by the order this installation
+  saw the messages in, not by the service's time; older history is not marked. The mark is kept
+  in the sealed state.
+- Calls: the network pump sends datagrams of the media process only to the peers of its call (the
+  candidates of the other side that the interface accepted, and addresses that sent an ICE check)
+  and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
+  everything else is dropped and counted. Candidates of the other side in a private network are
+  used only when the account's server is in one or the new per-account switch "Calls: allow
+  peers in the local network" is on (default off, not exported); loopback, link-local, broadcast,
+  multicast and cloud metadata addresses are refused in both directions. The media process can no
+  longer map executable memory once its sandbox is on (W^X in its seccomp filter), and data
+  channels (`m=application`) of a peer are rejected in the answer instead of being negotiated.
+- Lock and panic lock stop the microphone, the camera and the media process locally at once
+  (under 200 ms, tested with a backend that does not answer); hang-ups and refusals go to the
+  server in the background with a 20 s bound and never hold up the calls' actor (review F4).
+- The camera of a call follows the call window: it stops while no call window is on screen
+  (minimised or hidden) and comes back when one is shown; the main window in the tray no longer
+  decides it (review F8).
+- Calls: a camera opened for the test of the settings page or for scanning a QR code sends no
+  picture into a video call whose windows are hidden; before, the call got every picture of it.
+- A voice recording pauses (microphone off, recording kept) when its window is minimised or
+  hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
+  microphone again. A started recording is no longer dropped without a click (review F9).
+- A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
+  would have gone out as plain text); like a file, it is refused with a reason.
+- Restoring a key backup or importing a secret key that the key list already holds merges it
+  instead of replacing it, so an older backup can no longer undo a revocation or a later expiry.
+- Mattermost: a post that carries another display name (a webhook or integration) shows the real
+  account in brackets; attachment names and types are made safe like those of the other
+  backends; a user id that is not an id of the server is refused at sign-in.
+- A key that is already in the list and gains an address another contact's key is pinned to (an
+  update that adds a name) is a key change now: it waits for the decision instead of being merged.
+- Names in keys and in key-comparison codes lose direction marks and zero-width characters (a
+  name could read as another one); a code with such a name is refused.
+- Importing an encrypted settings file or key backup reads the scrypt work factor first and
+  accepts at most 2^20 (1 GiB), 2^19 and 2^20 only after the person agrees, not 2^22 (4 GiB) as
+  before: a hostile `.age` file could make the program allocate gigabytes before the passphrase
+  was checked (see Changed for the new export factor).
+- The import preview marks an account change that makes it less private (read receipts, typing
+  indicator, features switched back on, status sync) with a warning, and shows the names of
+  unknown entries without bidi, zero-width and control characters.
+- The import refuses a FIFO or a device as the file (no wait for a writer).
+- **PGP key lookup, crash report upload and update check now follow the network settings
+  and the policy.** The key lookup and the crash report upload used their own HTTP clients and
+  ignored a manual proxy, a broken proxy setting, `require_proxy` and `deny_hosts` (with "No
+  proxy" the proxy of the environment still applied); the update check ignored `require_proxy`
+  and `deny_hosts`. All three now call the one function that plugin HTTP, link
+  previews and model downloads use (`Egress::connect`): the proxy of the settings, a refusal
+  when the setting is broken or a proxy is required and none applies, `deny_hosts`, and a
+  direct connection only to public addresses (resolved and pinned). The mail domain of a key
+  lookup comes from the other side of a conversation: `bob@127.0.0.1`, `bob@2130706433` and
+  a mail domain that is an internal name (`wiki.corp`) no longer reach anything. Consequences: these paths need `https` on port
+  443 (a key server or crash collector on another port, or on an address of your own
+  network, is refused); a key server on this computer (`http://localhost`) is unchanged.
+  Settings > Network lists the three paths. `Egress::connect` now checks scheme, port and
+  login also for a direct connection, and the local-name list has `.svc`, `.test`, `.intra`,
+  `.domain` and `.localnet`.
+- Telegram: `libtdjson` is opened once and checked on the open descriptor (owner, mode),
+  every folder above it and above the target of a link is checked, and the loader gets
+  `/proc/self/fd/<n>`: no second path lookup between check and load. The start of a stored
+  account may still connect before TDLib has the proxy; documented as a residual risk and
+  a step of the human test (`docs/telegram.md`).
+- Matrix single sign-on: the listener serves each connection on its own task with its own
+  time limit and no longer ends the sign-in after 32 stray requests (a probe from a local
+  program or a web page could cancel the sign-in or hold up the browser's return); only the
+  five minutes end the wait. The nonce in the address that the system opener gets is a
+  residual risk on shared computers (`docs/enterprise.md`, "Matrix single sign-on").
+- Matrix single sign-on: a redirect address or a returned address with a blank, tab, line
+  break or other control character is refused before it is parsed (the URL parser silently
+  drops tabs and line breaks, so the checked address was not the given text; found by the
+  `matrix_sso` fuzz target, kept as a seed).
+- Matrix spaces: the servers to join a room through come from the space that lists the room
+  and that the space asked for reaches, nearest first, not from whichever space of the page
+  comes first. Names and topics lose bidirectional marks and zero-width characters (as the
+  names of sign-in providers do now).
+- The sign-in page link only opens `http`, `https` and `mailto` addresses. The policy's
+  `deny_hosts` and `require_proxy` are set before the link previews and plugins can connect.
+- Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
+  `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
+  the host of every profile could read and write one folder shared by all profiles of its
+  backend (Matrix's encrypted stores, Talk's and Telegram's sign-in files), and the
+  corporate backend's first account also got the folders of the other backends, the
+  interface's own files and the copies of an old layout. Now a compromised host of one
+  account cannot read or write another account's folder of the same or of another
+  backend (`an_account_cannot_reach_the_folders_of_the_others` covers all four
+  backends). The one-shot listing of profiles has no write or file right any more. The
+  sandbox also stops making `profiles/<profile>` for the other backends (which showed up
+  as an empty account of the corporate backend).
+- Plugin folder: files are opened without a race (`O_NOFOLLOW`, `O_NONBLOCK`, `openat`
+  relative to an opened folder descriptor) and checked on the opened descriptor (regular
+  file, one link, owned by you, not writable by group or others, size). A FIFO, link,
+  device or folder swapped in after the listing is refused and never blocks. The state
+  files (`settings.json`, `permissions.json`) are read the same way.
+- Drafts (`drafts.bin`) have rollback protection like the message cache: a write counter
+  bound into the encryption and kept in the keyring; an older copy of the file is not
+  applied (neutral note in the composer). Format 2; a file of the first format is read once
+  and replaced.
+- Settings > Cache: "Rotate encryption key" re-encrypts the message cache and the drafts
+  under new keys and deletes the old ones from the keyring (crash-safe with a journal, a
+  cut-off rotation is finished or undone at the next start); also the entry point for the
+  panic lock, with a "rotate on next start" flag. Messages that leave the in-memory
+  index are zeroised.
+- Decoder: hard memory bounds per request (at most 256 MiB decoded, `RLIMIT_AS` 1 GiB,
+  text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
+  before it is converted). Frames: the nested lists of one frame are bounded to 20 000
+  elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
+- `deny.toml` ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387` (RustCrypto `rsa` and
+  `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
+  key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
+  licence.
+- Teams: a redirect of a request that carries the Skype token is no longer followed to a
+  SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
+  survive a change of host.
+- Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
+  client kept the token, and sent the password for the cross-signing setup, to that address,
+  also over plain http and past the security policy's checks.
+- Teams: a queued message whose replay was still checking for its server copy when the account
+  signed out could go out under the next sign-in's token. The sign-in session is now taken before
+  that check (and when Retry is pressed).
+
+- Backend hosts no longer have the session bus. Before, every host could connect to the whole
+  D-Bus session bus, so a compromised host could read any secret of the user's keyring (all
+  accounts, all apps; the Secret Service does not know who asks) and call other bus services
+  (on many desktops the systemd user manager, a way out of the sandbox). Now the interface serves
+  the hosts' keyring requests over a second socket (the secret broker of `whinchat-ipc`,
+  `--secret-fd`), for the keys of the host's own account only (the namespace comes from the
+  profile the supervisor started the host with), with size limits (key 128 bytes, value 64 KiB),
+  a rate limit, one log line per violation without any value, and redacting, zeroizing secret
+  values. The host sandbox allows no unix socket except the local resolver (Landlock ABI 9; on
+  older kernels `socket(AF_UNIX)` fails with `EACCES`), the host gets no `DBUS_SESSION_BUS_ADDRESS`
+  and the backends no longer link the Secret Service client (`whinchat_protocol::secrets` holds
+  the `SecretStore`; the direct keyring is the new crate `whinchat-keyring`, used by the
+  interface, the command line and the `in-process` mode). Keyring entry names are unchanged, so
+  stored sign-ins keep working. `WIRE_VERSION` 5. In the Flatpak, a corporate host now keeps its
+  tokens in the keyring through the interface (the sealed-file store with the Secret portal
+  needs the bus and applies only to programs that have it): a sign-in that was sealed by an
+  earlier build needs one new sign-in.
 
 - Connections without TLS are blocked by default. An account whose connection
   would be unprotected is refused (`ErrorKind::InsecureConnection`) until the
@@ -1327,3 +1295,21 @@ it to the day of the tag (docs/releasing.md).
   size limits for downloads, token caches and table layouts, checked broker
   requests and link-app patterns, token hosts for the chat service
   aggregator, a pinned gitleaks checksum in CI.
+
+### Packaging
+
+- The Flatpak and the Arch package build the media program `whinchat-media` in its own cargo run, so the WebRTC engine is linked into it and not into the interface (features unify inside one cargo run). The build fails if `whinchat` contains `str0m` or `whinchat-media` is missing. The Flatpak is built and checked for real (offline from a regenerated `cargo-sources.json`, Qt Multimedia from the KDE runtime, no `--device=all`, no new permission).
+- `scripts/package-check.sh` checks that `whinchat-media` is in both packages, that it starts under its sandbox in the Flatpak and sends `Ready`, that the engine is only in the media program, and that Qt Multimedia and its backends are in the runtime. The CycloneDX SBOM has a document for `whinchat-media` too, and the reproducible-build check builds it.
+- New workflow `flatpak.yml`: the Flatpak build with the smoke tests on a version tag, weekly and on demand (not blocking). `scripts/flatpak-build.sh` uses a natively installed `flatpak-builder` when there is one.
+- `THIRD-PARTY-LICENSES.md`: sections for the STUN/TURN client and for Qt Multimedia and the system libraries behind calls.
+
+- Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from
+  `HEAD` and checks crate sources, metainfo, permissions, start, and the Landlock/seccomp
+  sandbox of `whinchat-host` and `whinchat-decoder` inside the Flatpak. Crate sources
+  regenerated from the current `Cargo.lock`. The PKGBUILD depends on `sqlite` (linked) and no
+  longer on `openssl` (not linked) and suggests `qt6-wayland`; `.SRCINFO` regenerated.
+  `scripts/set-repository-url.sh` replaces the placeholder repository URL in one go.
+  `docs/packaging.md` has the measured sizes and times, the permission reasons and the open
+  findings (release build of `whinchat-gui`, `sigaltstack` in the decoder filter under the
+  Flatpak, tray menu).
+- `scripts/check-release-ready.sh` checks the date of the version's changelog section: the placeholder `YYYY-MM-DD`, or a date other than the metainfo's, is an error with `--release` and a warning without (tested in `tools/test-release-scripts.sh`).

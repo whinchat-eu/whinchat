@@ -71,6 +71,16 @@ else
         [[ $date > $(date +%F) ]] && warn "metainfo release date $date is in the future (the owner sets it on release day)"
     else err "metainfo release date is not a valid YYYY-MM-DD date: '$date'"; fi
 fi
+# The changelog keeps a visible placeholder (YYYY-MM-DD) until the owner sets the date of the tag.
+cldate=$(grep -E "^## \[$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\]" "$CL" | head -1 | sed -n 's/^## \[[^]]*\] - \(.*\)$/\1/p' || true)
+if [[ $cldate =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$cldate" +%F 2>/dev/null)" = "$cldate" ]; then
+    if [ "$cldate" = "${date:-}" ]; then ok "CHANGELOG.md dates $VERSION $cldate, like the metainfo"
+    else msg="CHANGELOG.md dates $VERSION $cldate, the metainfo '${date:-}': set both to the day of the tag"
+        [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"; fi
+else
+    msg="CHANGELOG.md has no real date for $VERSION ('$cldate'): set it to the day of the tag"
+    [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
+fi
 if command -v appstreamcli >/dev/null; then
     if appstreamcli validate --no-net "$MI" >/dev/null 2>&1; then ok "appstreamcli validate --no-net"
     else err "appstreamcli validate --no-net fails on $MI"; fi
