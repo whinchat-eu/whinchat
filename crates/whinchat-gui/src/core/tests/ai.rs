@@ -649,6 +649,25 @@ async fn a_pasted_server_address_with_a_tab_survives_a_restart() {
     assert_eq!(on_disk(&r.h).summary_url, "http://127.0.0.1:8080");
 }
 
+#[tokio::test]
+async fn an_auto_toggle_the_file_cannot_keep_is_refused() {
+    let r = rig("ai-auto-long", false).await;
+    cmd(&r.h, AiCommand::SetTranslationEnabled(true));
+    for conversation in ["c1".to_string(), "c".repeat(600)] {
+        cmd(
+            &r.h,
+            AiCommand::SetAuto {
+                account: ACCT.into(),
+                conversation,
+                on: true,
+            },
+        );
+    }
+    let ok = format!("{ACCT}|c1");
+    assert_eq!(state(&r.h)["translation"]["auto"], serde_json::json!([ok]));
+    assert_eq!(on_disk(&r.h).auto, [ok].into());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn settings_are_private_survive_a_restart_and_go_with_delete_all() {

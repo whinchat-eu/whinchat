@@ -72,7 +72,7 @@ pub fn parse(bytes: &[u8]) -> Settings {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|k| k.len() <= MAX_KEY && k.contains('|') && !k.chars().any(char::is_control))
+            .filter(|k| auto_key(k))
             .take(MAX_AUTO)
             .map(str::to_string)
             .collect(),
@@ -82,6 +82,12 @@ pub fn parse(bytes: &[u8]) -> Settings {
         summary_model: text(su, "model", MAX_MODEL),
         summary_token_set: flag(su, "tokenSet"),
     }
+}
+
+/// Whether `key` may be in the list of auto-translated conversations. The interface asks before
+/// it saves one: a key that `parse` drops would be lost at the next start.
+pub fn auto_key(key: &str) -> bool {
+    key.len() <= MAX_KEY && key.contains('|') && !key.chars().any(char::is_control)
 }
 
 impl Settings {

@@ -616,7 +616,11 @@ impl Inner {
                 let key = conv_key(&account, &conversation);
                 {
                     let mut st = lock(&self.ai.settings);
-                    if on && st.translation_enabled && st.auto.len() < settings::MAX_AUTO {
+                    if on
+                        && st.translation_enabled
+                        && st.auto.len() < settings::MAX_AUTO
+                        && settings::auto_key(&key)
+                    {
                         st.auto.insert(key);
                     } else if !on {
                         st.auto.remove(&key);
