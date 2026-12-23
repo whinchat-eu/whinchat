@@ -13,7 +13,7 @@ Item {
     AppMenu {
         id: menu
         MenuItem { text: "Short" }
-        MenuItem { id: long; text: "Copier le lien vers example.invalid/une/adresse/assez/longue" }
+        MenuItem { id: wide; text: "Copier le lien vers example.invalid/une/adresse/assez/longue" }
         MenuItem { id: hidden; visible: false; height: 0; text: "x".repeat(300) }
     }
 
@@ -23,7 +23,7 @@ Item {
         function test_the_widest_visible_entry_fits() {
             menu.popup(10, 10)
             tryVerify(() => menu.opened)
-            verify(menu.width >= long.implicitWidth, menu.width + " < " + long.implicitWidth)
+            verify(menu.width >= wide.implicitWidth, menu.width + " < " + wide.implicitWidth)
             verify(menu.width <= top.width, "a hidden entry does not widen it past the window")
         }
         function test_never_wider_than_the_window() {

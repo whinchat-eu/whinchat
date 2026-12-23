@@ -267,13 +267,14 @@ fn has_not(set: &HashSet<&str>, unwanted: &[&str], what: &str) {
     assert!(shown.is_empty(), "{what}: must not be visible: {shown:?}");
 }
 
-/// The three demo levels: Quantum (Demo Alpha), Encrypted (Demo Beta), Unprotected (Demo Gamma).
+/// The three demo levels: end-to-end (Demo Alpha; the demo shows only tiers a real backend reaches,
+/// so never quantum-safe), Encrypted (Demo Beta), Unprotected (Demo Gamma).
 /// Conversation `c1` has pins, files, a voice message; the first row of the list has a menu.
 #[test]
 fn every_feature_is_shown_and_has_state_at_each_of_the_three_levels() {
     // (account, level, richText toolbar offered, mute and unread are the service's)
     for (account, level, formatting, service_side) in [
-        ("0", "quantum", true, true),
+        ("0", "e2e", true, true),
         ("1", "encrypted", true, true),
         ("2", "unprotected", false, false),
     ] {
