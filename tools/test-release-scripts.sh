@@ -125,6 +125,12 @@ rm -f "$T/unshare.log"
 expect "flatpak-lint: --net goes online" lintrun --net
 expect "flatpak-lint: --net uses no network namespace" test ! -e "$T/unshare.log"
 
+# check() of the PKGBUILD gives the tests scratch folders for every XDG variable: a test build
+# refuses to run when one points at the builder's real profile (they missed STATE and RUNTIME).
+for v in XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR; do
+    expect "PKGBUILD check() sets $v below \$srcdir" bash -c "sed -n '/^check()/,/^}/p' '$ROOT/packaging/arch/PKGBUILD' | grep -q '$v=\"\$srcdir/'"
+done
+
 # The files generated from Cargo.lock must be current (offline; the licence check needs the
 # crate sources and is SKIPPED loudly without them).
 cd "$ROOT" || exit 2
