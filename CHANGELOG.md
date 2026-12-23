@@ -817,6 +817,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Teams: a queued message whose replay was still checking for its server copy when the account
   signed out could go out under the next sign-in's token. The sign-in session is now taken before
   that check (and when Retry is pressed).
+- Teams: a channel post for other channels too, whose link preview was still loading when the
+  account signed out and in again, went out under the new sign-in (the cross-post mints its token
+  then). The send now stops once the session changed.
 
 ### Packaging
 
