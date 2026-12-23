@@ -351,6 +351,7 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "contacts.bin",
     "quick.bin",
     "pgp-keys.bin",
+    "mls-state.bin",
     "privacy.json",
     "link-previews.json",
     "crash-reports.json",
@@ -640,6 +641,8 @@ mod tests {
             "running.marker",
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
+            "mls-state.bin",
+            "mls-state.bin.unreadable",
         ] {
             std::fs::write(base.join(f), "x").unwrap();
         }
@@ -682,6 +685,8 @@ mod tests {
             "running.marker",
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
+            "mls-state.bin",
+            "mls-state.bin.unreadable",
         ] {
             assert!(!p.rw_files.contains(&base.join(name)), "{name}");
         }
