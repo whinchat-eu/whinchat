@@ -96,14 +96,16 @@ fn import_notice(done: &[Imported]) -> Notice {
 }
 
 impl Pgp {
-    /// Runs `f` on the key list and writes it; `None` while the list is locked.
+    /// Runs `f` on the key list and writes it; `None` while the list is locked or blocked.
     pub(super) fn with_ring<R>(
         &self,
         f: impl FnOnce(&mut whinchat_pgp::keyring::Keyring, std::time::SystemTime) -> R,
     ) -> Option<R> {
         let now = self.now();
         let mut g = self.lock();
-        if g.locked {
+        // While the keyring does not answer, a key put in the list in memory is dropped when the
+        // stored list is read (or by the panic lock): a secret key made or imported would be lost.
+        if g.locked || g.store.is_blocked() {
             return None;
         }
         let r = f(&mut g.file.ring, now);

@@ -547,7 +547,12 @@ impl Mls {
     /// What a send in `conv` must do. While a session exists (or this side waits for one), the
     /// text is encrypted or not sent at all.
     pub fn plan(&self, conv: &str) -> Plan {
-        let g = self.lock();
+        let mut g = self.lock();
+        // A keyring that did not answer at the start may tell of a lost state now.
+        if g.store.recheck() {
+            g.status = Status::Unreadable;
+            g.enabled = true;
+        }
         let phase = g.convs.get(conv).map_or(Phase::Idle, |c| c.s.phase());
         // Switched off or not: a lost state may have held a session, and a known one refuses
         // when switched off too (`error-mls-off`).
