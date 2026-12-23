@@ -639,3 +639,41 @@ fn a_reopened_outbox_forgets_long_delivered_messages() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A replay that is still looking for its message's server copy when the
+/// account signs out (and in again) sends nothing under the new sign-in.
+#[tokio::test]
+async fn a_replay_across_a_sign_out_sends_nothing() {
+    // (An instance of its own: the sign-out must not end other tests' sessions.)
+    let own = crate::instance::Instance::new(Some("outbox-switch")).unwrap();
+    crate::instance::scope(own, replay_across_a_sign_out()).await;
+}
+
+async fn replay_across_a_sign_out() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let server = MockServer::start();
+    server.sign_in();
+    let conv = "19:obswitch@thread.v2";
+    let reached = Arc::new(AtomicBool::new(false));
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    let seen = Arc::clone(&reached);
+    server.on("GET", &messages_url(conv), move |_| {
+        seen.store(true, SeqCst);
+        let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        Reply::json(200, json!({"messages": []}))
+    });
+    server.on("POST", &messages_url(conv), |_| created("1700000000990"));
+    let ob = Outbox::open(None);
+    let mut a = outgoing(conv, "990");
+    a.failures = 1;
+    a.state = SendState::Retrying;
+    ob.entries.lock().unwrap().push(a);
+    ob.replay();
+    until(|| reached.load(SeqCst)).await;
+    crate::auth::sign_out().unwrap();
+    server.sign_in();
+    go.send(()).unwrap();
+    until(|| !ob.running.lock().unwrap().contains(conv)).await;
+    assert!(server.requests().iter().all(|r| r.method != "POST"));
+}

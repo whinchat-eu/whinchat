@@ -1015,8 +1015,9 @@ impl Outbox {
         let Some(o) = found else { return };
         self.save_and_notify();
         let me = Arc::clone(self);
+        let started = crate::auth::oauth::session();
         crate::instance::spawn(async move {
-            let result = post(&o).await;
+            let result = post_in(&o, started).await;
             // Outside the queue, so a failure is final: back to Error,
             // where Retry is offered again. (Retrying, the queue's state,
             // would leave it where neither the queue nor Retry takes it.)
@@ -1150,6 +1151,9 @@ impl Outbox {
                 let expired = now_ms() - head.created_ms > ACTION_EXPIRATION_MS;
                 me.update(&head.client_message_id, |e| e.state = SendState::Sending);
                 me.save_and_notify();
+                // (Taken before the lookup below waits on the network: a
+                // sign-out meanwhile ends the send.)
+                let started = crate::auth::oauth::session();
                 // A replay first checks whether the message already arrived.
                 let copy = if head.failures > 0 {
                     delivered_copy(&head).await
@@ -1162,7 +1166,7 @@ impl Outbox {
                         arrival_ms,
                         url_preview: None,
                     },
-                    None => post(&head).await,
+                    None => post_in(&head, started).await,
                 };
                 let delivered = matches!(result, PostResult::Delivered { .. });
                 let go_on = me.settle(&head, result, final_retry, expired);

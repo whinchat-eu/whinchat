@@ -32,8 +32,6 @@ fuzz_target!(|data: &[u8]| {
         let _ = token_hosts::ensure(text, audience);
         let _ = token_hosts::service_url(a, audience, &[b, "x/y"], &[(b, a)]);
     }
-    let _ = token_hosts::sharepoint_origin(text);
-    let _ = token_hosts::ensure_sharepoint(text);
     let _ = token_hosts::redirect_allowed(text);
     let _ = token_hosts::redirect_followed(text, a, b);
     let _ = token_hosts::loop_clipboard_allowed(text);

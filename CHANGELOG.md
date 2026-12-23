@@ -793,6 +793,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
   key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
   licence.
+- Teams: a redirect of a request that carries the Skype token is no longer followed to a
+  SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
+  survive a change of host.
+- Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
+  client kept the token, and sent the password for the cross-signing setup, to that address,
+  also over plain http and past the security policy's checks.
+- Teams: a queued message whose replay was still checking for its server copy when the account
+  signed out could go out under the next sign-in's token. The sign-in session is now taken before
+  that check (and when Retry is pressed).
 
 ### Packaging
 
