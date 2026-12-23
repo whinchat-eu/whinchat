@@ -791,6 +791,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Matrix: the homeserver named in a login answer (`well_known`) is no longer taken over. The
   client kept the token, and sent the password for the cross-signing setup, to that address,
   also over plain http and past the security policy's checks.
+- Teams: a queued message whose replay was still checking for its server copy when the account
+  signed out could go out under the next sign-in's token. The sign-in session is now taken before
+  that check (and when Retry is pressed).
 
 ### Packaging
 
