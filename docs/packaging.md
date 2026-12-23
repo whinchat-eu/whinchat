@@ -11,7 +11,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | Build the Flatpak (optionally `--install` for the user) | `scripts/flatpak-build.sh` |
 | Arch package with a local tarball, `tar -tf`, namcap | `scripts/pkgbuild-build.sh` |
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
-| Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
+| Everything above in one run, with checks (about 30 minutes; the Flatpak goes into an installation of its own in the scratch dir, with a scratch HOME, never into yours) | `scripts/package-check.sh` |
 | Flathub's linter on manifest and metainfo, `appstreamcli`, `desktop-file-validate` (offline unless `--net`) | `scripts/flatpak-lint.sh` |
 | Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
 | Flatpak build plus smoke tests on GitHub (tag, weekly, on demand, `Cargo.lock` or Flatpak files changed) | workflow `flatpak.yml` |

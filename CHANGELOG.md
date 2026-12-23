@@ -1369,6 +1369,7 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Packaging
 
+- `scripts/package-check.sh` no longer installs the Flatpak and its runtimes into the user installation of whoever runs it: it uses an installation of its own in the scratch dir (`FLATPAK_USER_DIR`) and a scratch `HOME` for every flatpak command, also inside the Builder app, and fails if the user's own installation or `~/.var/app` changed during the run.
 - The Flatpak and the Arch package build the media program `whinchat-media` in its own cargo run, so the WebRTC engine is linked into it and not into the interface (features unify inside one cargo run). The build fails if `whinchat` contains `str0m` or `whinchat-media` is missing. The Flatpak is built and checked for real (offline from a regenerated `cargo-sources.json`, Qt Multimedia from the KDE runtime, no `--device=all`, no new permission).
 - `scripts/package-check.sh` checks that `whinchat-media` is in both packages, that it starts under its sandbox in the Flatpak and sends `Ready`, that the engine is only in the media program, and that Qt Multimedia and its backends are in the runtime. The CycloneDX SBOM has a document for `whinchat-media` too, and the reproducible-build check builds it.
 - New workflow `flatpak.yml`: the Flatpak build with the smoke tests on a version tag, weekly and on demand (not blocking). `scripts/flatpak-build.sh` uses a natively installed `flatpak-builder` when there is one.

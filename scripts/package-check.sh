@@ -4,9 +4,13 @@
 #     --keep      leave the Flatpak installed (default: uninstall it at the end)
 #     --nocheck   Arch: skip check() (the workspace tests; saves about 10 minutes)
 #     --no-build  only run the checks on what is already built/installed (scratch dir kept)
-# Needs no sudo: the Flatpak goes into the user installation, the Arch package is only
-# built and listed, never installed. Scratch dir: $WHINCHAT_PKG_WORK (default
-# /tmp/whinchat-pkg; put it on a disk with ~25 GB free, not on a small tmpfs).
+# Needs no sudo. The Flatpak goes into an installation of its own in the scratch dir
+# (FLATPAK_USER_DIR, with its own runtimes from flathub), and every flatpak command runs
+# with a scratch HOME: the user's installation (~/.local/share/flatpak) and app data
+# (~/.var/app) are never touched; the run fails if the user's installation changed.
+# The Arch package is only built and listed, never installed.
+# Scratch dir: $WHINCHAT_PKG_WORK (default /tmp/whinchat-pkg; put it on a disk with
+# ~35 GB free, not on a small tmpfs).
 # Steps: crate sources fresh? -> metainfo and desktop file valid -> Flatpak build ->
 # permissions are the minimal set -> app starts offscreen -> host and decoder sandbox in
 # the Flatpak (host, decoder, media program) -> Arch build -> package has every expected file.
@@ -33,6 +37,37 @@ step() { printf '\n== %s\n' "$*"; }
 clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS "$@"; }
 
 mkdir -p "$WHINCHAT_PKG_WORK"
+WHINCHAT_PKG_WORK=$(cd "$WHINCHAT_PKG_WORK" && pwd)
+
+# Flatpak isolation: own installation, own HOME, through a `flatpak` shim first in PATH, so
+# flatpak-build.sh, flatpak-lint.sh and the Builder app (its inner flatpak too) use them.
+REAL_FLATPAK=$(command -v flatpak || true)
+if [ -n "$REAL_FLATPAK" ]; then
+    REAL_USER_DIR=$(cd ~ && pwd)/.local/share/flatpak
+    export FLATPAK_USER_DIR=${WHINCHAT_FLATPAK_USER_DIR:-$WHINCHAT_PKG_WORK/flatpak-user}
+    export WHINCHAT_FP_HOME=$WHINCHAT_PKG_WORK/flatpak-home
+    case $(realpath -m "$FLATPAK_USER_DIR")/ in
+        "$(realpath -m ~)"/.local/share/flatpak/*|"$(realpath -m ~)"/.var/*)
+            echo "WHINCHAT_FLATPAK_USER_DIR must not be the user's own installation" >&2; exit 2 ;;
+    esac
+    mkdir -p "$FLATPAK_USER_DIR" "$WHINCHAT_FP_HOME" "$WHINCHAT_PKG_WORK/flatpak-shim"
+    cat > "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak" <<EOF
+#!/bin/sh
+# shim of scripts/package-check.sh: scratch HOME, scratch installation, also inside the sandbox
+if [ "\$1" = run ]; then shift; set -- run --env=FLATPAK_USER_DIR="\$FLATPAK_USER_DIR" "\$@"; fi
+exec env HOME="\$WHINCHAT_FP_HOME" FLATPAK_USER_DIR="\$FLATPAK_USER_DIR" "$REAL_FLATPAK" "\$@"
+EOF
+    chmod 755 "$WHINCHAT_PKG_WORK/flatpak-shim/flatpak"
+    export PATH=$WHINCHAT_PKG_WORK/flatpak-shim:$PATH
+    # What the user's own installation holds now; compared again at the end.
+    real_list() { env -u FLATPAK_USER_DIR "$REAL_FLATPAK" list --user --columns=ref,active 2>/dev/null; }
+    real_var() { [ -e ~/.var/app/$ID ] && echo present || echo absent; }
+    REAL_BEFORE=$(real_list; real_var; stat -c %Y "$REAL_USER_DIR" 2>/dev/null || true)
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    if [ "$DO_FLATPAK" = 1 ] && ! flatpak info --user org.flatpak.Builder >/dev/null 2>&1; then
+        flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+    fi
+fi
 if [ "$BUILD" = 1 ]; then
     step "crate sources and crate licences are current"
     # Offline checks of the committed files; the builds use HEAD, so a stale file is a failure.
@@ -184,6 +219,15 @@ if [ "$DO_ARCH" = 1 ]; then
         LC_ALL=C pacman -Qip "$PKG" | grep -E '^(Name|Version|Installed Size|Depends On)'
         ls -l "$PKG" | awk '{print "package size: " $5 " bytes"}'
         if command -v namcap >/dev/null; then namcap "$PKG" || true; else echo "namcap not installed, skipped"; fi
+    fi
+fi
+
+if [ -n "$REAL_FLATPAK" ]; then
+    step "the user's own Flatpak installation"
+    if [ "$(real_list; real_var; stat -c %Y "$REAL_USER_DIR" 2>/dev/null || true)" = "$REAL_BEFORE" ]; then
+        ok "unchanged (flatpak list --user, ~/.var/app/$ID not created or removed)"
+    else
+        fail "the user's own Flatpak installation or ~/.var/app changed during the run"
     fi
 fi
 

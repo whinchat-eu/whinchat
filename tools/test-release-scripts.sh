@@ -192,5 +192,23 @@ if [ -x "$CHECK" ]; then
         expect "--release: another date than the metainfo's is an error" grep -q "^ERROR  CHANGELOG.md dates ${mv% *} 2001-02-03, the metainfo" "$T/cl-out"
     fi
 fi
+# package-check.sh keeps Flatpak away from the user's installation: a fake flatpak logs how
+# it is called; --no-build --arch-only builds nothing (the checks after it may fail here).
+mkdir -p "$T/fp-bin" "$T/fp-home"
+printf '#!/bin/sh\necho "HOME=$HOME FUD=${FLATPAK_USER_DIR:-unset} $*" >> %s/fp.log\n' "$T" > "$T/fp-bin/flatpak"
+chmod 755 "$T/fp-bin/flatpak"
+(cd "$ROOT" && HOME=$T/fp-home PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg \
+    scripts/package-check.sh --no-build --arch-only >"$T/pc-out" 2>&1) || true
+expect "package-check: flatpak gets a scratch HOME and a scratch installation" \
+    grep -qx "HOME=$T/pkg/flatpak-home FUD=$T/pkg/flatpak-user remote-add --user --if-not-exists flathub .*" "$T/fp.log"
+expect "package-check: the user's installation is only listed, with the real HOME" \
+    grep -qx "HOME=$T/fp-home FUD=unset list --user --columns=ref,active" "$T/fp.log"
+refuse "package-check: something but list touches the user's installation" \
+    grep -v -e "FUD=$T/pkg/flatpak-user" -e "FUD=unset list --user" "$T/fp.log"
+refuse "package-check refuses the user's own installation as its own" \
+    env HOME="$T/fp-home" PATH="$T/fp-bin:$PATH" WHINCHAT_PKG_WORK=$T/pkg2 \
+    WHINCHAT_FLATPAK_USER_DIR="$T/fp-home/.local/share/flatpak" "$ROOT/scripts/package-check.sh" --no-build --arch-only
+expect "the refusal happens before anything runs" test ! -e "$T/pkg2/flatpak-shim"
+
 echo; [ "$fails" -eq 0 ] && echo "all release script tests passed" || echo "$fails FAILED"
 exit "$fails"
