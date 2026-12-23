@@ -271,6 +271,7 @@ impl State {
                 third_party: f.third_party,
                 optional: f.optional,
                 enabled: self.extra.check_updates,
+                note: "",
             })
             .collect();
         // What a plugin with the network permission may reach (it is handed what the person types).
@@ -285,6 +286,7 @@ impl State {
                 third_party: true,
                 optional: true,
                 enabled: self.extra.plugins_enabled,
+                note: "",
             });
         }
         if let Some(p) = &self.pgp {
@@ -303,6 +305,7 @@ impl State {
                 third_party: true,
                 optional: true,
                 enabled: self.extra.link_previews_enabled,
+                note: "",
             });
         }
         // Crash reports: the only flow is the upload of one report, after the person reviewed it
@@ -318,6 +321,7 @@ impl State {
                 third_party: true,
                 optional: true,
                 enabled: self.extra.crash_reports_enabled,
+                note: "",
             });
         }
         rows.extend(self.extra.ai_sheet.iter().cloned());

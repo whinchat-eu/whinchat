@@ -257,3 +257,42 @@ async fn a_login_answer_cannot_move_the_client_to_another_server() {
         url::Url::parse(&proxy.url()).unwrap().origin()
     );
 }
+
+/// The homeserver learns the program's name, not its version: every request of the client
+/// carries `User-Agent: Whinchat`.
+#[tokio::test]
+async fn the_user_agent_names_the_program_without_its_version() {
+    use tokio::io::AsyncWriteExt;
+    let authority = Authority::new();
+    let acceptor = TlsAcceptor::from(server_config(&authority, Offer::Everything));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "https://127.0.0.1:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let server = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut tls = acceptor.accept(tcp).await.unwrap();
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = tls.read(&mut buf).await.unwrap();
+            assert!(n > 0, "the request ends early");
+            head.extend_from_slice(&buf[..n]);
+        }
+        tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        String::from_utf8(head).unwrap()
+    });
+    let i = inner(&url, vec![authority.ca_der()], SecurityPolicy::default());
+    i.http.get(&url).send().await.unwrap();
+    let head = server.await.unwrap();
+    let agents: Vec<&str> = head
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, v)| v.trim())
+        .collect();
+    assert_eq!(agents, ["Whinchat"], "{head}");
+}

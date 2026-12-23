@@ -396,6 +396,8 @@ async fn conversations_are_listed_newest_first_with_unread_counts() {
     let r = &mock.requests_to(ROOMS)[0];
     assert_eq!(r.header("ocs-apirequest"), Some("true"));
     assert_eq!(r.header("accept"), Some("application/json"));
+    // The program's name without its version (Nextcloud names the session after it).
+    assert_eq!(r.header("user-agent"), Some("Whinchat"));
     assert_eq!(
         r.header("authorization"),
         Some(format!("Basic {}", b64(&format!("alice:{PASSWORD}"))).as_str())

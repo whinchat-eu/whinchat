@@ -34,7 +34,7 @@ within 7 days.
 - Known gaps: the single sign-on nonce on the opener's command line, the proxy window when
   Telegram starts, a link check and open in two steps, the `rusty-opus` codec.
 - Matrix with read receipts off still sends a private read receipt and the `m.fully_read` marker
-  to your own homeserver (an open decision).
+  to your own homeserver, so that your devices stay in sync; other people see nothing (deliberate).
 
 ## Verifying releases
 

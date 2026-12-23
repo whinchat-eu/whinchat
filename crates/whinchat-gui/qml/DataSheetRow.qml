@@ -12,6 +12,7 @@ Rectangle {
     readonly property string categories: model.categories
     readonly property bool thirdParty: model.thirdParty
     readonly property bool optional: model.optional
+    readonly property string note: model.note || ""   // replaces the general hint ("" = none)
     property string accountId
 
     implicitHeight: col.implicitHeight + 2 * Theme.s3
@@ -72,7 +73,7 @@ Rectangle {
             visible: root.optional
             Layout.fillWidth: true
             label: App.tr("sheet-optional", App.revision)
-            hint: App.tr("sheet-optional-hint", App.revision)
+            hint: root.note !== "" ? App.tr(root.note, App.revision) : App.tr("sheet-optional-hint", App.revision)
             value: root.model.enabled
             onToggledTo: on => App.setFeatureEnabled(root.accountId, root.feature, on)
         }

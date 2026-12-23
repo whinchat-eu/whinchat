@@ -273,10 +273,12 @@ async fn conversations_come_with_kind_title_unread_and_mute() {
     assert_eq!(list[1].title, "Town Square");
     assert_eq!(list[1].unread, 2);
     assert!(!list[1].muted);
-    // Every request carried the token in the header and nowhere else.
+    // Every request carried the token in the header and nowhere else, and named the program
+    // without its version.
     for r in m.requests() {
         assert_eq!(r.header("authorization"), Some(&*format!("Bearer {TOKEN}")));
         assert!(!r.query.contains(TOKEN) && !r.path.contains(TOKEN));
+        assert_eq!(r.header("user-agent"), Some("Whinchat"));
     }
 }
 

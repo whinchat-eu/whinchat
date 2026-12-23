@@ -259,7 +259,9 @@ The data sheet of the account `App.dataSheetAccount`; load with
 `feature` (key), `hosts` (joined with `, `), `categories` (comma separated data
 categories), `thirdParty` (bool), `optional` (bool: the person can switch it
 off), `enabled` (bool: reflects the privacy settings; non-optional rows are
-always `true`).
+always `true`), `note` (a text key shown instead of the general hint of an
+optional row, or empty; today only Matrix read receipts, which still go to the
+homeserver as a private receipt).
 
 ## `App` invokables
 

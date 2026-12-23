@@ -506,6 +506,7 @@ impl Inner {
                 third_party: true,
                 optional: true,
                 enabled: st.translation_enabled && self.ai.allowed(),
+                note: "",
             },
             SheetRow {
                 feature: FEATURE_SUMMARY.into(),
@@ -514,6 +515,7 @@ impl Inner {
                 third_party: false,
                 optional: true,
                 enabled: st.summary_enabled && self.ai.allowed(),
+                note: "",
             },
         ];
         // Like the plugins' row: a flow is listed while its switch is on (and the policy leaves it).

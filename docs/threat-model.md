@@ -51,6 +51,14 @@ Not protected:
 - Matrix: the PBKDF2 round count of a key backup passphrase comes from the server without an
   upper bound; a hostile homeserver can make a restore very slow.
 - A server can lie about everything it reports (names, read state, presence).
+- What a server learns about the program: Matrix, Talk and Mattermost get `User-Agent: Whinchat`
+  (the name, no version), Telegram gets `application_version` with major and minor only (`0.1`,
+  TDLib needs one). Teams gets the identity of the Teams web client (`backend-corp`), not
+  Whinchat's. The helpers name only themselves (`whinchat-update-check`, `whinchat-keys`,
+  `whinchat-plugin`, `whinchat-model-download`, `whinchat-summary`, `Whinchat-CrashReport`), link
+  previews send a generic `Mozilla/5.0 (compatible; LinkPreview)`. WebSocket handshakes
+  (Mattermost, Talk's signalling server) send no `User-Agent`. The TLS handshake still shows a
+  rustls client.
 
 ### A malicious contact
 
@@ -170,10 +178,10 @@ sheet.
 
 - **Mattermost**, read receipts off: reading a channel sends nothing; the read state stays on this
   computer.
-- **Matrix**, read receipts off: a **private** read receipt (`m.read.private`) and the
-  `m.fully_read` marker still go to your own homeserver, so the unread count follows you to your
-  other devices. Other people are not told. Whether to send nothing at all is an open decision of
-  the project.
+- **Matrix**, read receipts off: other people do not see what you have read. A **private** read
+  receipt (`m.read.private`) and the `m.fully_read` marker still go to your own homeserver, which
+  keeps your read position so that your devices stay in sync. This is deliberate; the account's
+  data sheet says so on the read-receipts row.
 - **Matrix**, presence off: every sync from then on asks the homeserver to keep you offline.
   Switching it off sends no request of its own, so the account stays "online" for others until
   the homeserver times that presence out.
