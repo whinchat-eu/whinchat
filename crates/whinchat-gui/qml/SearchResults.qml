@@ -150,6 +150,7 @@ Item {
             visible: root.convHits.length > 0 || root.convServer
             spacing: 2
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Txt {
                 text: App.tr("search-conversations", App.revision)
                 color: Theme.sidebarMuted
@@ -169,8 +170,12 @@ Item {
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2),
-                                                 Math.max(2 * (Theme.px(32) + 2), root.height / 3))
+                // Filling, so that the layout may shrink it down to one row when the pane is short.
+                Layout.fillHeight: true
+                Layout.maximumHeight: Math.min(contentHeight, 6 * (Theme.px(32) + 2),
+                                               Math.max(2 * (Theme.px(32) + 2), root.height / 3))
+                Layout.preferredHeight: Layout.maximumHeight
+                Layout.minimumHeight: Math.min(contentHeight, Theme.px(32) + 2)
                 ScrollBar.vertical: AppScrollBar { night: true }
                 delegate: Rectangle {
                     id: convHit
