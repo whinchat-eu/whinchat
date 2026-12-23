@@ -656,6 +656,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The host of the first corporate account no longer gets `mls-state.bin`: it could overwrite
+  the sealed MLS state, which then opened as lost.
+- MLS: a lost state (a file that does not open, is gone while the keyring counter says one was
+  written, holds content this version does not read, or a keyring that does not answer) no longer
+  reads as "switched off" with no sessions, which let a protected chat send in plain text. The
+  feature counts as on and Talk and Mattermost chats refuse to send until the person starts again.
+  A saved session whose group state does not load is broken, not idle.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

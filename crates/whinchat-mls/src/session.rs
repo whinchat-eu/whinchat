@@ -680,16 +680,14 @@ impl Session {
                 values.insert(dec(k)?, dec(v)?);
             }
         }
-        let group = match &saved.group {
-            Some(g) => {
-                Some(MlsGroup::load(provider.storage(), &GroupId::from_slice(&dec(g)?)).ok()??)
-            }
-            None => None,
-        };
-        if saved.phase == Phase::Active && group.is_none() {
-            return None;
-        }
-        Some(Self {
+        // A group that does not load leaves the session broken below, never idle (plain text).
+        let group = saved.group.as_ref().and_then(|g| {
+            MlsGroup::load(provider.storage(), &GroupId::from_slice(&dec(g)?))
+                .ok()
+                .flatten()
+        });
+        let lost = saved.phase == Phase::Active && group.is_none();
+        let mut s = Self {
             provider,
             phase: saved.phase,
             group,
@@ -698,7 +696,11 @@ impl Session {
             peer_key: saved.peer_key.as_ref().and_then(dec),
             held: saved.held,
             sent: saved.sent,
-        })
+        };
+        if lost {
+            s.mark_restored();
+        }
+        Some(s)
     }
 }
 
