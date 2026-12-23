@@ -43,6 +43,9 @@ required-features = ["test-support"]
 workspace = true
 
 [dev-dependencies]
+# The fault tests run on several worker threads (`cargo test -p` builds without the workspace's
+# feature union).
+tokio = { version = "1", features = ["rt-multi-thread"] }
 # Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
 whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard", "contract"] }
 whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }

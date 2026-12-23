@@ -282,6 +282,7 @@ Tests never read or write the real profile, the keyring or the session bus:
 | the required checks | `scripts/dev.sh check`, `scripts/dev.sh test` (`cargo test` with scratch XDG folders), `tools/run-gui-tests.sh` |
 | the QML tests under the CI's Qt (Ubuntu 26.04, Qt 6.10) | `tools/run-gui-tests-container.sh` (podman; builds the image on the first run, no network at test time, checkout mounted read-only) |
 | the Matrix server-side tests (mute, mark unread, ...) | `sh scripts/matrix-integration.sh [test name]` (local Synapse container; the CI job `matrix-integration` runs it too) |
+| every connection of a test run against the data sheet | `sh tools/net-capture.sh matrix\|teamserver\|talk\|call\|corp\|telegram\|selfhosted` (strace from `docker.io/nicolaka/netshoot` on every test process in the namespace of `scripts/lib/egress.sh`; fails on a non-loopback address, a DNS query, or a TLS or HTTP host name the sheet does not list) |
 | a distribution | `scripts/ci-distro.sh container docker.io/library/debian:13` |
 | Flatpak lint | `scripts/flatpak-lint.sh` (offline; `--net` to fetch the addresses; needs `flatpak install --user flathub org.flatpak.Builder`) |
 | files generated from `Cargo.lock` | `scripts/flatpak-cargo-sources.sh --check`, `scripts/third-party-crates.sh --check` |

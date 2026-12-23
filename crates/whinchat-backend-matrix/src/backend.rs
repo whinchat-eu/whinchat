@@ -492,13 +492,8 @@ impl Backend for MatrixBackend {
             let (client, _) = self.inner.ready(account).await?;
             lock(&self.inner.state).privacy = settings.clone();
             // The next sync request says whether we show as online.
-            let state = if settings.feature_enabled(feature::PRESENCE) {
-                matrix_sdk::ruma::presence::PresenceState::Online
-            } else {
-                matrix_sdk::ruma::presence::PresenceState::Offline
-            };
             client
-                .set_presence(state, None, false)
+                .set_presence(crate::client::sync_presence(settings), None, false)
                 .await
                 .map_err(|e| crate::client::map_err(&e))
         })
