@@ -55,6 +55,7 @@ mod process;
 mod quick;
 mod ringtone;
 mod rules;
+mod sandboxlist;
 mod sched;
 mod screen;
 mod searchwho;

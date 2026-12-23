@@ -330,7 +330,8 @@ pub const PER_PROFILE_BACKENDS: [&str; 4] = ["talk", "matrix", "telegram", "team
 /// interface: the corporate backend's first account never gets them (the folders of
 /// the other backends and of the other corporate accounts, the interface's own
 /// settings, cache and drafts). A copy of an old layout (`<backend>.pre-migration-<n>`)
-/// is out too (see `whinchat_protocol::layout`).
+/// is out too (see `whinchat_protocol::layout`). The test `core::tests::sandboxlist` of
+/// `whinchat-gui` checks this list against every file name the interface uses.
 const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "profiles",
     "talk",
@@ -364,15 +365,23 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "settings-backup.json",
     "update-state.json",
     "rotate-keys-on-next-start",
+    "devices.json",
+    "mentions-seen.json",
+    "mls-state.bin",
 ];
 
 fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return true;
     };
-    // A set-aside or half-written copy of a file belongs to the same owner.
+    // A half-written file (`<name>.<pid>-<n>.tmp`): this host cannot create top-level
+    // entries, so it is the interface's, and the rename would hand over the real file.
+    if name.ends_with(".tmp") {
+        return true;
+    }
+    // A set-aside copy of a file belongs to the same owner.
     let mut base = name;
-    while let Some(rest) = [".unreadable", ".tmp", ".rejected", ".bak", ".new"]
+    while let Some(rest) = [".unreadable", ".rejected", ".bak", ".new"]
         .iter()
         .find_map(|s| base.strip_suffix(s))
     {
