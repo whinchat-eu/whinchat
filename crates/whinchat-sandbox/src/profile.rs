@@ -376,7 +376,10 @@ fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     };
     // A half-written file (`<name>.<pid>-<n>.tmp`): this host cannot create top-level
     // entries, so it is the interface's, and the rename would hand over the real file.
-    if name.ends_with(".tmp") {
+    if Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("tmp"))
+    {
         return true;
     }
     // A set-aside copy of a file belongs to the same owner.
