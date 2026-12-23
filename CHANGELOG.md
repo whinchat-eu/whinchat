@@ -688,6 +688,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lost file, so "normal sending" could be plain text in one of them. A conversation set to
   OpenPGP while OpenPGP is switched off as a whole refuses to send instead of sending in the
   clear.
+- OpenPGP: a key list that does not open or is older than the last one written blocks sending
+  the same way, and no longer gives way to a new empty list at the next change on the settings
+  page (switching on, an import, a conversation setting, a removed account), which turned the
+  chats set to OpenPGP into plain text. Only "Start with an empty key list" ends the block.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
   holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
   "The interface process").

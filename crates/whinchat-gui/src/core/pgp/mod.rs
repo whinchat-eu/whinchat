@@ -423,7 +423,12 @@ impl Pgp {
     pub fn start_empty_list(&self) {
         {
             let mut g = self.lock();
-            if g.locked || g.status != Status::Missing {
+            if g.locked
+                || !matches!(
+                    g.status,
+                    Status::Missing | Status::Unreadable | Status::RolledBack
+                )
+            {
                 return;
             }
             g.store.start_empty();

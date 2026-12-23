@@ -14,8 +14,9 @@
 //!   empty list, so lost pins, trust levels and blocks never pass unnoticed.
 //! - A file that does not open (altered, key lost) or whose write counter is below
 //!   the keyring's (an older copy put back) is not used. It is kept as
-//!   `pgp-keys.bin.unreadable` (one copy) and the next save writes a new file,
-//!   so nothing is silently destroyed and an old state is never silently restored.
+//!   `pgp-keys.bin.unreadable` (one copy), and as with a lost file nothing is written
+//!   until the person says to start with an empty list: nothing is silently destroyed,
+//!   an old state is never silently restored, and the loss never passes unnoticed.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -162,9 +163,10 @@ pub struct Store {
     counter: u64,
     /// A file exists but the keyring did not answer: nothing is written over it.
     blocked: bool,
-    /// The file is gone but was written before (`Status::Missing`): nothing is written
-    /// until [`Store::start_empty`].
-    missing: bool,
+    /// The file is gone although it was written before (`Status::Missing`), or it did not
+    /// open (`Status::Unreadable`, `Status::RolledBack`): nothing is written, and every save
+    /// answers with this status, until [`Store::start_empty`].
+    held: Option<Status>,
 }
 
 fn seal(key: &DataKey, plain: &[u8]) -> Option<Vec<u8>> {
@@ -211,7 +213,7 @@ impl Store {
             key: None,
             counter: 0,
             blocked: false,
-            missing: false,
+            held: None,
         };
         let (file, status) = store.reload();
         (store, file, status)
@@ -222,7 +224,7 @@ impl Store {
         self.key = None;
         self.counter = 0;
         self.blocked = false;
-        self.missing = false;
+        self.held = None;
         let mut file = File::new();
         let (Some(p), Some(keys)) = (self.path.clone(), self.keys.clone()) else {
             return (file, Status::Memory);
@@ -233,7 +235,7 @@ impl Store {
             // does not answer tells nothing; the first write asks it again.
             return match keys.load(KEY_NAME) {
                 Ok(Some(r)) if r.counter > 0 => {
-                    self.missing = true;
+                    self.held = Some(Status::Missing);
                     (file, Status::Missing)
                 }
                 _ => (file, Status::Stored),
@@ -249,6 +251,7 @@ impl Store {
         self.key = record.map(|r| r.key);
         let Some(bytes) = fsutil::read_bytes_bounded(&p, MAX_FILE_BYTES) else {
             self.set_aside();
+            self.held = Some(Status::Unreadable);
             return (file, Status::Unreadable);
         };
         let opened = self
@@ -271,6 +274,9 @@ impl Store {
                 Status::Unreadable
             }
         };
+        if status != Status::Stored {
+            self.held = Some(status);
+        }
         (file, status)
     }
 
@@ -290,8 +296,8 @@ impl Store {
         if self.blocked {
             return Status::Memory;
         }
-        if self.missing {
-            return Status::Missing;
+        if let Some(held) = self.held {
+            return held;
         }
         if self.key.is_none() {
             match keys.load(KEY_NAME) {
@@ -339,11 +345,11 @@ impl Store {
         Status::Stored
     }
 
-    /// The person chose to start with an empty list after the file was lost: the next
-    /// save writes one (with a counter above the keyring's, so it is not taken for an old
-    /// copy).
+    /// The person chose to start with an empty list after the file was lost or did not
+    /// open: the next save writes one (with a counter above the keyring's, so it is not
+    /// taken for an old copy).
     pub fn start_empty(&mut self) {
-        self.missing = false;
+        self.held = None;
     }
 
     /// Forgets everything: the file, the set-aside copy and the key in the keyring.
@@ -359,6 +365,6 @@ impl Store {
         }
         self.key = None;
         self.counter = 0;
-        self.missing = false;
+        self.held = None;
     }
 }

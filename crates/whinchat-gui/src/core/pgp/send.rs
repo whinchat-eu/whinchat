@@ -165,7 +165,12 @@ impl Pgp {
             if g.locked || !self.enabled() {
                 return Err(SendError::Disabled);
             }
-            if g.status == super::store::Status::Missing {
+            if matches!(
+                g.status,
+                super::store::Status::Missing
+                    | super::store::Status::Unreadable
+                    | super::store::Status::RolledBack
+            ) {
                 return Err(SendError::Unavailable);
             }
             let at = std::time::Instant::now();
