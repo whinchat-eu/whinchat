@@ -400,17 +400,6 @@ impl Backend for TeamserverBackend {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.inner.session_for(account).await?;
-            // The read state is shared with the server: with the switch off it stays here.
-            if !self.inner.privacy().feature_enabled(feature::READ_RECEIPTS) {
-                if let Some(c) = lock(&self.inner.state)
-                    .cache
-                    .channels
-                    .get_mut(&conversation.0)
-                {
-                    c.unread = 0;
-                }
-                return Ok(());
-            }
             self.inner.mark_read(conversation).await
         })
     }

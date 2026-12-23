@@ -861,6 +861,25 @@ async fn a_switched_off_feature_is_refused_before_any_request() {
     assert!(!b.capabilities().reactions);
 }
 
+/// The switch "read receipts" of the privacy settings: off, reading a channel (also taking
+/// back "unread") tells the server nothing.
+#[tokio::test]
+async fn read_receipts_off_send_no_read_state() {
+    let m = Mock::http().await;
+    script(&m);
+    let b = signed_in(&m);
+    let privacy = PrivacySettings {
+        read_receipts: false,
+        ..PrivacySettings::default()
+    };
+    b.set_privacy(&account(), &privacy).await.unwrap();
+    let (a, c) = (account(), ConversationId(town()));
+    let before = m.requests().len();
+    b.mark_read(&a, &c).await.unwrap();
+    b.mark_unread(&a, &c, false).await.unwrap();
+    assert_eq!(m.requests().len(), before, "{:?}", m.requests());
+}
+
 #[tokio::test]
 async fn a_file_goes_up_raw_and_comes_down_checked() {
     let m = Mock::http().await;

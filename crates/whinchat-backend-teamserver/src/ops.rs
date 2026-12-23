@@ -483,8 +483,16 @@ impl Inner {
 
     // ---- read state and mute ----
 
+    /// Tells the server the channel was read; with read receipts switched off the read state
+    /// stays here (the channel stays unread on the server).
     pub async fn mark_read(&self, channel: &ConversationId) -> Result<()> {
         check(&channel.0, "conversation")?;
+        if !self.privacy().read_receipts {
+            if let Some(c) = lock(&self.state).cache.channels.get_mut(&channel.0) {
+                c.unread = 0;
+            }
+            return Ok(());
+        }
         self.send(
             Req::post(
                 "/channels/members/me/view",
@@ -523,9 +531,10 @@ impl Inner {
                 "There is no message to mark as unread",
             )
         })?;
+        // Asked for by the person, not a read receipt: it tells nobody else anything.
         self.send(Req::post(
             &format!("/users/me/posts/{latest}/set_unread"),
-            feature::READ_RECEIPTS,
+            "messages",
             DataCategory::Presence,
         ))
         .await?
