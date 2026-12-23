@@ -239,7 +239,13 @@ pub fn check_proxy_url(text: &str, with_credentials: bool) -> Result<String, Pro
     }
     let host = url.host_str().unwrap_or_default();
     let port = url.port_or_known_default().ok_or(ProxyError::Url)?;
-    Ok(format!("{}://{host}:{port}", url.scheme()))
+    let normal = format!("{}://{host}:{port}", url.scheme());
+    // The stored form is checked again on every read; punycode and the port can make it
+    // longer than the text, and a form that fails then would block the proxy silently.
+    if normal.len() > 300 {
+        return Err(ProxyError::Url);
+    }
+    Ok(normal)
 }
 
 /// A `NO_PROXY` list: host names, suffixes, addresses and networks, comma

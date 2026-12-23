@@ -107,6 +107,11 @@ fn proxy_addresses_are_checked() {
         ),
         Err(ProxyError::Url)
     );
+    // Short as typed, too long in the stored form (punycode): refused now, not stored and
+    // then read back as a blocked proxy.
+    let long = format!("http://{}de:8080", "ü.".repeat(93));
+    assert!(long.len() <= 300);
+    assert_eq!(check_proxy_url(&long, false), Err(ProxyError::Url));
     assert!(check_no_proxy("localhost, .corp.example, 10.0.0.0/8, *.lan").is_ok());
     assert!(check_no_proxy("a;b").is_err());
     assert!(check_no_proxy("a\nb").is_err());
