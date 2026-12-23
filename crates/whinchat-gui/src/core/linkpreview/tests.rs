@@ -355,6 +355,19 @@ fn what_a_decoder_says_is_cleaned_again() {
 }
 
 #[test]
+fn a_space_at_the_cut_does_not_go_over_the_limit() {
+    // The space was added before the character and the limit checked after it, so a decoder
+    // answer cut after a space gave one character more than the limit.
+    let over = format!("{} b", "a".repeat(MAX_TITLE - 1));
+    assert_eq!(plain(&over, MAX_TITLE).unwrap(), "a".repeat(MAX_TITLE - 1));
+    let fits = format!("{} bc", "a".repeat(MAX_TITLE - 2));
+    assert_eq!(
+        plain(&fits, MAX_TITLE).unwrap(),
+        format!("{} b", "a".repeat(MAX_TITLE - 2))
+    );
+}
+
+#[test]
 fn a_decoder_cannot_make_the_fetch_leave_the_rules() {
     // The picture address the decoder names is fetched through the same open mode, which
     // refuses everything that is not a public https name.
