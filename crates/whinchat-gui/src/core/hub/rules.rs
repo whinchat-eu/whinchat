@@ -137,6 +137,19 @@ impl RulesHub {
         text.push('\n');
         let _ = fsutil::write_private_atomic(p, text.as_bytes());
     }
+
+    /// Takes `list` as the rules and writes the file. A list larger than [`load`](Self::load)
+    /// reads is refused and the old one stays: the next start would set the file aside and
+    /// every rule would be gone.
+    fn store(&self, d: &mut Data, list: Vec<Rule>) -> Result<usize, ParseError> {
+        let rules = Rules { list };
+        if rules.to_value().to_string().len() > MAX_JSON_BYTES {
+            return Err(ParseError::TooBig);
+        }
+        d.rules = rules;
+        self.save(d);
+        Ok(d.rules.list.len())
+    }
 }
 
 /// The text key part of a refusal.
@@ -323,19 +336,20 @@ impl Inner {
     fn rules_save(self: &Arc<Self>, rule: Rule) {
         {
             let mut d = lock(&self.rules.data);
-            let r = match d.rules.list.iter().position(|x| x.id == rule.id) {
+            let mut list = d.rules.list.clone();
+            let r = match list.iter().position(|x| x.id == rule.id) {
                 Some(at) => {
-                    d.rules.list[at] = rule;
-                    Ok(d.rules.list.len())
+                    list[at] = rule;
+                    Ok(())
                 }
-                None if d.rules.list.len() >= rules::MAX_RULES => Err(ParseError::TooMany),
+                None if list.len() >= rules::MAX_RULES => Err(ParseError::TooMany),
                 None => {
-                    d.rules.list.push(rule);
-                    Ok(d.rules.list.len())
+                    list.push(rule);
+                    Ok(())
                 }
-            };
+            }
+            .and_then(|()| self.rules.store(&mut d, list));
             if r.is_ok() {
-                self.rules.save(&d);
                 d.rejected = false;
             }
             d.status_json = status("save", r, &[]);
@@ -346,10 +360,13 @@ impl Inner {
     /// Changes the list; `f` says `None` when nothing changed.
     fn rules_edit(&self, op: &str, f: impl FnOnce(&mut Vec<Rule>) -> Option<()>) {
         let mut d = lock(&self.rules.data);
-        if f(&mut d.rules.list).is_some() {
-            self.rules.save(&d);
-        }
-        d.status_json = status(op, Ok(d.rules.list.len()), &[]);
+        let mut list = d.rules.list.clone();
+        // (Switching a rule off makes its text one byte longer.)
+        let r = match f(&mut list) {
+            Some(()) => self.rules.store(&mut d, list),
+            None => Ok(list.len()),
+        };
+        d.status_json = status(op, r, &[]);
         drop(d);
         (self.on_change)();
     }
@@ -437,14 +454,12 @@ impl Inner {
                     }
                     list.push(r);
                 }
-                if list.len() > rules::MAX_RULES {
-                    status("import", Err(ParseError::TooMany), &[])
+                let r = if list.len() > rules::MAX_RULES {
+                    Err(ParseError::TooMany)
                 } else {
-                    let n = list.len();
-                    d.rules.list = list;
-                    self.rules.save(&d);
-                    status("import", Ok(n), &p.warnings)
-                }
+                    self.rules.store(&mut d, list)
+                };
+                status("import", r, &p.warnings)
             }
             Err(e) => status("import", Err(e), &[]),
         };

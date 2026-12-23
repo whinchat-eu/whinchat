@@ -1,11 +1,14 @@
 //! Rules through the hub: what a rule does to a notification and to the list, what is kept
 //! over a restart, the preview, the files, and the wipe. Fake backends and a recording sink.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::core::RulesCommand;
 use crate::core::notify::{Clock, NotificationSink, RecordingSink};
+use crate::core::rules::{
+    MAX_CONDITIONS, MAX_JSON_BYTES, MAX_RULES, MAX_VALUE_CHARS, MAX_VALUES, parse_one,
+};
 use std::sync::atomic::AtomicI64;
 
 struct TestClock(AtomicI64);
@@ -56,6 +59,28 @@ fn rule(id: &str, cond: &str, actions: &str) -> String {
 
 fn keyword(word: &str) -> String {
     format!(r#"{{"field":"keyword","op":"contains","values":["{word}"]}}"#)
+}
+
+/// A rule as large as the editor takes (five conditions of ten values of 100 characters),
+/// `less` characters shorter.
+fn big_rule(id: &str, mut less: usize) -> String {
+    let mut conds = Vec::new();
+    for c in 0..MAX_CONDITIONS {
+        let mut values = Vec::new();
+        for v in 0..MAX_VALUES {
+            let cut = less.min(MAX_VALUE_CHARS - 2);
+            less -= cut;
+            values.push(format!(
+                "\"{c}{v}{}\"",
+                "x".repeat(MAX_VALUE_CHARS - 2 - cut)
+            ));
+        }
+        conds.push(format!(
+            r#"{{"field":"keyword","op":"contains","values":[{}]}}"#,
+            values.join(",")
+        ));
+    }
+    rule(id, &conds.join(","), r#"{"type":"mute"}"#)
 }
 
 impl Rig {
@@ -335,6 +360,58 @@ async fn export_and_import_go_through_a_file_the_person_names() {
     });
     until_ok("missing", || r.status()["error"] == "read").await;
     assert_eq!(r.list().len(), 2);
+}
+
+#[tokio::test]
+async fn a_list_too_large_to_read_back_is_refused_not_saved() {
+    // The start refuses a rules text over MAX_JSON_BYTES and sets the file aside: saving,
+    // importing or switching off a rule wrote such a list, and every rule was gone.
+    let r = rig("rules-too-big").await;
+    let mut kept = 0;
+    while kept < MAX_RULES {
+        r.save(&big_rule(&format!("b{kept}"), 0));
+        until_ok("answer", || {
+            r.status()["count"] == kept + 1 || r.status()["ok"] == false
+        })
+        .await;
+        if r.status()["ok"] == false {
+            break;
+        }
+        kept += 1;
+    }
+    assert_eq!(r.status()["error"], "too-big", "{kept} rules were saved");
+    // Adding a file to the full list is refused too, and the list stays as it was.
+    let file = r.h.dir.join("one.json");
+    let one = format!(r#"{{"version":1,"rules":[{}]}}"#, big_rule("i", 0));
+    std::fs::write(&file, one).unwrap();
+    r.rules(RulesCommand::Import {
+        path: file.to_string_lossy().into_owned(),
+        replace: false,
+    });
+    until_ok("import", || r.status()["op"] == "import").await;
+    assert_eq!(r.status()["error"], "too-big");
+    assert_eq!(r.list().len(), kept);
+    // Filled to the last byte, a rule cannot be switched off: "false" is one byte longer.
+    let size = |list: &[Value]| json!({"version": 1, "rules": list}).to_string().len();
+    let room = MAX_JSON_BYTES - size(&r.list());
+    let full = parse_one(&big_rule("fill", 0))
+        .unwrap()
+        .to_value()
+        .to_string()
+        .len();
+    r.save(&big_rule("fill", full + 1 - room));
+    until_ok("filled", || r.status()["count"] == kept + 1).await;
+    assert_eq!(size(&r.list()), MAX_JSON_BYTES);
+    r.rules(RulesCommand::SetEnabled {
+        id: "b0".into(),
+        on: false,
+    });
+    until_ok("switch", || r.status()["op"] == "enable").await;
+    assert_eq!(r.status()["error"], "too-big");
+    // What was kept reads back after a restart.
+    let r = restart(r).await;
+    assert!(!r.h.core.rules_view().rejected);
+    assert_eq!(r.list().len(), kept + 1);
 }
 
 #[tokio::test]
