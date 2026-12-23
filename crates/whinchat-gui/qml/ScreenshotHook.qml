@@ -423,13 +423,17 @@ Item {
         sourceItem: hook.overlayItem
         width: window.width
         height: window.height
+        // At a scale factor Qt draws the overlay this much too high into the copy (measured with
+        // Qt 6.12 at 1, 1.5 and 2); without the shift the popups slide out of the picture.
+        sourceRect: Qt.rect(0, -(1 - 1 / Screen.devicePixelRatio) * height, width, height)
     }
     Item {
         id: composite
         width: window.width
         height: window.height
-        Image { id: base; cache: false }
-        Image { id: popups; cache: false }
+        // Drawn at the window's size: at a scale factor the grabs have more pixels than that.
+        Image { id: base; cache: false; anchors.fill: parent }
+        Image { id: popups; cache: false; anchors.fill: parent }
     }
     Timer {
         id: save
