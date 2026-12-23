@@ -224,9 +224,15 @@ mod tests {
             ("fr", "images et GIF", "lien"),
         ] {
             let l = localizer(lang);
-            for k in ["privacy-external-on-click-hint", "wizard-privacy-external-hint"] {
+            for k in [
+                "privacy-external-on-click-hint",
+                "wizard-privacy-external-hint",
+            ] {
                 let t = l.tr(k);
-                assert!(!t.contains(picture) && !t.contains("GIF"), "{lang} {k}: {t}");
+                assert!(
+                    !t.contains(picture) && !t.contains("GIF"),
+                    "{lang} {k}: {t}"
+                );
                 assert!(t.contains(link), "{lang} {k}: {t}");
             }
         }

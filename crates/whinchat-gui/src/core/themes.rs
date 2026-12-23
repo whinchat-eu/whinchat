@@ -59,16 +59,19 @@ mod tests {
                     if m.starts_with(prop)
                         && !m.contains("night")
                         && !m.contains("sidebar")
-                        && m.split("Theme.accent").skip(1).any(|rest| {
-                            !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
-                        })
+                        && m.split("Theme.accent")
+                            .skip(1)
+                            .any(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
                     {
                         bad.push(format!("{}:{}", path.display(), i + 1));
                     }
                 }
             }
         }
-        assert!(bad.is_empty(), "text or icons in the accent fill colour: {bad:?}");
+        assert!(
+            bad.is_empty(),
+            "text or icons in the accent fill colour: {bad:?}"
+        );
     }
 
     #[test]
