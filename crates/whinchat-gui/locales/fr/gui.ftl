@@ -379,6 +379,7 @@ sheet-third-party = Tiers
 sheet-optional = Utiliser cette fonction
 sheet-optional-hint = Facultatif. Si tu la désactives, rien n'est envoyé pour elle.
 sheet-required = Nécessaire au fonctionnement du compte.
+sheet-note-calls = Qui voit quelle adresse : ton serveur et les serveurs STUN et TURN qu’il indique (parfois un service public comme stun.nextcloud.com) voient ton adresse IP publique. Sans « Masquer mon adresse IP », les autres participants la voient aussi, ainsi que ton adresse dans le réseau local (seulement celle de la route par défaut). Avec ce réglage, ils ne voient que l’adresse du relais TURN, aucun serveur STUN n’est contacté, et sans TURN l’appel ne démarre pas.
 feature-account = Compte et connexion
 feature-messages = Messages
 feature-contacts = Contacts

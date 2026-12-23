@@ -378,6 +378,7 @@ sheet-third-party = Third party
 sheet-optional = Use this feature
 sheet-optional-hint = Optional. If you switch it off, nothing is sent for it.
 sheet-required = Needed for the account to work.
+sheet-note-calls = Who sees which address: your server and the STUN and TURN servers it names (possibly a public one such as stun.nextcloud.com) see your public IP address. Without "Hide my IP address" the other participants see it too, and your address in the local network (only that of the default route). With it they see only the address of the TURN relay, no STUN server is asked, and without TURN the call does not start.
 feature-account = Account and sign-in
 feature-messages = Messages
 feature-contacts = Contacts

@@ -324,7 +324,17 @@ the call then ends as blocked for privacy instead of telling the peer an address
 
 Only the ICE servers that the account's own server hands out (STUN, TURN) and the addresses of
 the peer's candidates. Nothing else; no public STUN server is built in. Over a proxy (or with
-"Hide my IP address") only the relay and the proxy are contacted.
+"Hide my IP address") only the relay and the proxy are contacted. An ICE server in a private
+network (RFC 1918, carrier NAT, unique-local) is used only when the account's own server resolves
+to private addresses only (`Gate::private_servers`; the person's switch for private peers does
+not widen this); loopback, link-local and metadata addresses never, and `deny_hosts` and the proxy
+rules apply as for any server.
+
+The one host candidate this device offers is the address of the interface of the default route
+(the pump binds its direct socket toward a documentation address of the STUN server's family,
+`192.0.2.1` or `2001:db8::1`, never toward the STUN server itself), so an address of a container
+bridge, a VPN or another interface is never offered. The reflexive candidate names it as its
+related address.
 
 ### Residual risks
 
@@ -335,8 +345,9 @@ the peer's candidates. Nothing else; no public STUN server is built in. Over a p
   messages, which the pump does not read (the engine has no TURN client today; the pump does
   TURN). An ICE check from a forged source address makes that address a peer; only the peer
   knows the port, and the budget bounds what goes there.
-- ICE servers on a private network are not supported: a TURN server inside a company network is
-  not reached. Peers on a private network are.
+- ICE servers on a private network are reached only when the account's server is in a private
+  network too: a TURN server inside a company network behind a public account server is not
+  reached. Peers on a private network are (under the rule for private candidates above).
 - A relay allocation lingers on the server for up to two seconds after the call ends.
 
 ## 6. Capture and playback

@@ -34,7 +34,10 @@ call function off for an account.
   server.
 * STUN and TURN servers come from `GET v3/signaling/settings` (time-limited credentials). Only
   `stun`, `stuns`, `turn` and `turns` addresses are accepted, a TURN entry without login is
-  dropped, at most 8 servers with 8 addresses each are used.
+  dropped, at most 8 servers with 8 addresses each are used. There is no built-in fallback: a
+  server that announces none gets calls without STUN. Talk announces `stun.nextcloud.com:443`
+  by default; that public service then sees this device's public IP address (who sees which
+  address: `docs/privacy-features.md`, "Calls: hosts and addresses").
 * A ring is detected from the room list: a room whose `hasCall` turns from false to true rings,
   unless the account is busy, the room's call notifications are off (`notificationCalls`), or the
   call was dismissed. A call that was already running when the stream started does not ring. A

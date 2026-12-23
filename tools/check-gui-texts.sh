@@ -23,6 +23,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
   family feature- messages contacts presence files calendar calendar-sync calls account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
+  family sheet-note- calls
   family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint teamserver teamserver-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family verify-person- waiting requested emojis confirmed done

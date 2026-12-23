@@ -68,6 +68,16 @@ Rectangle {
             Txt { text: App.tr("sheet-categories", App.revision); color: Theme.muted; Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop }
             CategoryList { id: cats; categories: root.categories; Layout.fillWidth: true }
         }
+        // A feature may say more (`sheet-note-<feature>`), such as who sees which address.
+        Txt {
+            readonly property string noteKey: "sheet-note-" + root.feature
+            readonly property string note: App.tr(noteKey, App.revision)
+            visible: note !== noteKey
+            text: note
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
         SwitchRow {
             visible: root.optional
             Layout.fillWidth: true
