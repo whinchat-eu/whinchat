@@ -45,7 +45,7 @@
     </screenshot>
     <screenshot>
       <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/security.png</image>
-      <caption>Security level and data sheet of an account</caption>
+      <caption>How a conversation is protected, on the way to the server and end to end</caption>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1">
