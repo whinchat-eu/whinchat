@@ -378,6 +378,7 @@ sheet-third-party = Third party
 sheet-optional = Use this feature
 sheet-optional-hint = Optional. If you switch it off, nothing is sent for it.
 sheet-required = Needed for the account to work.
+sheet-note-matrix-read-receipts = Optional. If you switch it off, other people do not see what you have read. Your homeserver still stores your read position so that your devices stay in sync.
 feature-account = Account and sign-in
 feature-messages = Messages
 feature-contacts = Contacts

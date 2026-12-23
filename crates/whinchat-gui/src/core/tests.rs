@@ -692,6 +692,39 @@ fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggl
     assert_eq!(s.snapshot().data_sheet_account, "");
 }
 
+/// Matrix with read receipts off still sends a private receipt and the read marker to the
+/// homeserver: its read-receipts row says so instead of "nothing is sent". No other row and no
+/// other backend gets that note.
+#[test]
+fn the_matrix_read_receipts_row_says_the_homeserver_keeps_the_read_position() {
+    let mut s = state();
+    let mut meta = AccountMeta::new("matrix", "m1");
+    s.complete_meta(&mut meta, None, "Demo Matrix");
+    let m = meta.id.clone();
+    let matrix = DataSheet {
+        backend: "matrix".into(),
+        ..sheet()
+    };
+    assert!(s.add_slot(meta, account("m1-acct", "Demo Matrix"), all_caps(), matrix));
+    let c = add(&mut s, "p1", "Demo Alpha");
+    s.set_sheet_account(&m);
+    let notes: Vec<(String, &str)> = s
+        .sheet_rows()
+        .into_iter()
+        .map(|r| (r.feature, r.note))
+        .filter(|(_, n)| !n.is_empty())
+        .collect();
+    assert_eq!(
+        notes,
+        [(
+            feature::READ_RECEIPTS.to_string(),
+            "sheet-note-matrix-read-receipts"
+        )]
+    );
+    s.set_sheet_account(&c);
+    assert!(s.sheet_rows().iter().all(|r| r.note.is_empty()));
+}
+
 #[test]
 fn external_content_is_unlocked_per_message_in_memory() {
     let (mut s, a, _) = two_accounts();

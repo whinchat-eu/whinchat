@@ -514,6 +514,8 @@ pub struct SheetRow {
     pub third_party: bool,
     pub optional: bool,
     pub enabled: bool,
+    /// A text key that replaces the general hint of an optional row ("" for none).
+    pub note: &'static str,
 }
 
 impl Row for SheetRow {
@@ -524,6 +526,7 @@ impl Row for SheetRow {
         "thirdParty",
         "optional",
         "enabled",
+        "note",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -533,6 +536,7 @@ impl Row for SheetRow {
             3 => Cell::Bool(self.third_party),
             4 => Cell::Bool(self.optional),
             5 => Cell::Bool(self.enabled),
+            6 => s(self.note),
             _ => Cell::Str(String::new()),
         }
     }
@@ -750,7 +754,7 @@ mod tests {
             (ConvRow::ROLES.len(), 15),
             (MsgRow::ROLES.len(), 19),
             (TrafficRow::ROLES.len(), 10),
-            (SheetRow::ROLES.len(), 6),
+            (SheetRow::ROLES.len(), 7),
             (AreaRow::ROLES.len(), 4),
         ] {
             assert_eq!(roles, cells);

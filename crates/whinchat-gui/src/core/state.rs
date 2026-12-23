@@ -1874,6 +1874,12 @@ impl State {
                         feature::TYPING => privacy.typing_indicator,
                         other => privacy.feature_enabled(other),
                     },
+                // Off, Matrix still sends a private receipt and the read marker to the homeserver.
+                note: if slot.sheet.backend == "matrix" && f.feature == feature::READ_RECEIPTS {
+                    "sheet-note-matrix-read-receipts"
+                } else {
+                    ""
+                },
             })
             .collect()
     }

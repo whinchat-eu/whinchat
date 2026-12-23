@@ -328,7 +328,12 @@ impl Core {
             "system_language_code": "en",
             "device_model": "Desktop",
             "system_version": "",
-            "application_version": env!("CARGO_PKG_VERSION"),
+            // TDLib refuses an empty version: major and minor only, not the exact release.
+            "application_version": concat!(
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_MINOR")
+            ),
         });
         let td = (self.env.td)()?;
         let stop = Arc::new(AtomicBool::new(false));

@@ -378,6 +378,7 @@ sheet-third-party = Drittanbieter
 sheet-optional = Diese Funktion nutzen
 sheet-optional-hint = Optional. Wenn du sie ausschaltest, wird dafür nichts gesendet.
 sheet-required = Nötig, damit das Konto funktioniert.
+sheet-note-matrix-read-receipts = Optional. Wenn du sie ausschaltest, sehen andere Teilnehmer nicht, was du gelesen hast. Dein Homeserver speichert deinen Lesestand weiterhin, damit deine Geräte synchron bleiben.
 feature-account = Konto und Anmeldung
 feature-messages = Nachrichten
 feature-contacts = Kontakte

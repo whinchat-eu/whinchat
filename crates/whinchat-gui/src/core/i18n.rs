@@ -252,6 +252,43 @@ mod tests {
         }
     }
 
+    /// Matrix, read receipts off: nobody else sees what was read, the homeserver keeps the read
+    /// position for the person's devices. The data sheet says both, in every language.
+    #[test]
+    fn the_matrix_read_receipts_note_says_who_sees_the_read_position() {
+        for (lang, parts) in [
+            (
+                "en",
+                [
+                    "other people do not see what you have read",
+                    "homeserver still stores",
+                    "devices stay in sync",
+                ],
+            ),
+            (
+                "de",
+                [
+                    "sehen andere Teilnehmer nicht, was du gelesen hast",
+                    "Dein Homeserver speichert deinen Lesestand weiterhin",
+                    "damit deine Geräte synchron bleiben",
+                ],
+            ),
+            (
+                "fr",
+                [
+                    "les autres participants ne voient pas ce que tu as lu",
+                    "serveur d'accueil enregistre toujours",
+                    "appareils restent synchronisés",
+                ],
+            ),
+        ] {
+            let t = localizer(lang).tr("sheet-note-matrix-read-receipts");
+            for part in parts {
+                assert!(t.contains(part), "{lang}: {t}");
+            }
+        }
+    }
+
     #[test]
     fn every_backend_has_a_name_and_a_hint_in_every_language() {
         for lang in ["en", "de", "fr"] {

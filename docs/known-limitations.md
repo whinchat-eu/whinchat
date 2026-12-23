@@ -47,9 +47,9 @@ in the same change.
   elsewhere it searches the list the backend has read. A search the service could not answer
   shows an error with a retry, not "no hits". Setting or clearing the list filter at 5,000 rows
   takes 90 to 140 ms.
-- **Matrix, read receipts off:** today a private read receipt (`m.read.private`) and the
-  `m.fully_read` marker still go to your own homeserver (so the unread count follows you to your
-  other devices); nobody else sees them. Whether to send nothing at all is still open.
+- **Matrix, read receipts off:** other people do not see what you have read, but your homeserver
+  still stores your read position (a private read receipt `m.read.private` and the `m.fully_read`
+  marker) so that your devices stay in sync. Deliberate; the data sheet says so.
 - **Presence off does not make an account look offline at once.** Matrix changes only the presence
   that the next sync reports and sends no request of its own, so the account stays "online" until
   the homeserver times it out. Mattermost probably sets the status online on the server whenever

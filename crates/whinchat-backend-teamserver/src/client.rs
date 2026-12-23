@@ -26,7 +26,8 @@ use crate::observe::{ObserveLayer, Refused, refused};
 use crate::secret::{Secret, SecretStore, Stored};
 use crate::server::Server;
 
-const USER_AGENT: &str = concat!("Whinchat/", env!("CARGO_PKG_VERSION"));
+/// The program's name without its version: the server needs no version to tell it apart.
+const USER_AGENT: &str = "Whinchat";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The largest answer body read; a page of 200 posts is far below it.

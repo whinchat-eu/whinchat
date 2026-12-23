@@ -379,6 +379,7 @@ sheet-third-party = Tiers
 sheet-optional = Utiliser cette fonction
 sheet-optional-hint = Facultatif. Si tu la désactives, rien n'est envoyé pour elle.
 sheet-required = Nécessaire au fonctionnement du compte.
+sheet-note-matrix-read-receipts = Facultatif. Si tu les désactives, les autres participants ne voient pas ce que tu as lu. Ton serveur d'accueil enregistre toujours ta position de lecture pour que tes appareils restent synchronisés.
 feature-account = Compte et connexion
 feature-messages = Messages
 feature-contacts = Contacts

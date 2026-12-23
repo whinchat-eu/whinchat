@@ -303,6 +303,8 @@ async fn the_library_starts_the_sign_in_with_phone_code_and_password() {
     let params = &of_type("setTdlibParameters")[0];
     assert_eq!(params["api_id"], 4242);
     assert_eq!(params["use_test_dc"], false);
+    // TDLib needs a version; it gets major and minor only, not the exact release.
+    assert_eq!(params["application_version"], "0.1");
     // The key is 32 random bytes in base64; the database lies in the profile's folder.
     assert_eq!(
         params["database_encryption_key"].as_str().unwrap().len(),

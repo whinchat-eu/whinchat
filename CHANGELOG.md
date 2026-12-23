@@ -850,6 +850,12 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 
 ### Changed
 
+- Matrix, Talk and Mattermost send `User-Agent: Whinchat` without the program version; Telegram
+  gets `application_version` with major and minor only (`0.1`). Teams is unchanged
+  (`docs/threat-model.md`).
+- The Matrix data sheet says on its read-receipts row what switching them off does: other people
+  do not see what you have read, your homeserver still stores your read position so that your
+  devices stay in sync (it said that nothing is sent).
 - Demo mode (`--demo`): the first account no longer claims post-quantum end-to-end encryption
   ("MLS-PQ", level quantum-safe), which no real backend negotiates. It has post-quantum TLS with
   Megolm/Olm as Matrix does (level end-to-end); a third of its conversations stay unverified

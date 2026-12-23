@@ -27,7 +27,8 @@ use crate::server::Server;
 use crate::verify::Verifications;
 use whinchat_tls::Handshake;
 
-const USER_AGENT: &str = concat!("Whinchat/", env!("CARGO_PKG_VERSION"));
+/// The program's name without its version: the server needs no version to tell it apart.
+const USER_AGENT: &str = "Whinchat";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKLOG: usize = 256;
 /// The device name other devices of the account see in their device list.

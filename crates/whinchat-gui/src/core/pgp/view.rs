@@ -189,6 +189,7 @@ impl Pgp {
             third_party: true,
             optional: true,
             enabled: cfg.enabled && cfg.wkd_enabled,
+            note: "",
         }];
         if !keyserver.is_empty() {
             rows.push(crate::core::rows::SheetRow {
@@ -201,6 +202,7 @@ impl Pgp {
                 third_party: true,
                 optional: true,
                 enabled: cfg.enabled && cfg.keyserver_enabled,
+                note: "",
             });
         }
         rows
