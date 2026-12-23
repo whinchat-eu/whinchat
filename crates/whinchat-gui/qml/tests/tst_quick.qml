@@ -23,6 +23,7 @@ Item {
         name: "Quick"; when: windowShown
         function init() {
             App.language = "en"; App.init()
+            snippetsPage.width = 600
             Quick.later = []; Quick.bookmarkList = []; Quick.snippetList = []; Quick.calls = []
             Quick.ran = []; Quick.commandList = []; Quick.resultJson = ""; Quick.touch()
             picked.clear(); opened.clear()
@@ -40,6 +41,23 @@ Item {
 
         // ---- reply later ----
 
+        // P12: in a narrow settings pane in German the row of snippet buttons was wider than the
+        // pane and pushed the whole page, its texts included, past the right edge.
+        function test_a_narrow_snippets_page_keeps_everything_inside() {
+            App.language = "de"; App.init()
+            snippetsPage.width = 340
+            wait(50)
+            const walk = it => {
+                for (const c of it.children) {
+                    if (!c.visible || c.width <= 0) continue
+                    const right = c.mapToItem(snippetsPage, c.width, 0).x
+                    verify(right <= snippetsPage.width + 1, String(c) + " " + (c.text || "") + ": " + right + " > " + snippetsPage.width)
+                    walk(c)
+                }
+            }
+            walk(snippetsPage)
+            snippetsPage.width = 600
+        }
         function test_a_preset_marks_the_conversation_with_a_reminder() {
             laterEditor.startMark("corp:alpha", "c1", "m3", "Chat")
             tryVerify(() => laterEditor.opened)

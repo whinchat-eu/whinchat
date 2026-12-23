@@ -91,7 +91,8 @@ Item {
             Layout.fillWidth: true
             Accessible.role: Accessible.AlertMessage
         }
-        RowLayout {
+        // A Flow, not a row: in a narrow pane the buttons wrap instead of widening the page.
+        Flow {
             Layout.fillWidth: true
             spacing: Theme.s2
             AppButton {
