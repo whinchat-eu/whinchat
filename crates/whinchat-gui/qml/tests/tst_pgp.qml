@@ -111,6 +111,15 @@ Item {
             Pgp.view = Object.assign({}, Pgp.view, { status: "stored" })
             compare(button.visible, false)
         }
+        function test_keyring_that_does_not_answer_says_so_and_offers_an_empty_start() {
+            // The stored list cannot be opened: nothing is sent, and the person has a way out.
+            Pgp.view = Object.assign({}, Pgp.view, { status: "blocked" })
+            verify(App.tr("pgp-status-blocked") !== "pgp-status-blocked")
+            const line = findChild(page, "pgpStatusLost")
+            compare(line.visible, true)
+            compare(line.text, App.tr("pgp-status-blocked", 0))
+            compare(findChild(page, "startEmptyButton").visible, true)
+        }
         function test_notice_text_uses_the_translation() {
             compare(page.noticeText({ kind: "imported", count: 2, detail: "" }), App.trArgs("pgp-notice-imported", JSON.stringify({ count: 2, email: "" })))
             verify(page.noticeText({ kind: "key-change", count: 1, detail: "bob@example.invalid" }).indexOf("bob@example.invalid") >= 0)

@@ -18,8 +18,11 @@ Rectangle {
     readonly property bool broken: ["out-of-step", "restored", "peer-restarted", "ended-by-peer"].indexOf(phase) >= 0
     // The other side's key is blocked in the key manager: no session with it.
     readonly property bool blocked: conv.level === "blocked" && phase === "idle"
-    readonly property bool warn: broken || blocked || conv.keyChanged === true || view.status === "unreadable"
-    readonly property bool shown: Mls.enabled && conv.eligible === true && convId !== ""
+    // Switched off (by the person or the policy) while a session holds the chat: nothing is sent
+    // in it, and ending the session is the only thing offered.
+    readonly property bool off: !Mls.enabled && (phase === "inviting" || phase === "active" || broken)
+    readonly property bool warn: broken || blocked || off || conv.keyChanged === true || view.status === "unreadable"
+    readonly property bool shown: (Mls.enabled || off) && conv.eligible === true && convId !== ""
 
     function parseView(text) {
         try { return JSON.parse(text || "{}") } catch (e) { return {} }
@@ -52,6 +55,7 @@ Rectangle {
                 objectName: "mlsLine"
                 Layout.fillWidth: true
                 text: view.status === "unreadable" ? App.tr("mls-bar-unreadable", App.revision)
+                    : root.off ? App.tr("mls-bar-off", App.revision)
                     : root.blocked ? App.tr("mls-bar-blocked", App.revision)
                     : App.tr("mls-bar-" + root.phase + (root.phase === "active" ? (root.conv.verified ? "-verified" : "-unverified")
                         : root.phase === "ended-by-peer" && root.conv.required === true ? "-required" : ""), App.revision)
@@ -79,27 +83,27 @@ Rectangle {
             }
             AppButton {
                 objectName: "mlsAccept"
-                visible: root.phase === "invited" || (root.broken && root.conv.hasOffer === true)
+                visible: !root.off && (root.phase === "invited" || (root.broken && root.conv.hasOffer === true))
                 kind: "primary"
                 text: App.tr("mls-accept", App.revision)
                 onClicked: root.act("accept")
             }
             AppButton {
                 objectName: "mlsDecline"
-                visible: root.phase === "invited" || (root.broken && root.conv.hasOffer === true)
+                visible: !root.off && (root.phase === "invited" || (root.broken && root.conv.hasOffer === true))
                 text: App.tr("mls-decline", App.revision)
                 onClicked: root.act("decline")
             }
             AppButton {
                 objectName: "mlsRebuild"
-                visible: root.broken && root.conv.hasOffer !== true
+                visible: !root.off && root.broken && root.conv.hasOffer !== true
                 kind: "primary"
                 text: App.tr("mls-rebuild", App.revision)
                 onClicked: root.act("rebuild")
             }
             AppButton {
                 objectName: "mlsVerify"
-                visible: root.phase === "active"
+                visible: !root.off && root.phase === "active"
                 text: App.tr("mls-verify", App.revision)
                 onClicked: verifyDialog.open()
             }

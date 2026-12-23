@@ -102,7 +102,14 @@ the interface; there is no separate helper process in this stage (see limits).
   removed account writes a new list over the loss) and no message is sent at all (which
   conversations were set to OpenPGP was in the lost file, so "the others" cannot be told apart)
   until you put a good copy of the file back and restart, or choose "Start with an empty key
-  list".
+  list". A file that is gone while the keyring did not answer at the start looks like a profile
+  that never had a list; when the keyring answers at the first write and knows of a list, it
+  counts as gone too, and that write does not start a new one.
+- **Keyring that does not answer.** While the keyring does not answer, the stored list is
+  neither read nor written and no message is sent (the settings page says so); no conversation
+  can be set to OpenPGP meanwhile, since that setting would be dropped when the list is read. When
+  the keyring answers, the list is read at the next send. "Start with an empty key list" goes on
+  with an empty list in memory for this run and leaves the file for the next start.
 - **Export.** The only way a secret key leaves the list is the key backup. Its copy is locked
   again, with the key's own passphrase, in the older protection every OpenPGP program reads
   (iterated and salted SHA-256, 65 011 712 bytes, AES-256, S2K usage 254), so GnuPG 2.4 imports

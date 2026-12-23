@@ -205,8 +205,14 @@ stay unreadable.
   on (its switch was in the file), and no text goes out in a Nextcloud Talk or Mattermost
   conversation until the person presses **Start again** in the bar of a one-to-one chat or on the
   settings page (switching the feature off does not lift it, as for a known session). Other
-  services are not held up; they never carry a session.
-- "Delete all local data" removes the file, the set-aside copy and the keyring entry. Removing an
+  services are not held up; they never carry a session. A file that is gone while the keyring did
+  not answer at the start looks like a first start; when the keyring answers at the first write
+  with a counter, the state counts as lost from then on and that write does not start a new one.
+- **Switched off with a session.** With the feature off (by the person or by the policy), a
+  conversation with a session refuses every send; its bar stays and offers only **End**, the
+  way back to plain text.
+- "Delete all local data" removes the file, the set-aside copy and the keyring entry, and ends the
+  block of a lost state with them. Removing an
   account removes the sessions, pins and remembered texts of its conversations.
 - No plaintext, key or wire payload is written to the log or the traffic log.
 

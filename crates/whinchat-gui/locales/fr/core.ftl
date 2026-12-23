@@ -113,7 +113,7 @@ error-next-account-exists = Choisis un autre compte, ou supprime d'abord l'ancie
 error-next-storage = Libère de la place sur le disque et vérifie que le dossier de données est accessible en écriture, puis réessaie.
 
 # Chiffrement de Whinchat à Whinchat (MLS, expérimental)
-error-mls-off = Cette conversation a une session chiffrée, et le chiffrement Whinchat est désactivé. Rien n'a été envoyé. Réactive-le et termine la session pour écrire en clair.
+error-mls-off = Cette conversation a une session chiffrée, et le chiffrement Whinchat est désactivé. Rien n'a été envoyé. Termine la session dans la barre au-dessus du champ de saisie pour écrire en clair.
 error-mls-unreadable = L'état du chiffrement Whinchat n'a pas pu être lu, donc rien n'est envoyé en clair. Recommence dans la barre au-dessus du champ de message.
 error-mls-waiting = L'autre côté n'a pas encore accepté la discussion chiffrée. Rien n'a été envoyé ; en attendant, rien n'est envoyé en clair.
 error-mls-broken = La session chiffrée doit d'abord être reconstruite. Rien n'a été envoyé.

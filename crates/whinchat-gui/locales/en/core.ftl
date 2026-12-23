@@ -111,7 +111,7 @@ error-next-account-exists = Pick another account, or first remove the old one un
 error-next-storage = Free some space on the disk and check that the data folder can be written to, then try again.
 
 # Whinchat-to-Whinchat encryption (MLS, experimental)
-error-mls-off = This conversation has an encrypted session, and the Whinchat encryption is switched off. Nothing was sent. Switch it on again and end the session to write in plain text.
+error-mls-off = This conversation has an encrypted session, and the Whinchat encryption is switched off. Nothing was sent. End the session in the bar above the message field to write in plain text.
 error-mls-unreadable = The state of the Whinchat encryption could not be read, so nothing is sent in plain text. Start again in the bar above the message field.
 error-mls-waiting = The other side has not accepted the encrypted chat yet. Nothing was sent; nothing is sent in plain text meanwhile.
 error-mls-broken = The encrypted session has to be rebuilt first. Nothing was sent.

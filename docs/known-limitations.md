@@ -138,7 +138,8 @@ in the same change.
   `docs/keys-and-trust.md`.
 - When the OpenPGP key list (`pgp-keys.bin`) is missing although the keyring says one was saved,
   Whinchat does not start with an empty list: OpenPGP is blocked until you put the copy back or
-  choose "Start with an empty key list" (`docs/pgp.md`).
+  choose "Start with an empty key list" (`docs/pgp.md`). While the keyring does not answer, no
+  message is sent either, until it answers or you start with an empty list for this run.
 
 ## Security
 
