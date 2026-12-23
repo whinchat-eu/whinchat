@@ -1090,3 +1090,59 @@ fn the_signaling_connection_obeys_the_policy_require_proxy_and_a_broken_setting(
         Ok(Route::Direct)
     ));
 }
+
+#[test]
+fn the_sessions_a_signaling_server_announces_are_bounded() {
+    use std::collections::{BTreeMap, HashMap};
+
+    use crate::callwire::{MAX_ROSTER, flags};
+    use crate::hpb::{MAX_SESSIONS, track};
+    use crate::hpbwire::{In, InCall, Joined};
+
+    let mut sessions = BTreeMap::new();
+    let mut in_call = HashMap::new();
+    let joined = |i: usize, name: &str| Joined {
+        session: format!("s{i}"),
+        user_id: None,
+        room_session: Some(format!("n{i}")),
+        name: name.into(),
+    };
+    // Twenty frames of new sessions, none of them ever leaving.
+    for frame in 0..20 {
+        let ids = frame * MAX_ROSTER..(frame + 1) * MAX_ROSTER;
+        track(
+            &mut sessions,
+            &mut in_call,
+            In::Join(ids.clone().map(|i| joined(i, "x")).collect()),
+        );
+        track(
+            &mut sessions,
+            &mut in_call,
+            In::Participants {
+                all_left: false,
+                users: ids
+                    .map(|i| InCall {
+                        room_session: format!("n{i}"),
+                        flags: flags::IN_CALL,
+                    })
+                    .collect(),
+            },
+        );
+    }
+    assert_eq!(sessions.len(), MAX_SESSIONS);
+    assert_eq!(in_call.len(), MAX_SESSIONS);
+    // A session already known is still updated, and one that leaves makes room.
+    track(
+        &mut sessions,
+        &mut in_call,
+        In::Join(vec![joined(0, "renamed")]),
+    );
+    assert_eq!(sessions["s0"].name, "renamed");
+    track(&mut sessions, &mut in_call, In::Leave(vec!["s0".into()]));
+    track(
+        &mut sessions,
+        &mut in_call,
+        In::Join(vec![joined(99_999, "late")]),
+    );
+    assert!(sessions.contains_key("s99999"));
+}
