@@ -134,7 +134,8 @@ fn sanitize(mut item: Item) -> Option<Item> {
     cut(&mut item.account_label, sched::MAX_NAME_CHARS);
     cut(&mut item.reason, 40);
     for f in &mut item.files {
-        cut(&mut f.name, sched::MAX_NAME_CHARS);
+        // The same rule as `store_file`: a long name keeps its extension.
+        f.name = whinchat_protocol::sanitize_filename(&f.name);
         cut(&mut f.mime, 100);
     }
     item.picked.truncate(super::mention::MAX_MENTIONS);

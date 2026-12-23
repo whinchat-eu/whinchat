@@ -32,6 +32,9 @@ const SAMPLE_TEXT: usize = 400;
 const MAX_ROUTES: usize = 500;
 /// How many matches the preview lists.
 const PREVIEW_MAX: usize = 20;
+/// The most of a rules file read (start or import): the file and an export are written
+/// pretty-printed and the file holds the routes too, so the text is larger than its rules.
+const FILE_BYTES: u64 = 4 * MAX_JSON_BYTES as u64;
 
 #[derive(Default)]
 struct Data {
@@ -53,6 +56,16 @@ pub(super) struct RulesHub {
 
 fn route_to_value(r: &Route) -> Value {
     json!({"area": r.area, "low": r.low, "muted": r.muted})
+}
+
+/// The rules of a rules file in the compact form that [`MAX_JSON_BYTES`] counts, without the
+/// routes: [`RulesHub::store`] measures that form, so every list it kept reads back.
+fn rules_only(v: &Value) -> String {
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("routes");
+    }
+    v.to_string()
 }
 
 /// The routes of a stored file; whatever does not fit is dropped.
@@ -89,17 +102,11 @@ impl RulesHub {
             && p.exists()
         {
             // The file holds the rules and the routes; only the rules count against their limit.
-            let text = fsutil::read_bounded(p, 4 * MAX_JSON_BYTES as u64);
+            let text = fsutil::read_bounded(p, FILE_BYTES);
             let value = text
                 .as_deref()
                 .and_then(|t| serde_json::from_str::<Value>(t).ok());
-            let rules_only = value.as_ref().map(|v| {
-                let mut v = v.clone();
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("routes");
-                }
-                v.to_string()
-            });
+            let rules_only = value.as_ref().map(rules_only);
             if let Some((Ok(parsed), Some(v))) = rules_only.as_deref().map(|t| (parse(t), &value)) {
                 data.rules = parsed.rules;
                 data.routes = routes_from_value(v);
@@ -136,6 +143,19 @@ impl RulesHub {
         let mut text = serde_json::to_string_pretty(&v).unwrap_or_default();
         text.push('\n');
         let _ = fsutil::write_private_atomic(p, text.as_bytes());
+    }
+
+    /// Takes `list` as the rules and writes the file. A list larger than [`load`](Self::load)
+    /// reads is refused and the old one stays: the next start would set the file aside and
+    /// every rule would be gone.
+    fn store(&self, d: &mut Data, list: Vec<Rule>) -> Result<usize, ParseError> {
+        let rules = Rules { list };
+        if rules.to_value().to_string().len() > MAX_JSON_BYTES {
+            return Err(ParseError::TooBig);
+        }
+        d.rules = rules;
+        self.save(d);
+        Ok(d.rules.list.len())
     }
 }
 
@@ -323,19 +343,20 @@ impl Inner {
     fn rules_save(self: &Arc<Self>, rule: Rule) {
         {
             let mut d = lock(&self.rules.data);
-            let r = match d.rules.list.iter().position(|x| x.id == rule.id) {
+            let mut list = d.rules.list.clone();
+            let r = match list.iter().position(|x| x.id == rule.id) {
                 Some(at) => {
-                    d.rules.list[at] = rule;
-                    Ok(d.rules.list.len())
+                    list[at] = rule;
+                    Ok(())
                 }
-                None if d.rules.list.len() >= rules::MAX_RULES => Err(ParseError::TooMany),
+                None if list.len() >= rules::MAX_RULES => Err(ParseError::TooMany),
                 None => {
-                    d.rules.list.push(rule);
-                    Ok(d.rules.list.len())
+                    list.push(rule);
+                    Ok(())
                 }
-            };
+            }
+            .and_then(|()| self.rules.store(&mut d, list));
             if r.is_ok() {
-                self.rules.save(&d);
                 d.rejected = false;
             }
             d.status_json = status("save", r, &[]);
@@ -346,10 +367,13 @@ impl Inner {
     /// Changes the list; `f` says `None` when nothing changed.
     fn rules_edit(&self, op: &str, f: impl FnOnce(&mut Vec<Rule>) -> Option<()>) {
         let mut d = lock(&self.rules.data);
-        if f(&mut d.rules.list).is_some() {
-            self.rules.save(&d);
-        }
-        d.status_json = status(op, Ok(d.rules.list.len()), &[]);
+        let mut list = d.rules.list.clone();
+        // (Switching a rule off makes its text one byte longer.)
+        let r = match f(&mut list) {
+            Some(()) => self.rules.store(&mut d, list),
+            None => Ok(list.len()),
+        };
+        d.status_json = status(op, r, &[]);
         drop(d);
         (self.on_change)();
     }
@@ -413,15 +437,17 @@ impl Inner {
 
     /// Reads a rules file the person chose and replaces the list or adds to it.
     fn rules_import(&self, path: &str, replace: bool) {
-        let read =
-            attach::path_of(path).and_then(|p| fsutil::read_bounded(&p, MAX_JSON_BYTES as u64));
+        let read = attach::path_of(path).and_then(|p| fsutil::read_bounded(&p, FILE_BYTES));
         let Some(text) = read else {
             return self.rules_say(|d| {
                 d.status_json =
                     json!({"op":"import","ok":false,"error":"read","rule":0}).to_string();
             });
         };
-        let outcome = parse(&text);
+        // An export is pretty-printed and larger than its rules: the limit counts the compact
+        // form, as at the start, so an export of a list that was kept imports again.
+        let outcome = serde_json::from_str::<Value>(&text)
+            .map_or(Err(ParseError::NotRules), |v| parse(&rules_only(&v)));
         let mut d = lock(&self.rules.data);
         d.status_json = match outcome {
             Ok(p) => {
@@ -437,14 +463,12 @@ impl Inner {
                     }
                     list.push(r);
                 }
-                if list.len() > rules::MAX_RULES {
-                    status("import", Err(ParseError::TooMany), &[])
+                let r = if list.len() > rules::MAX_RULES {
+                    Err(ParseError::TooMany)
                 } else {
-                    let n = list.len();
-                    d.rules.list = list;
-                    self.rules.save(&d);
-                    status("import", Ok(n), &p.warnings)
-                }
+                    self.rules.store(&mut d, list)
+                };
+                status("import", r, &p.warnings)
             }
             Err(e) => status("import", Err(e), &[]),
         };

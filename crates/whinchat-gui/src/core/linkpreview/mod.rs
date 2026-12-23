@@ -213,14 +213,15 @@ pub(crate) fn plain(s: &str, max: usize) -> Option<String> {
             space = space || (c.is_whitespace() && !out.is_empty());
             continue;
         }
+        // The space before a character counts too: no more than `max`, no space at the end.
+        if out.chars().count() + usize::from(space) >= max {
+            break;
+        }
         if space {
             out.push(' ');
             space = false;
         }
         out.push(c);
-        if out.chars().count() >= max {
-            break;
-        }
     }
     (!out.is_empty()).then_some(out)
 }
