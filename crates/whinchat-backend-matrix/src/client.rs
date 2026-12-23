@@ -304,6 +304,18 @@ impl Inner {
         lock(&self.state).privacy.clone()
     }
 
+    /// Refuses a feature the person switched off, before anything is sent for it.
+    pub fn allow(&self, key: &str) -> Result<()> {
+        if self.privacy().feature_enabled(key) {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "This feature is switched off in the privacy settings",
+            ))
+        }
+    }
+
     /// The SDK's store of this profile, when the sign-in can be kept (a
     /// keyring and a data directory); else the store is in memory.
     fn store_dir(&self) -> Option<PathBuf> {

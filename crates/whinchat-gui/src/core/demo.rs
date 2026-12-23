@@ -11,8 +11,8 @@ use whinchat_protocol::{
     AttachmentUpload, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState,
     Conversation, ConversationId, ConversationKind, DataCategory, DataFlow, DataSheet,
     EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person,
-    Presence, Reaction, ReactionAction, ReplyRef, Result, SecurityInfo, SecurityPolicy, Sender,
-    SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
+    Presence, PrivacySettings, Reaction, ReactionAction, ReplyRef, Result, SecurityInfo,
+    SecurityPolicy, Sender, SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
 };
 
 mod calendar;
@@ -195,6 +195,8 @@ struct Shared {
     data: Mutex<Data>,
     /// The appointments of the account (the work account has its own).
     calendar: calendar::DemoCalendar,
+    /// The person's switches: what is off is hidden and refused, as with a real service.
+    privacy: Mutex<PrivacySettings>,
 }
 
 pub struct DemoBackend {
@@ -232,6 +234,7 @@ impl DemoBackend {
             host: format!("{profile}.example.invalid"),
             sign_in_delay,
             event_every,
+            privacy: Mutex::new(PrivacySettings::default()),
             data: Mutex::new(Data {
                 signed_in,
                 kind: spec.kind,
@@ -537,18 +540,25 @@ impl Shared {
 
     /// The account has no calendar (the third demo account).
     fn require_calendar(&self) -> Result<()> {
-        if self.calendar_and_calls {
+        if !self.calendar_and_calls {
+            Err(Error::new(ErrorKind::Unsupported, "no calendar"))
+        } else if self.on(feature::CALENDAR) {
             Ok(())
         } else {
-            Err(Error::new(ErrorKind::Unsupported, "no calendar"))
+            Err(Error::new(ErrorKind::PermissionDenied, "calendar off"))
         }
     }
 
+    fn on(&self, key: &str) -> bool {
+        lock(&self.privacy).feature_enabled(key)
+    }
+
     fn capabilities(&self) -> Capabilities {
+        let calendar = self.calendar_and_calls && self.on(feature::CALENDAR);
         Capabilities {
-            calendar: self.calendar_and_calls,
-            calendar_read: self.calendar_and_calls,
-            calendar_write: self.calendar_and_calls,
+            calendar,
+            calendar_read: calendar,
+            calendar_write: calendar,
             calls: self.calendar_and_calls,
             call_audio: true,
             call_video: !audio_only_demo(),
@@ -570,9 +580,10 @@ impl Shared {
             delete_messages: self.level != DemoLevel::Unprotected,
             max_attachment_bytes: DEMO_MAX_ATTACHMENT,
             read_receipts: true,
-            typing_indicator: true,
-            presence: true,
-            link_previews: true,
+            // Like every real backend: typing is only received, so there is no switch for it.
+            typing_indicator: false,
+            presence: self.on(feature::PRESENCE),
+            link_previews: self.on(feature::LINK_PREVIEWS),
             // The unprotected demo account keeps both on this side only, to show the
             // interface's "only on this computer" notes.
             mute_chats: self.level != DemoLevel::Unprotected,
@@ -956,6 +967,18 @@ impl Backend for DemoBackend {
 
     fn data_sheet(&self) -> DataSheet {
         self.shared.data_sheet()
+    }
+
+    fn set_privacy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        settings: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            *lock(&self.shared.privacy) = settings.clone();
+            Ok(())
+        })
     }
 
     fn list_calendars<'a>(
@@ -1594,7 +1617,11 @@ impl Backend for DemoBackend {
         Box::pin(async move {
             let d = lock(&self.shared.data);
             Shared::require_sign_in(&d)?;
-            Ok(d.presence)
+            Ok(if self.shared.on(feature::PRESENCE) {
+                d.presence
+            } else {
+                Presence::Unknown
+            })
         })
     }
 
@@ -1606,6 +1633,9 @@ impl Backend for DemoBackend {
         Box::pin(async move {
             let mut d = lock(&self.shared.data);
             Shared::require_sign_in(&d)?;
+            if !self.shared.on(feature::PRESENCE) {
+                return Err(Error::new(ErrorKind::PermissionDenied, "presence off"));
+            }
             // Automatic means available while the app is in use.
             d.presence = presence.unwrap_or(Presence::Available);
             Ok(())

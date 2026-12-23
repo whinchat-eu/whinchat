@@ -125,14 +125,16 @@ impl Backend for TeamserverBackend {
     fn capabilities(&self) -> Capabilities {
         let privacy = self.inner.privacy();
         let edit = privacy.feature_enabled(feature::EDIT);
+        let files = privacy.feature_enabled(feature::ATTACHMENTS);
         Capabilities {
             conversation_paging: true,
             conversation_search: true,
-            attachments: true,
-            max_attachment_bytes: crate::files::MAX_BYTES,
+            attachments: files,
+            max_attachment_bytes: if files { crate::files::MAX_BYTES } else { 0 },
             reactions: privacy.feature_enabled(feature::REACTIONS),
             presence: privacy.feature_enabled(feature::PRESENCE),
-            typing_indicator: true,
+            // Typing is only received (the trait has no call that sends it): no switch to show.
+            typing_indicator: false,
             mentions: true,
             people_search: true,
             edit_messages: edit,

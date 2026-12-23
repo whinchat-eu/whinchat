@@ -133,6 +133,9 @@ impl Backend for TalkBackend {
             .filter(crate::actions::TalkCaps::talk);
         let privacy = self.inner.privacy();
         let offers = |what: &str| talk.as_ref().is_some_and(|c| c.has(what));
+        let on = |key: &str| privacy.feature_enabled(key);
+        let files = on(feature::ATTACHMENTS);
+        let calendar = on(feature::CALENDAR);
         let calls = self.inner.call_abilities();
         Capabilities {
             call_audio: calls.audio,
@@ -152,21 +155,26 @@ impl Backend for TalkBackend {
             },
             conversation_paging: true,
             conversation_search: true,
-            attachments: true,
-            max_attachment_bytes: crate::attachments::MAX_BYTES,
+            attachments: files,
+            max_attachment_bytes: if files {
+                crate::attachments::MAX_BYTES
+            } else {
+                0
+            },
+            // The switch itself: with it off, reading stays here (see `mark_read`).
             read_receipts: true,
-            presence: true,
+            presence: on(feature::PRESENCE),
             replies: offers("chat-replies"),
             mentions: talk.is_some(),
             people_search: talk.is_some(),
             polls: offers("talk-polls"),
-            reactions: offers("reactions") && privacy.feature_enabled(feature::REACTIONS),
-            edit_messages: offers("edit-messages") && privacy.feature_enabled(feature::EDIT),
-            delete_messages: offers("delete-messages") && privacy.feature_enabled(feature::EDIT),
+            reactions: offers("reactions") && on(feature::REACTIONS),
+            edit_messages: offers("edit-messages") && on(feature::EDIT),
+            delete_messages: offers("delete-messages") && on(feature::EDIT),
             mute_chats: offers("notification-levels"),
-            calendar: true,
-            calendar_read: true,
-            calendar_write: true,
+            calendar,
+            calendar_read: calendar,
+            calendar_write: calendar,
             // Talk reads Markdown in a message (once the server said it is a Talk).
             rich_text: if talk.is_some() {
                 crate::rich::TALK_RICH_TEXT

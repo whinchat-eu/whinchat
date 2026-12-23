@@ -678,7 +678,7 @@ impl Backend for CorpBackend {
     fn capabilities(&self) -> Capabilities {
         // What the backend does through this trait: chat, attachments by
         // name, read markers (sent unless the person turned them off),
-        // typing (received, and sent where the interface asks), presence
+        // typing (received only: no call of the trait sends it), presence
         // and link previews (Microsoft's preview service). The crate has
         // calendar, call and reaction code that the trait doesn't offer.
         // Message actions (see `crate::trait_actions`): quotes and mentions
@@ -688,21 +688,29 @@ impl Backend for CorpBackend {
         let guard = self.guard();
         // The calendar is offered as far as the Graph token says it may be
         // (see `calendar_graph`); without a token it is not.
+        // Every switch of the data sheet that is off hides its function.
         let access = self.calendar_access();
+        let calendar = guard.feature_allowed(feature::CALENDAR);
+        let files = guard.feature_allowed(feature::ATTACHMENTS);
         Capabilities {
-            calendar: access.can_read(),
-            calendar_read: access.can_read(),
-            calendar_write: access.can_write(),
+            calendar: calendar && access.can_read(),
+            calendar_read: calendar && access.can_read(),
+            calendar_write: calendar && access.can_write(),
             calls: false,
             reactions: guard.feature_allowed(feature::REACTIONS),
-            attachments: true,
-            max_attachment_bytes: crate::attachments::MAX_SEND_BYTES,
+            attachments: files,
+            max_attachment_bytes: if files {
+                crate::attachments::MAX_SEND_BYTES
+            } else {
+                0
+            },
             conversation_paging: true,
             conversation_search: true,
+            // The switch itself: with it off, read markers stay here.
             read_receipts: true,
-            typing_indicator: true,
-            presence: true,
-            link_previews: true,
+            typing_indicator: false,
+            presence: guard.feature_allowed(feature::PRESENCE),
+            link_previews: guard.feature_allowed(feature::LINK_PREVIEWS),
             replies: true,
             mentions: true,
             people_search: true,
@@ -1601,7 +1609,7 @@ mod tests {
     #[test]
     fn the_capabilities_are_what_the_trait_offers() {
         let c = backend().capabilities();
-        assert!(c.attachments && c.read_receipts && c.typing_indicator);
+        assert!(c.attachments && c.read_receipts && !c.typing_indicator);
         assert!(c.presence && c.link_previews);
         assert!(!c.calls);
         assert!(c.reactions && c.replies && c.mentions && c.people_search);

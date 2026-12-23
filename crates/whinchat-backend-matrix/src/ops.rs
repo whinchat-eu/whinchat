@@ -647,12 +647,6 @@ impl Inner {
     }
 
     pub async fn set_presence(&self, client: &Client, presence: Option<Presence>) -> Result<()> {
-        if !self.privacy().feature_enabled("presence") {
-            return Err(Error::new(
-                ErrorKind::PermissionDenied,
-                "Presence is switched off in the privacy settings",
-            ));
-        }
         let state = match presence {
             None | Some(Presence::Available) => PresenceState::Online,
             Some(Presence::Offline) => PresenceState::Offline,

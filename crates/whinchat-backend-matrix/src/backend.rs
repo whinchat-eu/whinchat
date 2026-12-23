@@ -126,10 +126,20 @@ fn no_browser<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
     })
 }
 
+/// The switches of the data sheet that have no key in [`feature`].
+const PEOPLE_SEARCH: &str = "people-search";
+const SSO_SIGN_IN: &str = "sso-sign-in";
+
 impl MatrixBackend {
     /// Whether the person's privacy switch "Calls" is on.
     fn calls_enabled(&self) -> bool {
         self.inner.privacy().feature_enabled(feature::CALLS)
+    }
+
+    /// The account, and the person's switch `key` is on: checked before any request.
+    async fn allowed(&self, account: &AccountId, key: &str) -> Result<()> {
+        self.inner.session_for(account).await?;
+        self.inner.allow(key)
     }
 }
 
@@ -139,30 +149,35 @@ impl Backend for MatrixBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // What the person switched off in the data sheet is not offered.
+        let privacy = self.inner.privacy();
+        let on = |key: &str| privacy.feature_enabled(key);
+        let files = on(feature::ATTACHMENTS);
         Capabilities {
             conversation_paging: true,
             conversation_search: true,
-            reactions: true,
-            attachments: true,
-            voice_messages: true,
+            reactions: on(feature::REACTIONS),
+            attachments: files,
+            voice_messages: files,
             read_receipts: true,
-            typing_indicator: true,
-            presence: true,
+            // Typing is only received (the trait has no call that sends it): no switch to show.
+            typing_indicator: false,
+            presence: on(feature::PRESENCE),
             replies: true,
             mentions: true,
             pins: true,
             threads: true,
             polls: true,
-            people_search: true,
-            edit_messages: true,
-            delete_messages: true,
-            max_attachment_bytes: MAX_ATTACHMENT,
+            people_search: on(PEOPLE_SEARCH),
+            edit_messages: on(feature::EDIT),
+            delete_messages: on(feature::EDIT),
+            max_attachment_bytes: if files { MAX_ATTACHMENT } else { 0 },
             password_sign_in: true,
             device_verification: true,
             key_backup: true,
             mute_chats: true,
             mark_unread: true,
-            sso_sign_in: true,
+            sso_sign_in: on(SSO_SIGN_IN),
             spaces: true,
             rich_text: RichText::all(),
             // One-to-one calls (`m.call.*`, VoIP version 1). The media is DTLS-SRTP between
@@ -219,10 +234,10 @@ impl Backend for MatrixBackend {
                 flow(feature::EDIT, vec![DataCategory::Messages], true),
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
-                flow("people-search", vec![DataCategory::Contacts], true),
+                flow(PEOPLE_SEARCH, vec![DataCategory::Contacts], true),
                 // Single sign-on: the homeserver only; the identity provider
                 // is reached by the browser, not by this program.
-                flow("sso-sign-in", vec![DataCategory::Account], true),
+                flow(SSO_SIGN_IN, vec![DataCategory::Account], true),
                 // Only when the person sets up or restores a key backup.
                 flow("key-backup", vec![DataCategory::Account], false),
                 // Call signalling goes through the homeserver; the media goes straight to the
@@ -268,12 +283,16 @@ impl Backend for MatrixBackend {
             let Some(address) = response else {
                 return no_browser().await;
             };
+            self.inner.allow(SSO_SIGN_IN)?;
             self.inner.complete_sso(prompt, address).await
         })
     }
 
     fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
-        Box::pin(self.inner.sso_options())
+        Box::pin(async move {
+            self.inner.allow(SSO_SIGN_IN)?;
+            self.inner.sso_options().await
+        })
     }
 
     fn begin_sso_sign_in<'a>(
@@ -281,7 +300,10 @@ impl Backend for MatrixBackend {
         provider: Option<&'a str>,
         redirect: &'a str,
     ) -> BoxFuture<'a, Result<SignInPrompt>> {
-        Box::pin(async move { self.inner.begin_sso(provider, redirect) })
+        Box::pin(async move {
+            self.inner.allow(SSO_SIGN_IN)?;
+            self.inner.begin_sso(provider, redirect)
+        })
     }
 
     fn sign_in_with_password<'a>(
@@ -398,6 +420,11 @@ impl Backend for MatrixBackend {
 
     fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
         Box::pin(async move {
+            // (Switched off: the homeserver is not asked.)
+            self.inner.session_for(account).await?;
+            if !self.inner.privacy().feature_enabled(feature::PRESENCE) {
+                return Ok(Presence::Unknown);
+            }
             let (c, s) = self.inner.ready(account).await?;
             self.inner.presence(&c, &s).await
         })
@@ -409,6 +436,7 @@ impl Backend for MatrixBackend {
         presence: Option<Presence>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            self.allowed(account, feature::PRESENCE).await?;
             let (c, _) = self.inner.ready(account).await?;
             self.inner.set_presence(&c, presence).await
         })
@@ -495,6 +523,7 @@ impl Backend for MatrixBackend {
         upload: &'a AttachmentUpload,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            self.allowed(account, feature::ATTACHMENTS).await?;
             let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.send_attachment(&c, conversation, upload).await
         })
@@ -508,6 +537,7 @@ impl Backend for MatrixBackend {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
         Box::pin(async move {
+            self.allowed(account, feature::ATTACHMENTS).await?;
             let (c, s) = self.inner.ready_rooms(account).await?;
             let chunks = self
                 .inner
@@ -526,6 +556,7 @@ impl Backend for MatrixBackend {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
         Box::pin(async move {
+            self.allowed(account, feature::ATTACHMENTS).await?;
             let (c, s) = self.inner.ready_rooms(account).await?;
             let chunks = self
                 .inner
@@ -550,6 +581,7 @@ impl Backend for MatrixBackend {
                 mentions: mentions.to_vec(),
                 ..OutgoingMessage::default()
             };
+            self.allowed(account, feature::EDIT).await?;
             let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
                 .edit_message(&c, &s, conversation, message, &edit)
@@ -565,6 +597,7 @@ impl Backend for MatrixBackend {
         edit: &'a OutgoingMessage,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            self.allowed(account, feature::EDIT).await?;
             let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
                 .edit_message(&c, &s, conversation, message, edit)
@@ -579,6 +612,7 @@ impl Backend for MatrixBackend {
         message: &'a MessageId,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            self.allowed(account, feature::EDIT).await?;
             let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.delete_message(&c, conversation, message).await
         })
@@ -593,6 +627,7 @@ impl Backend for MatrixBackend {
         action: ReactionAction,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            self.allowed(account, feature::REACTIONS).await?;
             let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
                 .react(&c, &s, conversation, message, emoji, action)
@@ -724,6 +759,7 @@ impl Backend for MatrixBackend {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Person>>> {
         Box::pin(async move {
+            self.allowed(account, PEOPLE_SEARCH).await?;
             let (c, _) = self.inner.ready(account).await?;
             self.inner.search_people(&c, query, limit).await
         })
@@ -1135,6 +1171,89 @@ mod tests {
             )
             .await;
         assert_eq!(started.unwrap_err().kind(), ErrorKind::Unsupported);
+    }
+
+    /// Each optional switch of the data sheet, off: hidden, and refused before any request
+    /// (the homeserver does not exist, so a request would fail as a network error).
+    #[tokio::test]
+    async fn a_switched_off_feature_is_hidden_and_refused_before_any_request() {
+        let f = factory(None);
+        let b = MatrixBackend::build(
+            "p",
+            f.env("p"),
+            Some("https://matrix.example.invalid"),
+            SecurityPolicy::default(),
+        )
+        .unwrap();
+        let (a, c, m) = (
+            AccountId("@a:example.invalid".into()),
+            ConversationId("!r:example.invalid".into()),
+            MessageId("$e".into()),
+        );
+        {
+            let mut st = lock(&b.inner.state);
+            st.loaded = true;
+            st.session = Some(crate::client::Session {
+                user: a.0.clone(),
+                display_name: "A".into(),
+                kind: AccountKind::Personal,
+            });
+        }
+        let off = |key: &str| {
+            lock(&b.inner.state).privacy = PrivacySettings {
+                disabled_features: [key.to_string()].into(),
+                ..PrivacySettings::default()
+            };
+        };
+        let denied = |r: Result<()>| assert_eq!(r.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        let upload = AttachmentUpload {
+            name: "a.txt".into(),
+            mime: "text/plain".into(),
+            size: 1,
+            bytes_source: whinchat_protocol::AttachmentSource::Inline(b"a".to_vec()),
+            voice: None,
+        };
+        let edit = OutgoingMessage {
+            text: "x".into(),
+            ..OutgoingMessage::default()
+        };
+
+        off(feature::ATTACHMENTS);
+        let caps = b.capabilities();
+        assert!(!caps.attachments && !caps.voice_messages && caps.reactions);
+        denied(b.send_attachment(&a, &c, &upload).await);
+        let att = AttachmentId("$e".into());
+        denied(b.fetch_attachment(&a, &c, &att, 10).await.map(drop));
+        denied(b.fetch_thumbnail(&a, &c, &att, 10).await.map(drop));
+
+        off(feature::REACTIONS);
+        assert!(!b.capabilities().reactions && b.capabilities().attachments);
+        denied(b.react(&a, &c, &m, "x", ReactionAction::Add).await);
+
+        off(feature::EDIT);
+        let caps = b.capabilities();
+        assert!(!caps.edit_messages && !caps.delete_messages);
+        denied(b.edit_message(&a, &c, &m, "x", &[]).await);
+        denied(b.edit_message_with(&a, &c, &m, &edit).await);
+        denied(b.delete_message(&a, &c, &m).await);
+
+        off(PEOPLE_SEARCH);
+        assert!(!b.capabilities().people_search);
+        denied(b.search_people(&a, "x", 5).await.map(drop));
+
+        off(SSO_SIGN_IN);
+        assert!(!b.capabilities().sso_sign_in);
+        denied(b.sso_options().await.map(drop));
+        denied(
+            b.begin_sso_sign_in(None, "http://127.0.0.1:1/")
+                .await
+                .map(drop),
+        );
+
+        off(feature::PRESENCE);
+        assert!(!b.capabilities().presence);
+        denied(b.set_presence(&a, Some(Presence::Available)).await);
+        assert_eq!(b.presence(&a).await.unwrap(), Presence::Unknown);
     }
 
     #[test]
