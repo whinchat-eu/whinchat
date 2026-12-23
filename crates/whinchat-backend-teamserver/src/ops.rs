@@ -22,6 +22,9 @@ use crate::rich;
 
 /// The most posts of one page the server gives.
 const PAGE: usize = 200;
+/// The most posts of one page of a channel's history: a page of posts that each hold the
+/// longest text the server takes, escaped, still stays below the largest answer read.
+const POST_PAGE: usize = 50;
 /// The most messages `messages` returns, however many are asked for.
 const MAX_MESSAGES: usize = 1000;
 /// How often a send is repeated after a failed connection (the server takes a repeat of the
@@ -204,8 +207,9 @@ impl Inner {
         let want = limit.clamp(1, MAX_MESSAGES);
         let mut posts: Vec<Post> = Vec::new();
         let mut page = 0usize;
+        // The same page size for every page: the server counts the offset in pages.
+        let per = want.min(POST_PAGE);
         while posts.len() < want {
-            let per = (want - posts.len()).min(PAGE);
             let list: PostList = self
                 .fetch(
                     Req::get(
@@ -218,12 +222,15 @@ impl Inner {
                 )
                 .await?;
             let got = list.order.len();
+            let before = posts.len();
             posts.extend(list.listed().into_iter().cloned());
-            if got < per {
+            // (A page whose listed posts are all missing would otherwise be asked for forever.)
+            if got < per || posts.len() == before {
                 break;
             }
             page += 1;
         }
+        posts.truncate(want);
         self.posts_to_messages(s, posts).await
     }
 

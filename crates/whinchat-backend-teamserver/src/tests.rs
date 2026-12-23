@@ -309,6 +309,86 @@ async fn messages_are_oldest_first_with_names_and_threads() {
     assert_eq!(msgs[1].thread_root, Some(MessageId(id("p1"))));
 }
 
+/// `page` and `per_page` of a request.
+fn paging(req: &crate::mock::Req) -> (usize, usize) {
+    let get = |k: &str| {
+        req.query
+            .split('&')
+            .find_map(|p| p.strip_prefix(k)?.strip_prefix('='))
+            .and_then(|v| v.parse().ok())
+            .unwrap()
+    };
+    (get("page"), get("per_page"))
+}
+
+#[tokio::test]
+async fn long_history_of_the_longest_posts_comes_in_pages_that_fit() {
+    let m = Mock::http().await;
+    script(&m);
+    // 300 posts with the longest text, every character escaped by the server (6 bytes): a
+    // page of 200 is larger than the largest answer read. The server counts the offset as
+    // page times page size.
+    let text = "\\u003c".repeat(16_383);
+    m.on_fn("GET", &format!("/channels/{}/posts", town()), move |req| {
+        let (page, per) = paging(req);
+        let n: Vec<usize> = (page * per..((page + 1) * per).min(300))
+            .map(|i| 300 - i)
+            .collect();
+        let tags: Vec<String> = n.iter().map(|n| format!("p{n}")).collect();
+        let posts: Vec<String> = n
+            .iter()
+            .zip(&tags)
+            .map(|(n, t)| post_json(t, &town(), &bob(), &text, *n as i64))
+            .collect();
+        let ids: Vec<&str> = tags.iter().map(String::as_str).collect();
+        resp(200, &post_list(&posts, &ids))
+    });
+    let b = signed_in(&m);
+    let msgs = b
+        .messages(&account(), &ConversationId(town()), 250)
+        .await
+        .unwrap();
+    assert_eq!(msgs.len(), 250);
+    assert_eq!(msgs[0].id, MessageId(id("p51")));
+    assert_eq!(msgs[249].id, MessageId(id("p300")));
+    let pages: Vec<usize> = m
+        .requests_to(&format!("/channels/{}/posts", town()))
+        .iter()
+        .map(|r| paging(r).1)
+        .collect();
+    assert!(pages.iter().all(|p| *p == 50), "{pages:?}");
+}
+
+#[tokio::test]
+async fn a_history_page_without_its_posts_ends_the_paging() {
+    let m = Mock::http().await;
+    script(&m);
+    // The order names posts the page does not hold.
+    m.on_fn("GET", &format!("/channels/{}/posts", town()), |req| {
+        let (_, per) = paging(req);
+        let order: Vec<String> = (0..per)
+            .map(|i| format!("\"{}\"", id(&format!("x{i}"))))
+            .collect();
+        resp(
+            200,
+            &format!(r#"{{"order":[{}],"posts":{{}}}}"#, order.join(",")),
+        )
+    });
+    let b = signed_in(&m);
+    let msgs = tokio::time::timeout(
+        Duration::from_secs(5),
+        b.messages(&account(), &ConversationId(town()), 250),
+    )
+    .await
+    .expect("the call ends")
+    .unwrap();
+    assert!(msgs.is_empty());
+    assert_eq!(
+        m.requests_to(&format!("/channels/{}/posts", town())).len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn a_send_carries_one_pending_id_and_a_retry_repeats_it() {
     let m = Mock::http().await;
