@@ -432,7 +432,7 @@ impl World {
                 return Err("the own secret key left the list in this run".into());
             }
             self.g.secret_run = own;
-            if stored && (own || a == Act::DeleteAll) {
+            if stored && (own || matches!(a, Act::DeleteAll | Act::StartEmpty)) {
                 self.g.secret_dur = own;
             }
         }
