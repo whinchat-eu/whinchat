@@ -15,6 +15,8 @@ changes the release scripts.
 | Tarball and SBOM as a workflow artifact (nothing signed or published) | `.github/workflows/release-artifacts.yml` |
 | Do two release builds give the same binaries? | `scripts/repro-check.sh` |
 | Tests of the release scripts (throwaway repository, no network) | `tools/test-release-scripts.sh` |
+| Sections 4 and 5 end to end on a clean clone, with a throwaway key | `tools/release-dry-run.sh [REF]` |
+| Licences of every crate in the programs, after a `Cargo.lock` change | `scripts/third-party-crates.sh` (`--check`) |
 | Checksum into the `PKGBUILD` | `scripts/pkgbuild-checksum.sh` |
 | Replace the placeholder repository URL | `scripts/set-repository-url.sh URL` |
 
@@ -63,8 +65,9 @@ before `0.1.0`.
 4. `PKGBUILD`: `_tag=X`; then `(cd packaging/arch && makepkg --printsrcinfo > .SRCINFO)`.
    `pkgver` follows by itself (`${_tag//-/}`). The checksum is filled in after the upload
    (section 7).
-5. Flatpak: if `Cargo.lock` changed, `scripts/flatpak-cargo-sources.sh`. The manifest source
-   becomes the tag (section 7).
+5. Flatpak: if `Cargo.lock` changed, `scripts/flatpak-cargo-sources.sh` and
+   `scripts/third-party-crates.sh` (the crate licences both packages ship; CI's `release-ready`
+   job fails while either file is stale). The manifest source becomes the tag (section 7).
 6. Gates, all green: `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets --locked -- -D warnings`,
    `cargo test --workspace --locked`, `tools/check-gui-texts.sh`, `tools/run-gui-tests.sh`,
@@ -72,6 +75,9 @@ before `0.1.0`.
    `scripts/package-check.sh` for the two packages (about 30 minutes).
 7. `scripts/check-release-ready.sh --version X` until it is clean (`--release` for the last
    run). Commit ("Release X"), review the diff.
+8. `tools/release-dry-run.sh` on the release commit: it makes the artifacts of sections 4 and 5
+   on a clean clone, signs them with a throwaway key that it deletes again, and checks
+   signatures, sums and the tarball content. All checks must pass before the real signing.
 
 ## 3. Tag (owner only)
 
@@ -146,8 +152,17 @@ bytes differ. The causes, found by comparing the two files:
    found: which file, and a way to fix its time from outside (`QT_RCC_SOURCE_DATE_OVERRIDE` was
    tried and did not remove it).
 
+Second run, on the state before the first alpha (rustc 1.100.1, Arch, Qt 6.12, all six binaries,
+two directories `a` and `bbbb`): **five of six are bit-identical** (`whinchat-host`,
+`whinchat-decoder`, `whinchat-plugin-host`, `whinchat-cli`, `whinchat-media`); `whinchat` again has
+the same size and differs in about 120 000 bytes, and `readelf -d` shows the cause of point 1: the
+`DT_NEEDED` order of `libQt6WebEngineQuick` and `libQt6Gui` is swapped between the two builds. Both
+causes are outside this repository (a crate's `HashSet`, Qt's `rcc`); fixing only the first would
+still leave the second, so the GUI binary stays not reproducible for this release, and the packages
+build it from the tarball themselves.
+
 Known and fine: the build paths. With the remapping above no path of the build directory is
-left in any of the five binaries (the strings of the two builds differ in nothing else). Built
+left in any of the binaries (the strings of the two builds differ in nothing else). Built
 without remapping the binaries would differ in the paths, so a reproducible release needs the
 same flags; `scripts/repro-check.sh` shows them.
 

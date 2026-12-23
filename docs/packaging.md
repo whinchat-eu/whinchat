@@ -6,14 +6,15 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 
 | Task | Script |
 | --- | --- |
-| Crate sources for the Flatpak after a `Cargo.lock` change | `scripts/flatpak-cargo-sources.sh` |
+| Crate sources for the Flatpak after a `Cargo.lock` change (`--check`: offline, a second) | `scripts/flatpak-cargo-sources.sh` |
+| Licences of every crate in the programs after a `Cargo.lock` change (`--check`) | `scripts/third-party-crates.sh` |
 | Build the Flatpak (optionally `--install` for the user) | `scripts/flatpak-build.sh` |
 | Arch package with a local tarball, `tar -tf`, namcap | `scripts/pkgbuild-build.sh` |
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
 | Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
-| Flathub's linter on manifest and metainfo, `appstreamcli`, `desktop-file-validate` | `scripts/flatpak-lint.sh` |
+| Flathub's linter on manifest and metainfo, `appstreamcli`, `desktop-file-validate` (offline unless `--net`) | `scripts/flatpak-lint.sh` |
 | Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
-| Flatpak build plus smoke tests on GitHub (tag, weekly, on demand) | workflow `flatpak.yml` (not run on GitHub yet) |
+| Flatpak build plus smoke tests on GitHub (tag, weekly, on demand, `Cargo.lock` or Flatpak files changed) | workflow `flatpak.yml` |
 | Release tarball, checksums, signatures; readiness check | see `docs/releasing.md` |
 
 ## Flatpak (`packaging/flatpak`)
@@ -113,6 +114,26 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
   `package()` installs `whinchat-media` next to `whinchat` (`default_exe()` looks there). Calls add no
   dependency: `qt6-multimedia` was already one; PipeWire is not linked yet (the screen capture agent may
   add `libpipewire` as a dependency later).
+
+- `check()` runs `cargo test --release --workspace` with every XDG folder (config, data, cache,
+  state, runtime) in `$srcdir`, a dead session bus and no keyring: a test build refuses to run
+  when one of them points at a real profile. Tests that need the developer switch of the sandbox
+  (`WHINCHAT_SANDBOX=off`), which a release build does not read, say `SKIPPED` there; the CI job
+  `release-tests` runs the sandbox, decoder and host tests in the same profile.
+
+## Licences in the packages
+
+Both packages install, in their licence folder (`/usr/share/licenses/whinchat/`,
+`/app/share/licenses/eu.whinchat.Whinchat/`):
+
+- `LICENSE`: GPL-3.0-or-later, the program.
+- `THIRD-PARTY-LICENSES.md`: code taken over (OST), the built-in libdbus, fonts, icons, the
+  libraries that are not bundled.
+- `THIRD-PARTY-CRATES.txt`: every crate from crates.io built into the programs, with its licence
+  and the licence texts it ships (generated, `scripts/third-party-crates.sh`).
+- `BRANDING-LICENSE`: CC BY-SA 4.0 of the icon and the logo (`assets/branding/LICENSE`).
+
+`scripts/package-check.sh` fails when one of them is missing.
 
 ## TDLib for the Telegram backend (not part of any package)
 
@@ -233,6 +254,54 @@ Same machine (CachyOS, Plasma, kernel 7.x, Landlock ABI 11), 4 build jobs, state
   Fedora builds of the new C++ (`call_devices.cpp`): no new system package is needed and the Qt
   classes used exist since Qt 6.2, but the distribution matrix has not run on this state.
 
+### Verified (fourth pass: from the source tarball, in clean containers)
+
+State before the first alpha. The tarball was made by `scripts/make-release-artifacts.sh --ref`
+(content checked against the committed tree); both packages were built from it, not from a
+checkout, each in a fresh container (podman, rootless), installed, started and removed there. Nothing
+was installed on the build machine. An older build (the state before this pass) was installed first
+and then updated to the new one. Every start used scratch XDG folders, no session bus, no keyring,
+`QT_QPA_PLATFORM=offscreen` and `--demo`, in a container without a network (`--network none`).
+
+- **Flatpak**, in a Fedora container with `flatpak-builder` 1.4.12 from the distribution and the
+  runtimes from Flathub (KDE 6.11, BaseApp 6.11, rust-stable 25.08), the manifest's directory source
+  pointed at the unpacked tarball, offline from its `cargo-sources.json`: 14 to 16 minutes per build
+  with 3 jobs. `flatpak-builder-lint builddir` and `repo` find only `appstream-missing-screenshots`
+  and `appstream-screenshots-not-mirrored-in-ostree` (the screenshots wait for the project site).
+  Both builds exported to local repositories; the old one installed from its repository and started
+  (picture looked at), then `flatpak update` to the new commit. Then `scripts/package-check.sh
+  --flatpak-only --no-build` on the installed new build: permissions unchanged (`devices=dri`, no
+  filesystem, no bus socket), all five programs and the four licence files (`LICENSE`,
+  `THIRD-PARTY-LICENSES.md`, `THIRD-PARTY-CRATES.txt`, `BRANDING-LICENSE`) present, the `--demo`
+  picture correct (looked at), `whinchat-host` of all five backends reports `landlock abi 11, files
+  on, ... scope on, seccomp Kill, hardened on`, decoder, media program (Ready, 20 bytes) and plugin
+  host end cleanly under their sandbox, no `str0m` in `whinchat`, Qt Multimedia and its plugins in
+  the runtime; then uninstalled. Its manifest lint failed only because the checks ran from a
+  read-only mount whose `.git` pointed outside the container (the lint ran clean on the host).
+- **Arch**, in a fresh `archlinux` container (rust 1.100.1, Qt 6.12.1), `makepkg` as a normal user
+  with the real checksum of the tarball, **with `check()`**: build 23 minutes with 3 jobs, then
+  `cargo test --release --workspace`: 81 test binaries, 4029 passed, 0 failed, 75 ignored. Package
+  56 MB, 154 MiB installed; the file list has the seven programs, the desktop file, the metainfo,
+  the icons and the four licence files. `namcap`: no error; warnings only for the missing
+  Maintainer line, the embedded QML module, `ld-linux` "unused", implicitly satisfied `glibc`,
+  `libgcc`, `libstdc++`, `hicolor-icon-theme`, and "may not be needed" for `qt6-svg`, `dbus`,
+  `gnome-keyring` (run-time dependencies namcap cannot see). In a second container without a
+  network (runtime packages preinstalled): the old package (`pkgrel` 1) installed and started, then
+  `pacman -U` of the new one (`pkgrel` 2): `pacman -Qkk` finds no altered file, `ldd` no missing
+  library, the `--demo` picture is correct (looked at), a 10-second `--demo` run ends only by the
+  timeout, `whinchat-host` of all five backends reports the same sandbox line as above, decoder,
+  media program (Ready, 20 bytes) and plugin host end with status 0; libdbus is in `whinchat` and
+  `whinchat-cli`, not in `whinchat-host`. `pacman -R` leaves no file behind. The demo writes no
+  profile, so this checks the package update, not a profile migration.
+- **Distribution matrix** (`scripts/ci-distro.sh container IMAGE all`, from the exported tree):
+  Ubuntu 24.04 4030 tests passed (QML tests skipped by design, Qt 6.4), Fedora 4030 passed and 866
+  QML tests passed; Debian 13 first failed one test whose fake decoder did not read its input (fixed,
+  see the test `a_decoder_that_lies_about_a_voice_is_not_believed`), then 4030 passed and 866 QML
+  tests passed (Qt 6.8.2). The only skips everywhere: the sample plugin (needs the wasm32 target)
+  and two tests that cannot run as root.
+- **Reproducible build** (`scripts/repro-check.sh`, two directories): five of six binaries identical,
+  `whinchat` not, for the known reason (`docs/releasing.md`, "Reproducible builds").
+
 ### Findings that need a fix outside the packaging
 
 These were found while packaging; they are not changed by the packaging commits.
@@ -279,11 +348,12 @@ These were found while packaging; they are not changed by the packaging commits.
   in the Flatpak manifest, Flathub submission. The repository URL is a placeholder in two
   files (`_repo` in the PKGBUILD, the bug tracker in the metainfo); replace it with
   `scripts/set-repository-url.sh https://.../whinchat`.
-- `namcap` is not installed on the build machine; run it where available.
+- `namcap` is not installed on the build machine; it runs in the Arch container of the
+  fourth pass.
 - Notifications through the portal and the launcher badge could not be tried end to end.
-- No `.deb`/`.rpm`, no AppImage. CI has no job that builds the packages (30 minutes, 25 GB);
-  it lints the Flatpak files and builds and tests the workspace on Ubuntu, Debian and
-  Fedora (`docs/ci.md`).
+- No `.deb`/`.rpm`, no AppImage. CI builds the Flatpak (`flatpak.yml`, not on every push) but not
+  the Arch package; it lints the Flatpak files and builds and tests the workspace on Ubuntu, Debian
+  and Fedora (`docs/ci.md`).
 
 ## Rebuild recipe (about 30 minutes)
 
@@ -296,5 +366,6 @@ scripts/package-check.sh --flatpak-only
 scripts/package-check.sh --arch-only             # with check(): all workspace tests, +10 minutes
 ```
 
-If the script says the crate sources were stale, commit the regenerated
-`packaging/flatpak/cargo-sources.json` and run it again. Delete `$WHINCHAT_PKG_WORK` after.
+If the script says the crate sources or the crate licences are stale, run
+`scripts/flatpak-cargo-sources.sh` and `scripts/third-party-crates.sh`, commit the two files and run
+it again. Delete `$WHINCHAT_PKG_WORK` after.
