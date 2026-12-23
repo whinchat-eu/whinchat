@@ -1894,7 +1894,7 @@ async fn the_fault_table_holds_for_reading_a_room() {
     proxy.clear();
     eprintln!(
         "matrix send under 502: {:?}, {} tries",
-        r.as_ref().map_err(|e| e.kind()),
+        r.as_ref().map_err(whinchat_protocol::Error::kind),
         proxy.hits(pattern) - before
     );
     // The refused token last: the session may be over after it.
