@@ -11,13 +11,15 @@ A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
 place. Microsoft Teams, Nextcloud Talk (on a server you run yourself), Matrix (on
-any homeserver) and Mattermost (on a server you run yourself) are supported. The protocol layer is kept separate from the interface so that
+any homeserver) and Mattermost (on a server you run yourself) are supported, Telegram
+experimentally (through a TDLib you install yourself). The protocol layer is kept separate from the interface so that
 further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
-endorsed by, or supported by Microsoft or any other service provider
-it connects to. All product names and trademarks belong to their
-respective owners.
+endorsed by, or supported by Microsoft, Nextcloud, the Matrix.org Foundation,
+Mattermost, Telegram or any other service provider it connects to. Microsoft Teams,
+Nextcloud Talk, Matrix, Mattermost, Telegram and all other product names and
+trademarks belong to their respective owners.
 
 ## Status
 
@@ -35,7 +37,7 @@ What exists today:
   server address before sign-in.
 - `whinchat-backend-matrix`: the Matrix backend (backend id `matrix`) on
   matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
-  delete, reactions, replies and mentions, attachments, typing, read receipts,
+  delete, reactions, replies and mentions, attachments, read receipts,
   presence, end-to-end encrypted rooms with emoji verification of devices and
   people, an opt-in key backup with a recovery key, single sign-on in the browser
   (a loopback address on this computer, no real identity provider is contacted by the
@@ -48,7 +50,7 @@ What exists today:
   official REST API v4 and its WebSocket only: sign-in with a password (and a code for
   two-step verification) or a personal access token, teams (as spaces), public and private
   channels, direct and group messages, threads, reactions, pins, edit and delete, files,
-  mentions, Markdown, unread counts and "mark read", mute, presence and typing. A lost
+  mentions, Markdown, unread counts and "mark read", mute and presence. A lost
   connection comes back with a resync (no post lost or shown twice), a rate limit (HTTP
   429) is waited out, a message is never sent twice. Single sign-on is not offered. See
   `docs/mattermost.md`.
@@ -76,7 +78,7 @@ What exists today:
   opens only after a click and a consent text). `docs/media.md`.
 - Conversations (`docs/conversations.md`): an "@ me" view of everything that mentions you across
   all accounts, and, shown only where the account's service offers them: pinned messages
-  (Matrix, Telegram), threads (Matrix) and polls (Matrix, Talk with the server feature
+  (Matrix, Mattermost, Telegram), threads (Matrix, Mattermost) and polls (Matrix, Talk with the server feature
   `talk-polls`, Telegram); the demo has all three, Teams none. The list has no fixed length:
   it loads more as you scroll, and the search can ask the services for conversations by name
   that are not loaded yet.
@@ -88,8 +90,8 @@ What exists today:
 - Small comforts (`docs/comfort.md`): recently used emoji, Up edits your last message, quote
   from the message menu, drafts that keep their quote, "Mark as unread" and "Mute…" for an
   hour, a day, a week or until you turn it on (kept on this computer; "Mute" is also sent to
-  Matrix, Telegram, Talk and Teams where they can hold it, "Mark as unread" to Matrix and
-  Telegram).
+  Matrix, Mattermost, Telegram, Talk and Teams where they can hold it, "Mark as unread" to Matrix,
+  Mattermost and Telegram).
 - Scheduled messages with files (kept encrypted, sent only while the program runs, never
   silently after a missed time) and local rules that mute, sort or route incoming messages
   (`docs/scheduling-rules.md`).
@@ -108,10 +110,13 @@ What exists today:
   notice, a call list with missed calls, a settings page for devices and "Hide my IP address", and
   ring rules that follow your notification rules. A call button appears only where the account can
   call and the media program is there; an incoming call rings with a tone made by the program (and
-  an outgoing one plays a ringback) on the chosen speaker, held back by the same rules. Everything is only
-  tested against mocks and fakes (the demo runs calls through a synthetic engine). Video is VP8,
-  encoded and decoded in pure Rust inside the sandboxed media program (`docs/video-codec.md`), and
-  is chosen when the call starts; it is not tested against a browser yet.
+  an outgoing one plays a ringback) on the chosen speaker, held back by the same rules. Calls are
+  tested against mocks, against local containers (Talk, a signaling server with Janus and coturn,
+  Synapse) and against the browser clients Element Web and the Talk web UI in those containers, all
+  on one machine with synthetic devices; never against a real server or over the internet (the demo
+  runs calls through a synthetic engine). Video is VP8, encoded and decoded in pure Rust inside the
+  sandboxed media program (`docs/video-codec.md`), and is chosen when the call starts: one to one on
+  Talk and Matrix, and in Talk group calls through a signaling server.
   See `docs/calls.md`, `docs/calls-architecture.md`, `docs/talk.md` and `docs/matrix.md`.
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
   it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
@@ -122,7 +127,8 @@ What exists today:
   picture goes out on the call's video track in place of the camera. See
   [docs/screen-sharing.md](docs/screen-sharing.md).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
-  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
+  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored; passkeys and security keys
+  have not been tried against the real service) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,
   German and French (machine translated) texts (Fluent), light and dark theme. `whinchat --demo` starts
   with synthetic data and no network. See the next section for accounts,
@@ -130,7 +136,7 @@ What exists today:
 
 ### Accounts, protection and privacy
 
-- **Several accounts at once.** Any number of accounts of both backends, for
+- **Several accounts at once.** Any number of accounts of any of the five services, for
   example two Teams accounts of different tenants next to a Nextcloud Talk
   account. Each account has its own name, colour and abbreviation, shown as a
   badge in the merged conversation list.
@@ -154,9 +160,11 @@ What exists today:
   connection without a post-quantum key exchange (off by default). The
   handshake is checked before any request data is sent, also through a proxy.
 - **Privacy settings.** Per account: read receipts, and
-  every optional feature of the data sheet (for example link previews, GIFs, external
-  images, presence). Globally: load external content only on click (on by
-  default), notifications without message text, and "delete all local data".
+  every optional feature of the data sheet (for example link previews, GIFs, presence).
+  Globally: load external content only on click (on by default), notifications without
+  message text, and "delete all local data". A picture address in a message stays a link:
+  Whinchat never loads a picture from it (pictures come from attachments, read in the
+  sandboxed decoder, and from link previews you ask for).
 - **Settings backup.** Export your settings (look, areas, account names and choices; never
   passwords, tokens or messages) to a file, plain or **encrypted with a passphrase** in the age
   format (`age -d` opens it), and import them with a preview, one switch per part, and an undo.
@@ -193,7 +201,8 @@ What exists today:
   [docs/enterprise.md](docs/enterprise.md).
 - **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
   tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an
-  optional passphrase unlocks. The cache can delete messages after 1 hour to 90 days. Links
+  optional passphrase unlocks. The cache can delete messages after 1 hour, 1 day, 7, 30 or 90
+  days or 1 year, or keep them for ever; an organisation can set a limit. Links
   lose their tracking parameters when opened or copied. See
   [docs/privacy-features.md](docs/privacy-features.md) for what each protects and what not.
 - **Link previews on click.** A link shows its host and a "Preview" button; only
@@ -210,14 +219,25 @@ What exists today:
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.
+- **A careful profile.** Only one Whinchat runs on a profile at a time (a second start ends
+  with a message on the terminal). A profile written by a newer version is not opened, so
+  this version never changes it. A settings file that cannot be read is moved aside
+  unchanged, never written over. See [docs/data-layout.md](docs/data-layout.md).
+- **Fail closed.** When the state of the Whinchat encryption (MLS) is lost or cannot be read,
+  its chats on Talk and Mattermost send nothing in plain text until you choose "Start
+  again". When the OpenPGP key list is missing although one was saved before, OpenPGP is
+  blocked (nothing is encrypted or signed) until you put the copy back or choose "Start with
+  an empty key list" (`docs/pgp.md`).
+- **Threat model.** What Whinchat protects against whom, and the known gaps:
+  [docs/threat-model.md](docs/threat-model.md) (short form in `SECURITY.md`).
 
 <p align="center">
   <img src="docs/screenshots/demo-light.png" alt="Whinchat with demo data, light theme" width="48%">
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits (the full list is in [docs/known-limitations.md](docs/known-limitations.md)): calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
-typing indicator, reactions or link previews, and its rooms are not
+Known limits (the full list is in [docs/known-limitations.md](docs/known-limitations.md)): calls are tested against mocks, local containers and browser clients on one machine, never against a real server or over the internet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+link previews, and its rooms are not
 end-to-end encrypted. Matrix has no link previews and only one-to-one calls. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport

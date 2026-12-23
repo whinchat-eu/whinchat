@@ -73,8 +73,9 @@ lists every host.
 
 - **Off until you switch it on:** the check for updates, crash reports, OpenPGP messages, local
   translation and summary, plugins.
-- **Careful by default:** images and GIFs from other servers load only when you click; a link
-  preview is fetched only when you press "Preview"; tracking parameters are cut from links.
+- **Careful by default:** a picture address in a message stays a link, and Whinchat never loads
+  the picture from it; a link preview is fetched only when you press "Preview"; tracking
+  parameters are cut from links.
 - **Panic lock:** Ctrl+Alt+L (you can change the key) covers the window and empties the views; the
   tray menu has "Lock now" too (`docs/privacy-features.md`). The microphone and the camera stop at
   once.
@@ -158,6 +159,10 @@ Messages in Whinchat say what happened and what to do next, and keep the technic
 | "Whinchat could not save its data" | The disk may be full or the data folder not writable; free space, then retry |
 | A call button is missing | The service does not offer calls, the account has them switched off, or the media program is missing |
 | A setting is greyed out | Your organisation fixes it (see above) |
+| Whinchat does not open | It may already run with this profile, or the profile was saved by a newer version (then this version leaves it alone). Start `whinchat` in a terminal to read the reason |
+| "A file of your profile could not be read" | The file was moved aside unchanged (its name ends in .unreadable) and the defaults are used. End Whinchat before you repair or rename it back |
+| "The stored key list is gone" (OpenPGP) | Put your copy of `pgp-keys.bin` back and restart Whinchat, or press **Start with an empty key list**. Until then nothing is encrypted or signed |
+| "The state of the Whinchat encryption could not be read" | Press **Start again** in the bar above the message field. Until then nothing is sent in plain text in that chat |
 
 **Help and support** (Settings) saves a **support bundle**: versions, system facts and redacted logs,
 without message text, names or tokens. Look at it before you send it. Not every message of the

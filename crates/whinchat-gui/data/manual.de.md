@@ -77,9 +77,9 @@ wird; das Datenblatt listet jeden Server.
 
 - **Aus, bis du es einschaltest:** die Suche nach Updates, Absturzberichte, OpenPGP-Nachrichten,
   lokale Übersetzung und Zusammenfassung, Plugins.
-- **Vorsichtig von Anfang an:** Bilder und GIFs von anderen Servern laden erst auf Klick; eine
-  Linkvorschau wird erst geholt, wenn du „Vorschau“ drückst; Tracking-Parameter werden aus Links
-  entfernt.
+- **Vorsichtig von Anfang an:** Eine Bildadresse in einer Nachricht bleibt ein Link, Whinchat lädt
+  das Bild daraus nie; eine Linkvorschau wird erst geholt, wenn du „Vorschau“ drückst;
+  Tracking-Parameter werden aus Links entfernt.
 - **Panik-Sperre:** Strg+Alt+L (die Taste kannst du ändern) deckt das Fenster ab und leert die
   Ansichten; das Menü im Infobereich hat auch „Jetzt sperren“. Mikrofon und Kamera gehen dabei
   sofort aus.
@@ -173,6 +173,10 @@ Nachrichtentext, du kannst sie also in einen Fehlerbericht kopieren.
 | „Whinchat konnte seine Daten nicht speichern“ | Die Platte ist vielleicht voll oder der Datenordner nicht beschreibbar; schaffe Platz und versuche es erneut |
 | Ein Anrufknopf fehlt | Der Dienst bietet keine Anrufe, das Konto hat sie ausgeschaltet, oder das Medienprogramm fehlt |
 | Eine Einstellung ist ausgegraut | Deine Organisation legt sie fest (siehe oben) |
+| Whinchat öffnet sich nicht | Vielleicht läuft Whinchat schon mit diesem Profil, oder das Profil stammt von einer neueren Version (dann lässt diese Version es unberührt). Starte `whinchat` in einem Terminal, dort steht der Grund |
+| „Eine Datei deines Profils ließ sich nicht lesen“ | Die Datei wurde unverändert beiseitegelegt (ihr Name endet auf .unreadable), es gelten die Standardwerte. Beende Whinchat, bevor du sie reparierst oder zurückbenennst |
+| „Die gespeicherte Schlüsselliste fehlt“ (OpenPGP) | Lege deine Kopie von `pgp-keys.bin` zurück und starte Whinchat neu, oder drücke **Mit leerer Schlüsselliste beginnen**. Bis dahin wird nichts verschlüsselt oder signiert |
+| „Der Zustand der Whinchat-Verschlüsselung konnte nicht gelesen werden“ | Drücke **Neu anfangen** in der Leiste über dem Eingabefeld. Bis dahin geht in diesem Chat nichts im Klartext hinaus |
 
 **Hilfe und Support** (Einstellungen) speichert ein **Support-Paket**: Versionen, Angaben zum
 System und bereinigte Protokolle, ohne Nachrichtentext, Namen oder Tokens. Sieh es dir an, bevor du

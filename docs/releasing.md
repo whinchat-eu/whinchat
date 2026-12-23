@@ -49,9 +49,12 @@ before `0.1.0`.
 1. Version: `version` under `[workspace.package]` in `Cargo.toml` (all crates inherit it),
    then `cargo update --workspace` and check that only the workspace crates changed in
    `Cargo.lock`.
-2. `CHANGELOG.md`: rename `## [Unreleased]` content into `## [X] - YYYY-MM-DD`, open a new
-   empty `## [Unreleased]` (`check-release-ready.sh` warns while `[Unreleased]` still has entries,
-   and fails with `--release`). Check `docs/known-limitations.md` against the release. Also refresh
+2. `CHANGELOG.md`: move the `## [Unreleased]` content into `## [X] - YYYY-MM-DD`, with each
+   heading once, and leave an empty `## [Unreleased]` (`check-release-ready.sh` warns while
+   `[Unreleased]` still has entries, and fails with `--release`). The literal `YYYY-MM-DD` may stay
+   as a visible placeholder until the release commit; then it becomes the day of the tag, the
+   same date as in the metainfo (the check refuses the placeholder and two different dates with
+   `--release`). Check `docs/known-limitations.md` against the release. Also refresh
    `crates/whinchat-gui/data/whatsnew.md` (the "What's new" of the in-app help; short lines, at
    most 24) and its German and French versions `whatsnew.de.md`, `whatsnew.fr.md` (the same lines
    in the same order), by hand. When `docs/manual.md` changed, bring `data/manual.de.md` and

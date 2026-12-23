@@ -61,6 +61,9 @@ Protected:
 - Links: tracking parameters are removed; a preview needs a click, and then only public `https`
   hosts are fetched, every address checked (`docs/link-previews.md`).
 - File names are cleaned before they touch the disk.
+- A picture address in a message is never loaded, and foreign text outside the message body
+  (reactions, pins, names) is shown as plain text, never as Qt rich text, so a message cannot
+  make the program contact a host without a click.
 - "Hide my IP address" makes calls relayed only (TURN).
 
 Not protected:
@@ -171,9 +174,12 @@ sheet.
   `m.fully_read` marker still go to your own homeserver, so the unread count follows you to your
   other devices. Other people are not told. Whether to send nothing at all is an open decision of
   the project.
-- **Matrix**, presence off: every sync asks the homeserver to keep you offline. Switching it off
-  sends no request of its own: the homeserver shows you offline once its own timeout for the last
-  sync that counted as online has passed.
+- **Matrix**, presence off: every sync from then on asks the homeserver to keep you offline.
+  Switching it off sends no request of its own, so the account stays "online" for others until
+  the homeserver times that presence out.
+- **Mattermost**, presence off: Whinchat neither asks nor sets the status, but the server probably
+  marks the account online on its own when the WebSocket is active (not verified).
+- **Telegram**, presence off: whether TDLib shows you online by itself is not verified.
 - Typing indicators are sent by no backend.
 
 ## Supply chain

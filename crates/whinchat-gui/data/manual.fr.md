@@ -77,7 +77,7 @@ de données liste chaque serveur.
 
 - **Éteint tant que tu ne l'actives pas :** la recherche de mises à jour, les rapports de plantage,
   les messages OpenPGP, la traduction et le résumé locaux, les plugins.
-- **Prudent par défaut :** les images et GIF d'autres serveurs ne se chargent qu'au clic ; l'aperçu
+- **Prudent par défaut :** une adresse d'image dans un message reste un lien, et Whinchat n'en charge jamais l'image ; l'aperçu
   d'un lien n'est chargé que si tu appuies sur « Aperçu » ; les paramètres de pistage sont retirés
   des liens.
 - **Verrou de panique :** Ctrl+Alt+L (tu peux changer la touche) couvre la fenêtre et vide les vues ;
@@ -174,6 +174,10 @@ copier dans un rapport de bogue.
 | « Whinchat n'a pas pu enregistrer ses données » | Le disque est peut-être plein ou le dossier de données non inscriptible ; libère de la place, puis réessaie |
 | Un bouton d'appel manque | Le service ne propose pas d'appels, le compte les a désactivés, ou le programme multimédia manque |
 | Un réglage est grisé | Ton organisation le fixe (voir plus haut) |
+| Whinchat ne s'ouvre pas | Whinchat tourne peut-être déjà avec ce profil, ou le profil vient d'une version plus récente (cette version n'y touche alors pas). Lance `whinchat` dans un terminal pour lire la raison |
+| « Un fichier de ton profil n'a pas pu être lu » | Le fichier a été mis de côté sans modification (son nom se termine par .unreadable) et les valeurs par défaut s'appliquent. Quitte Whinchat avant de le réparer ou de lui rendre son nom |
+| « La liste de clés enregistrée a disparu » (OpenPGP) | Remets ta copie de `pgp-keys.bin` et redémarre Whinchat, ou appuie sur **Commencer avec une liste de clés vide**. D'ici là, rien n'est chiffré ni signé |
+| « L'état du chiffrement Whinchat n'a pas pu être lu » | Appuie sur **Recommencer** dans la barre au-dessus du champ de saisie. D'ici là, rien ne part en clair dans cette conversation |
 
 **Aide et assistance** (Paramètres) enregistre un **paquet d'assistance** : versions, informations
 sur le système et journaux expurgés, sans texte de message, noms ni jetons. Regarde-le avant de
