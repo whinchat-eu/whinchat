@@ -22,11 +22,11 @@ finish-args:
   # the consent text of the app, see docs/media.md and docs/device-privacy.md). Through
   # PulseAudio (PipeWire answers it too). Qt Multimedia of the runtime talks to it.
   - --socket=pulseaudio
-  # Camera: no --device=all on purpose. Calls carry no video yet (the engine answers
-  # "unsupported"), so nothing needs /dev/video*. When video ships, the camera needs either
-  # --device=all (Qt Multimedia's default backend lists V4L2 devices; not verified without a
-  # camera) or a PipeWire camera path; decide then (docs/packaging.md). Screen sharing will use the
-  # ScreenCast portal (org.freedesktop.portal.Desktop), which is reachable without a permission.
+  # Camera: no --device=all on purpose (it would hand over every device node). Video calls
+  # exist, but Qt Multimedia opens the camera through V4L2 device nodes, not the camera portal,
+  # so in the Flatpak a video call goes on without our picture (docs/packaging.md). Screen
+  # sharing uses the ScreenCast portal (org.freedesktop.portal.Desktop), which is reachable
+  # without a permission.
   # Secret Service (keyring) for tokens. There is no portal for it that the keyring
   # crate uses, so the name is needed.
   - --talk-name=org.freedesktop.secrets
