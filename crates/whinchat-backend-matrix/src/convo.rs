@@ -204,10 +204,11 @@ impl Inner {
         root: &MessageId,
         msg: &OutgoingMessage,
     ) -> Result<()> {
-        let mut content = crate::ops::message_content(msg)?;
+        let room = room_of(client, conversation)?;
+        // The thread relation set below fits in the room left for the event's frame.
+        let mut content = crate::ops::message_content(msg, crate::ops::may_encrypt(&room))?;
         event_id(&root.0)?;
         content["m.relates_to"] = thread_relation(&root.0);
-        let room = room_of(client, conversation)?;
         room.send_raw("m.room.message", content)
             .await
             .map(|_| ())

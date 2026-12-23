@@ -44,6 +44,10 @@ use crate::secret::Secret;
 pub const MAX_ATTACHMENT: u64 = 50 * 1024 * 1024;
 /// The longest text of one message (the event limit is 64 KiB with its frame).
 const MAX_TEXT_BYTES: usize = 32 * 1024;
+/// The largest event a server takes: canonical JSON with its frame and signatures.
+const MAX_EVENT_BYTES: usize = 64 * 1024;
+/// Room for what the server puts around the content of an event: ids, hashes, signatures.
+const EVENT_FRAME_BYTES: usize = 4 * 1024;
 /// How long a first call waits for the running event stream's first sync.
 const SYNC_WAIT: Duration = Duration::from_secs(60);
 /// The most rooms looked at for the list of conversations.
@@ -410,8 +414,8 @@ impl Inner {
         conversation: &ConversationId,
         msg: &OutgoingMessage,
     ) -> Result<()> {
-        let content = message_content(msg)?;
         let room = room_of(client, conversation)?;
+        let content = message_content(msg, may_encrypt(&room))?;
         self.send_content(&room, content).await
     }
 
@@ -451,10 +455,8 @@ impl Inner {
                 "Only text messages can be edited",
             ));
         }
-        let ids = mention_ids(edit)?;
-        let html = crate::rich::formatted_body(edit)?;
-        self.send_content(&room, edit_content(&message.0, text, &ids, html.as_deref()))
-            .await
+        let content = edit_event(&message.0, edit, may_encrypt(&room))?;
+        self.send_content(&room, content).await
     }
 
     pub async fn delete_message(
@@ -1107,9 +1109,9 @@ impl Inner {
     }
 }
 
-/// The content of a text message: the text, the quote and the mentions. Checks the size and
-/// that something is there.
-pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
+/// The content of a text message: the text, the quote and the mentions. Checks that something
+/// is there and the size of the text and of the event (`encrypted`: the room encrypts it).
+pub(crate) fn message_content(msg: &OutgoingMessage, encrypted: bool) -> Result<Value> {
     if msg.text.trim().is_empty() {
         return Err(invalid("The message is empty"));
     }
@@ -1126,7 +1128,37 @@ pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
         content["m.mentions"] = json!({ "user_ids": ids });
     }
     crate::rich::apply(&mut content, msg)?;
+    fits_event(&content, encrypted)?;
     Ok(content)
+}
+
+/// The content of an edit of `target`, checked against the event limit like a new message.
+fn edit_event(target: &str, edit: &OutgoingMessage, encrypted: bool) -> Result<Value> {
+    let ids = mention_ids(edit)?;
+    let html = crate::rich::formatted_body(edit)?;
+    let content = edit_content(target, &edit.text, &ids, html.as_deref());
+    fits_event(&content, encrypted)?;
+    Ok(content)
+}
+
+/// Refuses a content whose event would be larger than the server takes: a text within
+/// `MAX_TEXT_BYTES` can still outgrow it once escaped, formatted or, in an edit, written twice.
+/// Encryption sends the content as base64, a third larger.
+fn fits_event(content: &Value, encrypted: bool) -> Result<()> {
+    let mut len = content.to_string().len();
+    if encrypted {
+        len = len.div_ceil(3) * 4;
+    }
+    if len + EVENT_FRAME_BYTES > MAX_EVENT_BYTES {
+        return Err(invalid("The message is too long"));
+    }
+    Ok(())
+}
+
+/// Whether a room's events may go out encrypted: an unknown state counts, as the SDK then asks
+/// the server before it sends.
+pub(crate) fn may_encrypt(room: &Room) -> bool {
+    !matches!(room.encryption_state(), EncryptionState::NotEncrypted)
 }
 
 /// Whether the event is a text one: a poll or a file (a voice note too) is not edited.
@@ -1279,6 +1311,32 @@ mod tests {
         ] {
             assert_eq!(mention_ids(&m).unwrap_err().kind(), ErrorKind::InvalidInput);
         }
+    }
+
+    #[test]
+    fn a_text_whose_event_outgrows_the_limit_is_refused_as_too_long() {
+        const TOO_LONG: &str = "The message is too long";
+        let long = msg(&"x".repeat(MAX_TEXT_BYTES), vec![]);
+        // An edit carries the text twice.
+        assert_eq!(
+            edit_event("$1", &long, false).unwrap_err().message(),
+            TOO_LONG
+        );
+        // Escaping doubles every quote.
+        let quotes = msg(&"\"".repeat(MAX_TEXT_BYTES), vec![]);
+        assert_eq!(
+            message_content(&quotes, false).unwrap_err().message(),
+            TOO_LONG
+        );
+        // A long plain text still goes out, in an encrypted room too.
+        assert!(message_content(&long, true).is_ok());
+        // Encryption makes the event a third larger.
+        let edit = msg(&"x".repeat(24 * 1024), vec![]);
+        assert!(edit_event("$1", &edit, false).is_ok());
+        assert_eq!(
+            edit_event("$1", &edit, true).unwrap_err().message(),
+            TOO_LONG
+        );
     }
 }
 
