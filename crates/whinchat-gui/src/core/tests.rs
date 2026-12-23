@@ -54,6 +54,8 @@ mod policy;
 mod privlock;
 mod process;
 mod quick;
+mod removal;
+mod restore;
 mod ringtone;
 mod rules;
 mod sched;
