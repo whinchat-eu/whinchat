@@ -108,10 +108,16 @@ created but never signed in.
   in `<folder>` itself, which also holds `profiles/` with every other account and the
   folders of the other backends. Landlock rules add up and cannot leave a subfolder
   out, so this host does **not** get `<folder>`: it gets each entry that exists in it
-  at start, except `profiles`, `talk`, `matrix`, `telegram`, the interface's own
+  at start, except `profiles`, `talk`, `matrix`, `telegram`, `teamserver`, the interface's own
   entries (`cache`, `drafts.bin`, `scheduled.bin`, `scheduled`, `rules.json`, `plugins`, `plugin-state`, `gui.json`,
-  `gui-accounts.json`, `traffic.jsonl`, `settings-backup.json`, `update-state.json`)
-  and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
+  `gui-accounts.json`, `traffic.jsonl`, `settings-backup.json`, `update-state.json`,
+  `devices.json`, `mentions-seen.json`, `mls-state.bin` and the others of the list
+  `NOT_THE_FIRST_ACCOUNTS` in `profile.rs`; the test `core::tests::sandboxlist` of
+  `whinchat-gui` checks that list against every file name the interface's code uses), every
+  half-written file (`*.tmp`: Landlock ties a rule to the file, and the interface's rename
+  would make it the real one), what Qt writes there by itself (every entry whose name starts
+  with `qt` or `qml`, such as `qmlcache`, the compiled code the interface loads at its next
+  start) and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
   folders the supervisor adds with `--allow-rw <path>`
   (`ProcessBackendFactory::with_allowed_rw`). It cannot read or write
   `profiles/<other>/` or any folder of another backend (test
@@ -150,7 +156,10 @@ enforced where it always was: inside the process, in the connector layer of the
 guard, which refuses a host that is not on the sheet before a socket is made.
 What the sandbox adds is the floor under it: a compromised host that bypasses
 the guard can still reach any host on port 443 and the other ports above, but not
-SSH, SMTP, databases, or a service on a loopback port it picked itself.
+SSH, SMTP, databases, or a service on a loopback port it picked itself. One exception: the
+port of the stored server of a Talk, Matrix or Mattermost profile is read from the
+profile's own file, which the host writes; a compromised host can store a port there and
+gets it after its next start.
 
 **Not done: an own network namespace for the host.** A stricter mode (the child
 in `CLONE_NEWUSER|CLONE_NEWNET`, with sockets passed in from the supervisor) was
