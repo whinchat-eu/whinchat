@@ -250,6 +250,13 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .cloned()
         .collect();
     doomed.extend(paths.extra.iter().cloned());
+    // The copies of a store or settings file that did not read.
+    doomed.extend(
+        [&paths.settings, &paths.store]
+            .into_iter()
+            .flatten()
+            .flat_map(|p| super::profilecheck::asides_of(p)),
+    );
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(
         paths
@@ -2599,6 +2606,17 @@ impl Core {
         let settings_path = config.paths.settings.clone();
         let paths = config.paths;
         let convo = convo::Convo::new(&paths.drafts);
+        // A store or settings file that does not read is moved aside first: the defaults used
+        // instead must never be written over it.
+        let set_aside = [
+            paths.store.as_deref().map(|p| (p, super::store::MAX_FILE)),
+            paths.settings.as_deref().map(|p| (p, settings::MAX_FILE)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|(p, max)| super::profilecheck::set_aside_unreadable(p, *max))
+        .count()
+            > 0;
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -2609,9 +2627,10 @@ impl Core {
             || Settings::defaults(lang_env.as_deref()),
             |p| Settings::load(p, lang_env.as_deref()),
         );
-        // A profile that has an account is not new, whatever its settings say: no first-start
-        // wizard for it (the flag is kept, so the wizard never comes later).
-        if !saved.ui.first_start_done && !stored.accounts.is_empty() {
+        // A profile that has an account (or a file that had to be moved aside) is not new,
+        // whatever its settings say: no first-start wizard for it (the flag is kept, so the
+        // wizard never comes later).
+        if !saved.ui.first_start_done && (!stored.accounts.is_empty() || set_aside) {
             saved.ui.first_start_done = true;
             if let Some(p) = settings_path.as_deref() {
                 let _ = saved.save(p);
@@ -2662,6 +2681,9 @@ impl Core {
             accent: &accent,
             traffic: log,
         });
+        if set_aside {
+            state.set_error_key("error-profile-aside");
+        }
         let stored_update = paths
             .update_state
             .as_deref()

@@ -95,6 +95,17 @@ Item {
             Pgp.view = Object.assign({}, Pgp.view, { enabled: true, locked: true })
             compare(page.locked, true)
         }
+        function test_a_lost_key_list_warns_and_offers_an_empty_start() {
+            Pgp.view = Object.assign({}, Pgp.view, { status: "missing" })
+            const button = findChild(page, "startEmptyButton")
+            verify(App.tr("pgp-status-missing") !== "pgp-status-missing")
+            compare(button.visible, true)
+            mouseClick(button)
+            compare(Pgp.calls[Pgp.calls.length - 1].name, "startEmptyList")
+            compare(button.visible, false)
+            Pgp.view = Object.assign({}, Pgp.view, { status: "unreadable" })
+            compare(button.visible, false)
+        }
         function test_notice_text_uses_the_translation() {
             compare(page.noticeText({ kind: "imported", count: 2, detail: "" }), App.trArgs("pgp-notice-imported", JSON.stringify({ count: 2, email: "" })))
             verify(page.noticeText({ kind: "key-change", count: 1, detail: "bob@example.invalid" }).indexOf("bob@example.invalid") >= 0)

@@ -380,42 +380,254 @@ fn with_stop(fx: &Fx, backend: &str, at: usize, crash: bool) -> Result<(), Layou
     ensure_with(&fx.bases, backend, &mut Inject::at(at, crash))
 }
 
+/// Dies at every step in turn (`die` runs the move of a fresh old layout and says
+/// whether it ended before the step), then checks that the next start finishes it.
+fn every_death_is_resumed(odd: bool, backend: &str, die: &dyn Fn(&Fx, usize) -> bool) -> usize {
+    let golden = old_layout(odd);
+    ensure(&golden.bases, backend).unwrap();
+    let want = snapshot(&golden);
+    let mut at = 0;
+    loop {
+        let fx = old_layout(odd);
+        if !die(&fx, at) {
+            return at;
+        }
+        // The next start: no injection.
+        ensure(&fx.bases, backend).unwrap_or_else(|e| panic!("{backend} step {at}: {e}"));
+        assert_eq!(snapshot(&fx), want, "{backend} after a death at step {at}");
+        // One copy per side, no half copy, no second try's copy.
+        let copies = backup_folders(&fx.bases);
+        assert!(
+            copies.iter().all(|p| {
+                let n = p.file_name().unwrap().to_str().unwrap();
+                n.ends_with(".pre-migration-1")
+            }),
+            "{backend} step {at}: {copies:?}"
+        );
+        assert!(
+            !primary_dir(&fx.bases, backend)
+                .unwrap()
+                .join(JOURNAL)
+                .exists()
+        );
+        at += 1;
+        assert!(at < 200, "the steps never end");
+    }
+}
+
 #[test]
 fn a_death_at_every_step_is_resumed_at_the_next_start() {
     for odd in [false, true] {
         for backend in MIGRATED_BACKENDS {
-            let golden = old_layout(odd);
-            ensure(&golden.bases, backend).unwrap();
-            let want = snapshot(&golden);
-            let mut at = 0;
-            loop {
-                let fx = old_layout(odd);
-                if with_stop(&fx, backend, at, true).is_ok() {
-                    break;
-                }
-                // The next start: no injection.
-                ensure(&fx.bases, backend).unwrap_or_else(|e| panic!("{backend} step {at}: {e}"));
-                assert_eq!(snapshot(&fx), want, "{backend} after a death at step {at}");
-                // One copy per side, no half copy, no second try's copy.
-                let copies = backup_folders(&fx.bases);
-                assert!(
-                    copies.iter().all(|p| {
-                        let n = p.file_name().unwrap().to_str().unwrap();
-                        n.ends_with(".pre-migration-1")
-                    }),
-                    "{backend} step {at}: {copies:?}"
-                );
-                assert!(
-                    !primary_dir(&fx.bases, backend)
-                        .unwrap()
-                        .join(JOURNAL)
-                        .exists()
-                );
-                at += 1;
-                assert!(at < 200, "the steps never end");
-            }
+            let at = every_death_is_resumed(odd, backend, &|fx, at| {
+                with_stop(fx, backend, at, true).is_err()
+            });
             assert!(at > 5, "{backend}: steps were counted ({at})");
         }
+    }
+}
+
+/// Set for a child process of the tests below: what it does instead of a test.
+const CHILD: &str = "WHINCHAT_LAYOUT_TEST_CHILD";
+
+/// This test binary again, running only `test` with `task` in [`CHILD`].
+fn child(test: &str, task: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(CHILD, task)
+        .stdout(std::process::Stdio::null());
+    c
+}
+
+fn child_task() -> Option<String> {
+    std::env::var(CHILD).ok()
+}
+
+/// In a child: `<config>\n<data>\n<backend>\n<step>` moves the folders and kills its
+/// own process at that step (`none`: no kill).
+#[test]
+fn child_moves_until_killed() {
+    let Some(task) = child_task() else { return };
+    let parts: Vec<&str> = task.split('\n').collect();
+    let bases = Bases {
+        config: PathBuf::from(parts[0]),
+        data: PathBuf::from(parts[1]),
+        others: Vec::new(),
+    };
+    let mut inject = match parts[3].parse() {
+        Ok(at) => Inject::kill_at(at),
+        Err(_) => Inject::none(),
+    };
+    ensure_with(&bases, parts[2], &mut inject).unwrap();
+}
+
+fn move_task(fx: &Fx, backend: &str, at: &str) -> String {
+    format!(
+        "{}\n{}\n{backend}\n{at}",
+        fx.bases.config.display(),
+        fx.bases.data.display()
+    )
+}
+
+#[test]
+fn a_process_killed_at_every_step_is_resumed_at_the_next_start() {
+    use std::os::unix::process::ExitStatusExt as _;
+    for backend in MIGRATED_BACKENDS {
+        let at = every_death_is_resumed(true, backend, &|fx, at| {
+            let status = child(
+                "layout::tests::child_moves_until_killed",
+                &move_task(fx, backend, &at.to_string()),
+            )
+            .status()
+            .unwrap();
+            if status.signal() == Some(libc::SIGKILL) {
+                true
+            } else {
+                assert!(status.success(), "{backend} step {at}: {status}");
+                false
+            }
+        });
+        assert!(at > 5, "{backend}: steps were counted ({at})");
+    }
+}
+
+#[test]
+fn processes_that_start_at_once_move_once() {
+    let fx = old_layout(true);
+    let want = {
+        let g = old_layout(true);
+        ensure_all_ok(&g);
+        snapshot(&g)
+    };
+    let children: Vec<_> = (0..4)
+        .flat_map(|_| MIGRATED_BACKENDS)
+        .map(|b| {
+            child(
+                "layout::tests::child_moves_until_killed",
+                &move_task(&fx, b, "none"),
+            )
+            .spawn()
+            .unwrap()
+        })
+        .collect();
+    for mut c in children {
+        assert!(c.wait().unwrap().success());
+    }
+    assert_eq!(snapshot(&fx), want);
+    let copies = backup_folders(&fx.bases);
+    assert_eq!(copies.len(), 4, "one copy per backend and side: {copies:?}");
+}
+
+#[test]
+fn a_copy_that_does_not_fit_is_not_begun_and_nothing_changes() {
+    for backend in MIGRATED_BACKENDS {
+        let fx = old_layout(true);
+        let before = snapshot(&fx);
+        let e = ensure_with(&fx.bases, backend, &mut Inject::free_space(4096)).unwrap_err();
+        assert!(e.rolled_back, "{e}");
+        assert!(e.to_string().contains("not enough free space"), "{e}");
+        assert!(e.to_string().contains("Nothing was changed"), "{e}");
+        assert_eq!(snapshot(&fx), before);
+        assert!(backup_folders(&fx.bases).is_empty());
+        let primary = primary_dir(&fx.bases, backend).unwrap();
+        assert!(!primary.join(JOURNAL).exists() && !primary.join(MARKER).exists());
+        // With room, the next start moves.
+        ensure(&fx.bases, backend).unwrap();
+        assert!(primary.join(MARKER).is_file());
+    }
+}
+
+/// In a child inside a small file system of its own (`TMPDIR`): the copy runs out of
+/// room half way (no inode left; the bytes would fit, so the check before lets it begin).
+#[test]
+fn child_fills_the_disk() {
+    let Some(task) = child_task() else { return };
+    assert_eq!(task, "full");
+    let fx = old_layout(true);
+    let before = snapshot(&fx);
+    // Fill every inode that is left, then free a few: the copy begins and cannot end.
+    let fill = fx.root.join("fill");
+    fs::create_dir(&fill).unwrap();
+    let mut n = 0;
+    while fs::write(fill.join(n.to_string()), "").is_ok() {
+        n += 1;
+        assert!(n < 100_000, "the file system does not fill");
+    }
+    for i in 0..4 {
+        fs::remove_file(fill.join((n - 1 - i).to_string())).unwrap();
+    }
+    for backend in MIGRATED_BACKENDS {
+        let e = ensure(&fx.bases, backend).unwrap_err();
+        assert!(e.rolled_back, "{backend}: {e}");
+        assert_eq!(
+            snapshot(&fx),
+            before,
+            "{backend}: {}",
+            diff(&snapshot(&fx), &before)
+        );
+        assert!(backup_folders(&fx.bases).is_empty(), "{backend}");
+    }
+    // Room again: the next run of the program moves everything.
+    fs::remove_dir_all(&fill).unwrap();
+    let mut fresh = Inject::at(usize::MAX, false);
+    for backend in MIGRATED_BACKENDS {
+        ensure_with(&fx.bases, backend, &mut fresh).unwrap_or_else(|e| panic!("{backend}: {e}"));
+    }
+}
+
+#[test]
+fn a_disk_that_fills_up_during_the_copy_leaves_the_old_layout_whole() {
+    // A file system of its own needs a user and mount namespace (no root).
+    let mnt = std::env::temp_dir().join(format!("whinchat-layout-full-{}", std::process::id()));
+    fs::create_dir_all(&mnt).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let out = std::process::Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg(r#"mount -t tmpfs -o size=8m,nr_inodes=400 tmpfs "$0" || exit 77; TMPDIR="$0" exec "$@""#)
+        .arg(&mnt)
+        .arg(&exe)
+        .args([
+            "--exact",
+            "layout::tests::child_fills_the_disk",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "full")
+        .output();
+    let _ = fs::remove_dir(&mnt);
+    let out = match out {
+        Ok(o)
+            if o.status.code() != Some(77)
+                && !String::from_utf8_lossy(&o.stderr).contains("unshare:") =>
+        {
+            o
+        }
+        _ => {
+            eprintln!("SKIPPED: no user namespace for a file system of the test's own");
+            return;
+        }
+    };
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+}
+
+#[test]
+fn a_layout_of_a_newer_version_is_left_alone() {
+    for backend in MIGRATED_BACKENDS {
+        let fx = old_layout(false);
+        let primary = primary_dir(&fx.bases, backend).unwrap();
+        put(&primary.join(".layout-3"), "whinchat layout 3\n", 0o600);
+        let before = snapshot(&fx);
+        let e = ensure(&fx.bases, backend).unwrap_err();
+        assert!(e.to_string().contains("newer version"), "{e}");
+        assert_eq!(snapshot(&fx), before);
+        assert!(backup_folders(&fx.bases).is_empty());
+        assert!(!primary.join(MARKER).exists());
     }
 }
 

@@ -615,6 +615,72 @@ fn the_keyring_is_not_asked_before_anything_is_stored_and_a_stored_file_is_never
 }
 
 #[test]
+fn a_lost_key_list_is_not_taken_for_an_empty_one_until_the_person_says_so() {
+    use crate::core::pgp::Plan;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let alice = generate("alice@example.invalid", None);
+    let bob = generate("bob@example.invalid", None);
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+        r.pgp
+            .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+        assert_eq!(r.view("")["status"], "stored");
+    }
+    let saved = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    // The keyring knows a write: the list is missing, not new.
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "missing");
+    // Nothing is written over the loss, and OpenPGP sends nothing ...
+    r.pgp.set_enabled(true);
+    r.pgp
+        .import_bytes(&public_armor(&bob), ImportKind::Public, Source::File);
+    let bob_fp = fingerprint_of(&r, "contacts");
+    assert!(!path.exists());
+    assert_eq!(r.view("")["status"], "missing");
+    assert_eq!(
+        encrypt(&r, "a|c", &bob_fp, PLAIN),
+        Err(SendError::Unavailable)
+    );
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse);
+    // ... while a conversation without it still sends.
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    drop(r);
+    // The copy put back is read as before.
+    std::fs::write(&path, &saved).unwrap();
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "stored");
+    assert_eq!(r.view("")["own"].as_array().unwrap().len(), 1);
+    drop(r);
+    // Without a copy, the person starts with an empty list: it is written and used.
+    std::fs::remove_file(&path).unwrap();
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "missing");
+    r.pgp.start_empty_list();
+    assert_eq!(r.view("")["status"], "stored");
+    assert!(path.exists());
+    r.pgp.set_enabled(true);
+    r.pgp
+        .import_bytes(&public_armor(&bob), ImportKind::Public, Source::File);
+    r.pgp
+        .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Plain);
+    assert!(encrypt(&r, "a|c", &bob_fp, PLAIN).is_ok());
+    drop(r);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "stored");
+    // A profile that never had a list still starts without a warning.
+    let fresh = rig_with(
+        Some(dir.path().join("other.bin")),
+        Some(Arc::new(MemoryKeyStore::default())),
+    );
+    assert_eq!(fresh.view("")["status"], "stored");
+}
+
+#[test]
 fn deleting_everything_removes_the_file_and_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pgp-keys.bin");

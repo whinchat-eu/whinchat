@@ -103,37 +103,6 @@ fn microsoft_tld(host: &str) -> bool {
     host.rsplit('.').next() == Some("microsoft") && host.contains('.')
 }
 
-/// `SharePoint` Online's domain: every tenant's sites are on a subdomain.
-const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
-
-/// The `https://{host}` origin of a `SharePoint` Online address, the one
-/// form a `SharePoint` token's audience (`{origin}/.default`) and request
-/// may take: the address must parse as `https` with no user name or
-/// password and a DNS host that is a subdomain of `sharepoint.com` on a
-/// label boundary (`contoso.sharepoint.com`, `contoso-my.sharepoint.com`;
-/// not `sharepoint.com` itself, `evilsharepoint.com` or
-/// `contoso.sharepoint.com.evil.example`). The port is dropped (https's
-/// own); the address is checked as a parser reads it, not split on `/`,
-/// so `https://evil.example\@x.sharepoint.com` can't pass as one host and
-/// be sent to another.
-pub fn sharepoint_origin(url: &str) -> Option<String> {
-    let host = https_host(url)?;
-    (host != SHAREPOINT_DOMAIN && under(&host, SHAREPOINT_DOMAIN))
-        .then(|| format!("https://{host}"))
-}
-
-/// [`sharepoint_origin`], as an error naming only the host.
-pub fn ensure_sharepoint(url: &str) -> Result<String> {
-    if let Some(origin) = sharepoint_origin(url) {
-        return Ok(origin);
-    }
-    let host = url::Url::parse(url.trim())
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_default();
-    bail!("Not a SharePoint address: {host:?}")
-}
-
 /// Whether a request to `url` may carry a token for `audience`.
 pub fn allowed(url: &str, audience: Audience) -> bool {
     let Some(host) = https_host(url) else {
@@ -240,18 +209,16 @@ pub fn loop_clipboard_allowed(origin: &str) -> bool {
 /// `Cookie` on a redirect to another host, but not Teams' own headers
 /// (`X-Skypetoken`, `Authentication`), which only requests to Teams'
 /// services carry: a chain that started there moves to another host only
-/// when that host may have the Skype token too, or is `SharePoint` Online
-/// (file downloads); any other chain stays on Microsoft's services
-/// ([`redirect_allowed`]). Never to plain http.
+/// when that host may have the Skype token too (not to `SharePoint`, where
+/// any tenant has a name and the person's own isn't known; file downloads
+/// go through Graph, whose bearer reqwest drops); any other chain stays on
+/// Microsoft's services ([`redirect_allowed`]). Never to plain http.
 pub fn redirect_followed(first: &str, from: &str, to: &str) -> bool {
     if !redirect_allowed(to) {
         return false;
     }
     let same_host = https_host(from).is_some_and(|h| Some(h) == https_host(to));
-    same_host
-        || !allowed(first, Audience::Teams)
-        || allowed(to, Audience::Teams)
-        || sharepoint_origin(to).is_some()
+    same_host || !allowed(first, Audience::Teams) || allowed(to, Audience::Teams)
 }
 
 /// The redirect policy for HTTP clients whose requests carry tokens:
@@ -715,60 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn sharepoint_addresses_are_parsed_not_split() {
-        for (u, origin) in [
-            (
-                "https://contoso.sharepoint.com/sites/T/_api/web",
-                "https://contoso.sharepoint.com",
-            ),
-            (
-                "https://contoso-my.sharepoint.com:443/_api/v2.0/drives/b!d/items/X?a=1",
-                "https://contoso-my.sharepoint.com",
-            ),
-            (
-                "HTTPS://Contoso.SharePoint.com",
-                "https://contoso.sharepoint.com",
-            ),
-            (
-                "  https://a.b.sharepoint.com/x  ",
-                "https://a.b.sharepoint.com",
-            ),
-        ] {
-            assert_eq!(sharepoint_origin(u).as_deref(), Some(origin), "{u}");
-            assert_eq!(ensure_sharepoint(u).unwrap(), origin);
-        }
-        for u in [
-            // Plain http, or no scheme.
-            "http://contoso.sharepoint.com/x",
-            "contoso.sharepoint.com/x",
-            "//contoso.sharepoint.com/x",
-            // The bare domain and lookalikes.
-            "https://sharepoint.com/x",
-            "https://evilsharepoint.com/x",
-            "https://contoso.sharepoint.com.evil.example/x",
-            "https://contoso.sharepoint.com./x",
-            "https://contoso.sharepoint.co/x",
-            // The host hidden behind user info, a backslash, a fragment or a query.
-            "https://evil.example@contoso.sharepoint.com/x",
-            "https://contoso.sharepoint.com@evil.example/x",
-            "https://user:pw@contoso.sharepoint.com/x",
-            "https://evil.example\\@contoso.sharepoint.com/x",
-            "https://evil.example\\.sharepoint.com/x",
-            "https://evil.example#.sharepoint.com",
-            "https://evil.example?.sharepoint.com",
-            "https://evil.example/.sharepoint.com",
-            // IP literals and nothing at all.
-            "https://10.0.0.1/x",
-            "",
-        ] {
-            assert_eq!(sharepoint_origin(u), None, "{u}");
-            assert!(ensure_sharepoint(u).is_err(), "{u}");
-        }
-        let e = ensure_sharepoint("https://evil.example/a?access_token=secret").unwrap_err();
-        assert!(!e.to_string().contains("secret"), "{e}");
-    }
-
-    #[test]
     fn the_work_registrar_gets_the_skype_token() {
         assert!(allowed(
             "https://communications.svc.cloud.microsoft/registrar/prod/V2/registrations",
@@ -838,8 +751,8 @@ mod tests {
 
     /// A chain that started at Teams' services (whose requests may carry
     /// the Skype token in headers reqwest keeps) leaves them only for
-    /// another Teams service or `SharePoint`'s downloads; others keep to
-    /// Microsoft's services as before.
+    /// another Teams service; others keep to Microsoft's services as
+    /// before.
     #[test]
     fn teams_token_chains_stay_where_the_token_may_go() {
         let teams = "https://teams.microsoft.com/api/mt/x";
@@ -851,13 +764,12 @@ mod tests {
             "https://teams.microsoft.com/api/mt/y"
         ));
         assert!(redirect_followed(teams, teams, ams));
-        assert!(redirect_followed(
-            ams,
-            ams,
-            "https://contoso-my.sharepoint.com/_layouts/15/download.aspx"
-        ));
-        // Other Microsoft hosts: not from a Teams chain.
+        // Other Microsoft hosts: not from a Teams chain. Not SharePoint
+        // either: any tenant has a name under it, and nothing here knows
+        // which one is the person's own.
         for to in [
+            "https://contoso-my.sharepoint.com/_layouts/15/download.aspx",
+            "https://attacker.sharepoint.com/x",
             "https://login.microsoftonline.com/x",
             "https://www.microsoft.com/x",
             "https://outlook.office.com/x",

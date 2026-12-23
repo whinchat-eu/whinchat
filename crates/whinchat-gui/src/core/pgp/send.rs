@@ -127,6 +127,11 @@ impl Pgp {
             return Plan::Refuse;
         }
         if self.enabled() && g.file.conv.get(conv).is_some_and(|c| c.enabled) {
+            // The stored list is gone (`Status::Missing`): nothing is encrypted or signed with
+            // what memory holds until the person chose to start with an empty list.
+            if g.status == super::store::Status::Missing {
+                return Plan::Refuse;
+            }
             Plan::Encrypt
         } else {
             Plan::Plain
@@ -153,6 +158,9 @@ impl Pgp {
             let mut g = self.lock();
             if g.locked || !self.enabled() {
                 return Err(SendError::Disabled);
+            }
+            if g.status == super::store::Status::Missing {
+                return Err(SendError::Unavailable);
             }
             let at = std::time::Instant::now();
             g.secrets

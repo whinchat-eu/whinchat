@@ -13,7 +13,7 @@ use super::book::Book;
 use crate::core::cache::{DataKey, KeyRecord, KeyStore};
 use crate::core::fsutil;
 
-const MAGIC: &[u8; 8] = b"WCCONTA1";
+pub(crate) const MAGIC: &[u8; 8] = b"WCCONTA1";
 const NONCE_BYTES: usize = 24;
 const KEY_NAME: &str = "contacts-v1";
 /// The new key of a key change that did not finish (the next start takes it over).
@@ -125,6 +125,11 @@ impl ContactStore {
                 Some(book) => inner.book = book,
                 None => inner.status = Status::Unreadable,
             }
+        } else if std::fs::symlink_metadata(path).is_ok() {
+            // There but not readable (no permission, too big): never written over; a later
+            // read (before the next write) may work.
+            inner.status = Status::Unreadable;
+            inner.blocked = true;
         }
         inner.key = key;
     }
@@ -434,6 +439,34 @@ mod tests {
         b.change(|b| b.dirty = true);
         assert_eq!(b.read(|b| b.contacts.len()), 1);
         b.flush();
+        let c = ContactStore::open(Some(path), Some(keys));
+        assert_eq!(c.read(|b| b.contacts.len()), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_permission_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = dir("noperm");
+        let path = d.join("contacts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        merged(&a);
+        a.flush();
+        let good = std::fs::read(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&path).is_ok() {
+            eprintln!("SKIPPED: this user reads a mode 000 file");
+            return;
+        }
+        let b = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.status(), Status::Unreadable);
+        b.change(|b| b.dirty = true);
+        b.flush();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), good);
+        // Readable again: the book is there.
         let c = ContactStore::open(Some(path), Some(keys));
         assert_eq!(c.read(|b| b.contacts.len()), 1);
         let _ = std::fs::remove_dir_all(d);

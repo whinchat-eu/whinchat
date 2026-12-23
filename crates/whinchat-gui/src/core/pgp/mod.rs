@@ -19,7 +19,7 @@ mod keys;
 mod manage;
 pub(crate) mod qr;
 mod send;
-mod store;
+pub(crate) mod store;
 mod view;
 
 #[cfg(test)]
@@ -412,6 +412,20 @@ impl Pgp {
             g.wiped = false;
             g.refuse_all = false;
             g.locked = false;
+        }
+        self.changed();
+    }
+
+    /// After the stored list was lost (`Status::Missing`): the person chose to go on with an
+    /// empty list. What memory holds now is written, and sending with OpenPGP works again.
+    pub fn start_empty_list(&self) {
+        {
+            let mut g = self.lock();
+            if g.locked || g.status != Status::Missing {
+                return;
+            }
+            g.store.start_empty();
+            Self::persist(&mut g);
         }
         self.changed();
     }

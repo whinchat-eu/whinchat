@@ -37,7 +37,7 @@ use super::mention::Picked;
 mod lock;
 
 /// Identifies the file and is part of what the tag covers (format 2, with a counter).
-const MAGIC: &[u8; 8] = b"WCDRAFT2";
+pub(crate) const MAGIC: &[u8; 8] = b"WCDRAFT2";
 /// The first format: no counter, the magic alone is the associated data.
 const MAGIC_V1: &[u8; 8] = b"WCDRAFT1";
 const COUNTER_BYTES: usize = 8;
@@ -257,6 +257,11 @@ impl Drafts {
                         }
                         None => inner.status = Status::Unreadable,
                     }
+                } else if std::fs::symlink_metadata(p).is_ok() {
+                    // There but not readable (no permission, too big): never written over;
+                    // a later read (at the next save) may work.
+                    inner.status = Status::Unreadable;
+                    inner.blocked = true;
                 }
                 inner.key = key;
             } else {
