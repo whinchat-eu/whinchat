@@ -132,6 +132,28 @@ fn files_of_any_size_round_trip_sealed() {
 }
 
 #[test]
+fn a_long_file_name_keeps_its_extension_over_a_restart() {
+    // Storing keeps up to 255 bytes and the extension; loading cut the name to 200
+    // characters, so the file went out without its ".pdf".
+    let d = dir("long-name");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    let long = format!("{}.pdf", "a".repeat(220));
+    let f = a
+        .store_file(&write_source(&d, &long, &pattern(10)), 100)
+        .unwrap();
+    assert_eq!(f.name, long);
+    let mut it = item("", 1);
+    it.files.push(f);
+    let id = it.id.clone();
+    a.insert(it).unwrap();
+    assert!(a.flush());
+    let b = open_in(&d, &keys);
+    assert_eq!(b.get(&id).unwrap().files[0].name, long);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
 fn a_file_over_the_limit_is_refused_and_leaves_nothing() {
     let d = dir("limit");
     let keys = Arc::new(MemoryKeyStore::default());
@@ -449,6 +471,12 @@ fn a_hostile_index_loses_what_is_not_safe() {
     let dup = item("dup", 3);
     let mut huge = item(&"x".repeat(sched::MAX_TEXT_BYTES + 100), 4);
     huge.title = "t".repeat(5000);
+    huge.files.push(FileRef {
+        blob: sched::new_id().unwrap(),
+        name: format!("../{}\u{202e}\n.pdf", "n".repeat(5000)),
+        mime: String::new(),
+        size: 1,
+    });
     let ok = item("fine", 5);
     let file = File {
         v: 1,
@@ -465,6 +493,12 @@ fn a_hostile_index_loses_what_is_not_safe() {
     let huge = b.items().into_iter().find(|i| i.due_ms == 4).unwrap();
     assert!(huge.text.len() <= sched::MAX_TEXT_BYTES);
     assert!(huge.title.chars().count() <= sched::MAX_NAME_CHARS);
+    let name = &huge.files[0].name;
+    assert!(name.len() <= whinchat_protocol::MAX_FILENAME_BYTES && name.ends_with("n.pdf"));
+    assert!(
+        whinchat_protocol::filename::is_safe_filename(name),
+        "{name}"
+    );
     // A future version of the file is not read.
     let key = DataKey::generate().unwrap();
     let future = File {

@@ -33,7 +33,8 @@ pub const GRACE_MS: i64 = 5 * 60_000;
 pub const RETRY_MS: i64 = 15_000;
 /// The furthest ahead a message can be scheduled.
 pub const MAX_AHEAD_MS: i64 = 366 * 86_400_000;
-/// The longest name of a file or a conversation kept with an item.
+/// The longest name of a conversation or an account kept with an item (file names follow
+/// `whinchat_protocol::sanitize_filename`).
 pub const MAX_NAME_CHARS: usize = 200;
 
 /// Where an item stands.
