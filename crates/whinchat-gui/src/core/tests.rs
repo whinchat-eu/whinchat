@@ -3975,6 +3975,8 @@ async fn an_account_that_comes_up_during_delete_all_does_not_survive_it() {
     .await;
     h.idle().await;
     assert!(h.account_ids().is_empty());
+    // Not at the end of the program either.
+    h.core.shutdown();
     assert!(
         !h.dir.join("gui-accounts.json").exists(),
         "nothing written back"

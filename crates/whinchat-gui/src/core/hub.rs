@@ -3033,6 +3033,17 @@ impl Core {
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();
+            // The program ends with `exit`: a write of the account store still on the blocking
+            // pool would be lost (an account removed just before quitting came back). After
+            // "delete all data" (no file, no account) nothing is written back.
+            if let Some(path) = &self.inner.paths.store {
+                let data = self.inner.read(State::store_data);
+                if (path.exists() || !data.accounts.is_empty() || !data.areas.is_empty())
+                    && data.save(path).is_err()
+                {
+                    tracing::warn!("the account store could not be written");
+                }
+            }
         }
         if let Some(w) = &self.inner.cache {
             w.flush();

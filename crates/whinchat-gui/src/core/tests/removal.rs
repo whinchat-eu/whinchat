@@ -114,3 +114,30 @@ async fn removing_an_account_leaves_nothing_of_it_in_the_keyring_or_the_files() 
         assert_eq!(item["reason"], "account", "{item}");
     }
 }
+
+/// The program ends with `exit` right after `shutdown`: a write of the account store that was
+/// still on the blocking pool would be lost (an account removed just before quitting came
+/// back after the restart, without its keyring entries). `shutdown` writes the store itself.
+#[tokio::test]
+async fn shutdown_writes_the_latest_account_store() {
+    let dir = temp_dir("shutdown-store");
+    for sub in ["c", "d"] {
+        copy_dir(&source("p11").join(sub), &dir.join(sub));
+    }
+    let keys = keyring("p11");
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start_on(&dir, &factory, &keys);
+    h.ready(&["p1", "p2"]).await;
+    h.idle().await;
+    // The writes of the start are done.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // Stands for a write that never ran: what is on the disk is older than the state.
+    let path = dir.join("c/whinchat/gui-accounts.json");
+    std::fs::write(&path, "{}").unwrap();
+    h.core.shutdown();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("p1") && text.contains("p2"),
+        "the store on the disk: {text}"
+    );
+}
