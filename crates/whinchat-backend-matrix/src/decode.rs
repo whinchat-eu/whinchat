@@ -26,6 +26,8 @@ pub const UNDECRYPTABLE: &str = "[This message could not be decrypted]";
 pub const MAX_ENTRIES: usize = 4000;
 /// The longest text kept in a preview of a quoted message.
 const PREVIEW_CHARS: usize = 80;
+/// The most people a message mentions, as the other backends keep.
+const MAX_MENTIONS: usize = 100;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -91,7 +93,9 @@ pub fn strip_reply_fallback(body: &str) -> String {
 }
 
 /// The ranges of `user_ids` in `body`, found by id, `@local part` or display
-/// name (Matrix carries only the ids; the text is the client's own).
+/// name (Matrix carries only the ids; the text is the client's own). Each id
+/// counts once, and only the first [`MAX_MENTIONS`] ids are looked for: the
+/// list comes from the sender and may repeat one id thousands of times.
 #[must_use]
 pub fn find_mentions(
     body: &str,
@@ -99,7 +103,12 @@ pub fn find_mentions(
     names: &HashMap<String, String>,
 ) -> Vec<Mention> {
     let mut out = Vec::new();
-    for id in user_ids {
+    let mut seen = std::collections::HashSet::new();
+    for id in user_ids
+        .iter()
+        .filter(|id| seen.insert(**id))
+        .take(MAX_MENTIONS)
+    {
         let at_local = format!("@{}", local_part(id));
         let mut candidates = vec![(*id).to_string(), at_local];
         if let Some(n) = names.get(*id).filter(|n| !n.is_empty()) {
