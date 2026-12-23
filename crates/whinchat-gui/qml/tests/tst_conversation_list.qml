@@ -147,6 +147,21 @@ Item {
             compare(Comfort.calls.pop().slice(0, 4), ["muteChat", "a2", "c1", "1d"])
             verify(!findChild(cl, "unmuteItem").visible, "Unmute shows only for a muted conversation")
         }
+        // P12: the menu key opened the menu at the mouse pointer, far from the chosen row.
+        function test_the_menu_key_opens_the_menu_at_the_chosen_row() {
+            App.setConversations(convs(6))
+            wait(50)
+            cl.focusList()
+            const v = listView()
+            v.currentIndex = 4
+            keyClick(Qt.Key_Menu)
+            const menu = findChild(cl, "conversationMenu")
+            tryVerify(() => menu.opened)
+            const rowTop = v.currentItem.mapToItem(null, 0, 0).y
+            const menuTop = menu.contentItem.mapToItem(null, 0, 0).y
+            verify(Math.abs(menuTop - rowTop) <= v.currentItem.height * 1.5, menuTop + " far from " + rowTop)
+            menu.close()
+        }
         function test_unmute_shows_for_a_muted_conversation() {
             Comfort.reset()
             const r = row(0, "a1"); r.muted = true

@@ -159,7 +159,12 @@ Item {
                 convMenu.convTitle = title
                 convMenu.isMuted = muted
                 convMenu.unreadNow = unread > 0 || markedUnread
-                convMenu.popup()
+                // From the keyboard (the list has the focus) the menu opens at the row, not at
+                // the mouse pointer.
+                if (view.activeFocus)
+                    convMenu.popup(item, Theme.s4, item.height / 2)
+                else
+                    convMenu.popup()
             }
         }
     }
