@@ -173,6 +173,12 @@ if [ -x "$CHECK" ]; then
     expect "--release: the date placeholder is an error" grep -q "^ERROR  CHANGELOG.md has no real date for 9.9.9 ('YYYY-MM-DD')" "$T/cl-out"
     WHINCHAT_CHANGELOG=$T/cl-nodate.md "$CHECK" --version 9.9.9 >"$T/cl-out" 2>&1 || true
     expect "without --release: the date placeholder only warns" grep -q "^WARN   CHANGELOG.md has no real date for 9.9.9" "$T/cl-out"
+    # Unchecked crate licences (no crate sources: an empty cargo home, offline) are an ERROR with --release.
+    mkdir -p "$T/nocargo"
+    CARGO_NET_OFFLINE=true CARGO_HOME=$T/nocargo "$CHECK" --release >"$T/cl-out" 2>&1 || true
+    expect "--release: an unchecked THIRD-PARTY-CRATES.txt is an error" grep -q '^ERROR  THIRD-PARTY-CRATES.txt not checked' "$T/cl-out"
+    CARGO_NET_OFFLINE=true CARGO_HOME=$T/nocargo "$CHECK" >"$T/cl-out" 2>&1 || true
+    expect "without --release: an unchecked THIRD-PARTY-CRATES.txt only warns" grep -q '^WARN   THIRD-PARTY-CRATES.txt not checked' "$T/cl-out"
     mv=$(sed -n 's/.*<release version="\([^"]*\)" date="\([0-9-]*\)".*/\1 \2/p' packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml | head -1)
     if [ -n "$mv" ]; then
         printf '## [Unreleased]\n\n## [%s] - %s\n\n### Added\n\n- one\n' ${mv} > "$T/cl-same.md"

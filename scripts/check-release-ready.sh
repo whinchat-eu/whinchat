@@ -136,7 +136,8 @@ status=0
 out=$(scripts/third-party-crates.sh --check 2>&1) || status=$?
 case $status in
     0) ok "$out" ;;
-    2) warn "THIRD-PARTY-CRATES.txt not checked: $out" ;;
+    2) msg="THIRD-PARTY-CRATES.txt not checked: $out"
+       [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg" ;;
     *) err "$out" ;;
 esac
 [ -f packaging/release-signing-key.pub ] && ok "packaging/release-signing-key.pub present" || err "packaging/release-signing-key.pub missing"
