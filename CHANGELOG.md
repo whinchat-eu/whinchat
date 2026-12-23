@@ -785,6 +785,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
   key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
   licence.
+- Teams: a redirect of a request that carries the Skype token is no longer followed to a
+  SharePoint site (`*.sharepoint.com`). Any tenant has a name there, and the token's headers
+  survive a change of host.
 
 ### Packaging
 
