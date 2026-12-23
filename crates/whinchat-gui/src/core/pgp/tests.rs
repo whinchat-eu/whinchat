@@ -642,19 +642,16 @@ fn a_lost_key_list_is_not_taken_for_an_empty_one_until_the_person_says_so() {
     let bob_fp = fingerprint_of(&r, "contacts");
     assert!(!path.exists());
     assert_eq!(r.view("")["status"], "missing");
-    assert_eq!(
-        encrypt(&r, "a|c", &bob_fp, PLAIN),
-        Err(SendError::Unavailable)
-    );
-    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(encrypt(&r, "a|c", &bob_fp, PLAIN), Err(SendError::Lost));
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse(SendError::Lost));
     // ... and no conversation sends: which ones were set to OpenPGP was in the lost list, so
     // "normal sending" could be plain text in one that was ("a|old"). Also behind the lock.
-    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
-    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Lost));
+    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Lost));
     r.pgp.lock_keys();
     assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
     r.pgp.unlock_keys();
-    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Lost));
     drop(r);
     // The copy put back is read as before.
     std::fs::write(&path, &saved).unwrap();
@@ -981,7 +978,7 @@ fn switched_off_as_a_whole_a_conversation_set_to_it_sends_nothing() {
 #[test]
 fn only_starting_with_an_empty_list_ends_the_block_of_a_lost_one() {
     use crate::core::pgp::Plan;
-    let refused = Plan::Refuse(SendError::Unavailable);
+    let refused = Plan::Refuse(SendError::Lost);
     let bob = generate("bob@example.invalid", None);
     for how in ["unreadable", "rolled-back", "missing"] {
         let dir = tempfile::tempdir().unwrap();
@@ -1052,11 +1049,11 @@ fn a_lost_list_the_keyring_tells_of_only_later_is_never_turned_into_a_fresh_one(
     r.pgp.set_enabled(true);
     assert_eq!(r.view("")["status"], "missing");
     assert!(!path.exists());
-    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Lost));
     drop(r);
     let r = rig_with(Some(path.clone()), Some(keys.clone()));
     assert_eq!(r.view("")["status"], "missing");
-    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|old"), Plan::Refuse(SendError::Lost));
 }
 
 /// While the keyring does not answer, the list in memory is not the stored one: what is set in
@@ -1083,14 +1080,14 @@ fn while_the_keyring_does_not_answer_nothing_is_set_that_would_be_dropped_and_th
     assert_eq!(r.view("")["status"], "blocked");
     r.pgp.set_conv("a|new", true, &[], None);
     assert_eq!(r.view("a|new")["convs"]["a|new"]["enabled"], false);
-    assert_eq!(r.pgp.plan("a|new"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|new"), Plan::Refuse(SendError::Lost));
     keys.down.store(false, Ordering::SeqCst);
     assert_eq!(r.pgp.plan("a|old"), Plan::Encrypt);
     drop(r);
     // The keyring stays away: starting with an empty list lifts the block for this run only.
     keys.down.store(true, Ordering::SeqCst);
     let r = rig_with(Some(path.clone()), Some(keys.clone()));
-    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Unavailable));
+    assert_eq!(r.pgp.plan("a|other"), Plan::Refuse(SendError::Lost));
     r.pgp.start_empty_list();
     assert_eq!(r.view("")["status"], "memory");
     assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
@@ -1144,4 +1141,123 @@ fn a_second_list_set_aside_never_replaces_the_first_copy() {
         .collect();
     assert!(copies.contains(&first), "the first copy is gone");
     assert!(copies.contains(&second), "the second copy is gone");
+}
+
+/// EN-18: a profile that never used OpenPGP is never held up, whatever the keyring does at the
+/// start or later, and with a keyring entry whose first write never reached the disk.
+#[test]
+fn a_profile_that_never_used_openpgp_is_never_held_up() {
+    use crate::core::cache::{DataKey, KeyRecord};
+    use crate::core::pgp::Plan;
+    use std::sync::atomic::Ordering;
+    for how in [
+        "answers",
+        "later",
+        "never",
+        "no-keyring",
+        "first-write-lost",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pgp-keys.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        if how == "first-write-lost" {
+            let key = DataKey::generate().unwrap();
+            keys.store("pgp-v1", &KeyRecord { key, counter: 0 })
+                .unwrap();
+        }
+        keys.down
+            .store(matches!(how, "later" | "never"), Ordering::SeqCst);
+        let keys = (how != "no-keyring").then_some(keys);
+        for _ in 0..2 {
+            let r = rig_with(Some(path.clone()), keys.clone());
+            if how == "later" {
+                keys.as_ref().unwrap().down.store(false, Ordering::SeqCst);
+            }
+            let status = r.view("")["status"].clone();
+            assert!(status == "stored" || status == "memory", "{how}: {status}");
+            for conv in ["a|c", "talk:a1|c1"] {
+                assert_eq!(r.pgp.plan(conv), Plan::Plain, "{how}");
+            }
+            r.pgp.lock_keys();
+            assert_eq!(r.pgp.plan("a|c"), Plan::Plain, "{how}");
+            r.pgp.unlock_keys();
+            assert_eq!(r.pgp.plan("a|c"), Plan::Plain, "{how}");
+            assert!(!path.exists(), "{how}");
+        }
+    }
+}
+
+/// EN-18: in every state that holds sending up (the list gone, not opening, an older copy, the
+/// keyring not answering) nothing is sent, and receiving and reading go on: a message shows as
+/// it arrived (the switch was in the list), and is read with a key put in memory meanwhile.
+#[test]
+fn receiving_and_reading_go_on_while_sending_is_held_up() {
+    use crate::core::pgp::Plan;
+    use std::sync::atomic::Ordering;
+    let alice = generate("alice@example.invalid", None);
+    let bob = generate("bob@example.invalid", None);
+    let b = rig();
+    b.pgp.set_enabled(true);
+    b.pgp
+        .import_bytes(&secret_armor(&bob), ImportKind::Secret, Source::File);
+    b.pgp
+        .import_bytes(&public_armor(&alice), ImportKind::Public, Source::File);
+    let alice_fp = fingerprint_of(&b, "contacts");
+    let armor = encrypt(&b, "b|c", &alice_fp, PLAIN).unwrap();
+    for how in ["missing", "unreadable", "rolled-back", "blocked"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pgp-keys.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        {
+            let r = rig_with(Some(path.clone()), Some(keys.clone()));
+            r.pgp.set_enabled(true);
+            r.pgp
+                .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+            r.pgp.set_conv("a|c", true, &[], None);
+            r.wait(|| r.state_of(&armor) == "done");
+        }
+        let older = std::fs::read(&path).unwrap();
+        {
+            let r = rig_with(Some(path.clone()), Some(keys.clone()));
+            r.pgp.set_conv("a|new", true, &[], None);
+        }
+        match how {
+            "missing" => std::fs::remove_file(&path).unwrap(),
+            "unreadable" => {
+                let mut bytes = std::fs::read(&path).unwrap();
+                let last = bytes.len() - 1;
+                bytes[last] ^= 1;
+                std::fs::write(&path, &bytes).unwrap();
+            }
+            "rolled-back" => std::fs::write(&path, &older).unwrap(),
+            _ => keys.down.store(true, Ordering::SeqCst),
+        }
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(r.view("")["status"], how);
+        let refused = Plan::Refuse(SendError::Lost);
+        assert_eq!(r.pgp.plan("a|c"), refused, "{how}");
+        assert_eq!(r.pgp.plan("a|other"), refused, "{how}");
+        assert_eq!(refused, Plan::Refuse(SendError::Lost));
+        assert_eq!(SendError::Lost.key(), "error-pgp-lost");
+        // Shown as it arrived.
+        assert!(r.pgp.row_view(&armor).is_none(), "{how}");
+        r.pgp.set_enabled(true);
+        if how == "blocked" {
+            // Nothing is taken in while the keyring does not answer: shown as not readable.
+            r.pgp
+                .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+            r.wait(|| r.state_of(&armor) == "no-key");
+        } else {
+            r.pgp
+                .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+            r.wait(|| r.state_of(&armor) == "done");
+            assert_eq!(r.pgp.row_view(&armor).unwrap().text, PLAIN, "{how}");
+            assert_eq!(
+                encrypt(&r, "a|c", &fingerprint_of(&r, "own"), PLAIN),
+                Err(SendError::Lost),
+                "{how}"
+            );
+        }
+        assert_eq!(r.pgp.plan("a|c"), refused, "{how}");
+    }
 }

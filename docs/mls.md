@@ -36,6 +36,9 @@ externally audited" wherever the feature shows up, and so should you when you re
   with the other person. The safety number then differs on the two sides. Only comparing the
   safety number (or the QR code text) over another channel rules this out; until then the session
   is marked "not verified".
+- **Crossed invitations.** When both sides invite at once, the provider can make its own invitation
+  count (see "Crossed invitations" below): nothing is accepted by itself and nothing goes out in
+  plain text, but the chat waits for one more acceptance and shows a changed key.
 - **Files, images, voice messages, polls, reactions, edits shown by the service.** Only the text of
   messages is encrypted. A conversation with an active session refuses to send files, voice
   messages and polls (they would go out in the clear). Reactions are made by the service.
@@ -128,6 +131,20 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   invitation as a banner in the conversation and presses **Accept** (or **Decline**). An
   invitation never starts a session by itself, and an acceptance is only taken for an invitation
   this installation sent and still waits for.
+- **Crossed invitations (known limitation).** When both sides press **Start** before either
+  invitation arrives, the invitation with the smaller key package reference counts on both sides.
+  The side whose own invitation lost shows the other side's invitation with **Accept** and
+  **Decline**; nothing is accepted by itself. Until the person decides, that side sends nothing,
+  in plain text neither ("you both started"), also after a restart and with the feature switched
+  off (the bar then offers **End**). **Decline** goes back to waiting for the own invitation,
+  an `end` that arrives leaves the chat *Broken*, and the invitation of a blocked key is dropped
+  while the own invitation keeps holding the chat; only **End** (or **Cancel**) allows plain text
+  again. The service can always win such a race with an invitation of its own (it picks the
+  reference): its key is then pinned at once and the chat shows that the key changed, the trust
+  level goes back to *unknown* and the old key stays in the history with its level, so the change
+  is never silent; accepting it is a session with that key (see "A man in the middle before
+  verification"). The own invitation that lost cannot be accepted any more, so a crossing always
+  costs one more acceptance.
 - **Identity and trust.** This installation has one MLS identity key (Ed25519), made on this
   computer when the first session starts.
   The **safety number** of a session is SHA-256 over both identity keys, sorted, shown as 12
@@ -142,7 +159,8 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   **blocked** key gets no session: blocking ends the running one (the end is sent), starting and
   accepting are refused, an invitation of that key is dropped (the other side is not told), and the key stays
   blocked when it comes back after another key.
-- **Never plaintext by accident.** While a session is *Inviting*, *Active* or *Broken*, every send
+- **Never plaintext by accident.** While a session is *Inviting*, *Active* or *Broken* (or this
+  side answers crossed invitations, see above), every send
   in the conversation is encrypted or refused: when the text cannot be encrypted (too long, the
   state not readable, the store locked, out of step) the send fails with the reason and the text
   stays in the composer. Files, voice messages and polls are refused. Only ending the session
@@ -208,7 +226,11 @@ stay unreadable.
   services are not held up; they never carry a session. A file that is gone while the keyring did
   not answer at the start looks like a first start; when the keyring answers (at the next send or
   the first write) with a counter, the state counts as lost from then on and that write does not
-  start a new one.
+  start a new one. The bar first says to put back a copy of `mls-state.bin` (its identity and
+  trust levels come back, the sessions are rebuilt; a keyring that did not answer is unlocked and
+  Whinchat restarted); **Start again** asks for a confirmation that names what is lost.
+  Receiving and reading go on meanwhile: a session that is still in memory reads its messages,
+  others show "could not be read".
 - **Switched off with a session.** With the feature off (by the person or by the policy), a
   conversation with a session refuses every send; its bar stays and offers only **End**, the
   way back to plain text.

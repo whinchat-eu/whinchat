@@ -65,6 +65,7 @@ error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la 
 error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
 error-pgp-locked = Non envoyé : ta clé a besoin de sa phrase secrète ou de son code PIN. Saisis-la et renvoie le message.
 error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, liste de clés absente ou illisible, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
+error-pgp-lost = Non envoyé : la liste de clés OpenPGP a disparu, ne s’ouvre pas ou est plus ancienne que la dernière, ou le trousseau n’a pas répondu. Elle indiquait quelles conversations utilisent OpenPGP : rien n’est envoyé tant que ce n’est pas réglé, et rien en clair. Paramètres > OpenPGP explique quoi faire : remets d’abord une copie de la liste de clés en place (ou déverrouille le trousseau), sinon commence avec une liste vide.
 error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré (128 Kio au plus).
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
@@ -114,8 +115,9 @@ error-next-storage = Libère de la place sur le disque et vérifie que le dossie
 
 # Chiffrement de Whinchat à Whinchat (MLS, expérimental)
 error-mls-off = Cette conversation a une session chiffrée, et le chiffrement Whinchat est désactivé. Rien n'a été envoyé. Termine la session dans la barre au-dessus du champ de saisie pour écrire en clair.
-error-mls-unreadable = L'état du chiffrement Whinchat n'a pas pu être lu, donc rien n'est envoyé en clair. Recommence dans la barre au-dessus du champ de message.
+error-mls-unreadable = L'état du chiffrement Whinchat n'a pas pu être lu, donc rien n'est envoyé en clair. La barre au-dessus du champ de message indique quoi faire : remettre une copie de l'état en place, ou recommencer.
 error-mls-waiting = L'autre côté n'a pas encore accepté la discussion chiffrée. Rien n'a été envoyé ; en attendant, rien n'est envoyé en clair.
+error-mls-crossed = L'autre côté et toi avez lancé une discussion chiffrée en même temps, et c'est l'invitation de l'autre côté qui compte. Accepte-la dans la barre au-dessus du champ de message. Rien n'a été envoyé ; en attendant, rien n'est envoyé en clair.
 error-mls-broken = La session chiffrée doit d'abord être reconstruite. Rien n'a été envoyé.
 error-mls-state = Ce n'est pas possible dans l'état actuel de la session chiffrée.
 error-mls-too-large = Le message est trop long pour un message chiffré (8000 octets au plus). Rien n'a été envoyé.

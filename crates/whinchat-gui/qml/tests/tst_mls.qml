@@ -180,8 +180,43 @@ Item {
             verify(again && !again.visible)
             Mls.view = { enabled: false, rule: "free", status: "unreadable", convs: {} }
             verify(again.visible)
+            // Only after a confirmation that names what is lost (EN-18).
             again.clicked()
+            compare(Mls.calls.length, 0)
+            const dlg = findChild(settings, "mlsForgetDialog")
+            tryVerify(() => dlg.visible)
+            compare(dlg.message, App.tr("mls-forget-body", 0))
+            verify(App.tr("mls-forget-body", 0) !== "mls-forget-body")
+            dlg.confirmed()
+            dlg.close()
             compare(Mls.calls[Mls.calls.length - 1].name, "forgetUnreadable")
+        }
+        function test_the_bar_starts_again_only_after_the_confirmation() {
+            conv("idle")
+            Mls.view = Object.assign({}, Mls.view, { status: "unreadable" })
+            compare(find("mlsLine").text, App.tr("mls-bar-unreadable", 0))
+            verify(find("mlsLine").text.indexOf("mls-state.bin") >= 0)
+            find("mlsForgetUnreadable").clicked()
+            compare(Mls.calls.length, 0)
+            const dlg = find("mlsForgetDialog")
+            tryVerify(() => dlg.visible)
+            dlg.confirmed()
+            dlg.close()
+            compare(Mls.calls[0].name, "forgetUnreadable")
+        }
+        function test_a_crossed_invitation_while_switched_off_offers_the_end() {
+            // Both sides invited at once and this side answers the other's invitation (V2): it
+            // sends nothing, so with the feature off the bar stays with the end as the way out.
+            conv("invited", { crossed: true, hasOffer: true })
+            Mls.view = Object.assign({}, Mls.view, { enabled: false })
+            compare(bar.visible, true)
+            compare(find("mlsLine").text, App.tr("mls-bar-off", 0))
+            verify(find("mlsEnd").visible)
+            verify(!find("mlsAccept").visible && !find("mlsDecline").visible)
+            // A plain invitation while off is not held up: no bar.
+            conv("invited", { hasOffer: true })
+            Mls.view = Object.assign({}, Mls.view, { enabled: false })
+            compare(bar.visible, false)
         }
         function test_settings_switch_and_policy() {
             const sw = findChild(settings, "mlsSwitch")

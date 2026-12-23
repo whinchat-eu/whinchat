@@ -104,7 +104,18 @@ the interface; there is no separate helper process in this stage (see limits).
   until you put a good copy of the file back and restart, or choose "Start with an empty key
   list". A file that is gone while the keyring did not answer at the start looks like a profile
   that never had a list; when the keyring answers (at the next send or the first write) and knows
-  of a list, it counts as gone too, and that write does not start a new one.
+  of a list, it counts as gone too, and that write does not start a new one. **Limit:** a file
+  that is gone while the keyring does not answer for the whole run cannot be told from a profile
+  that never used OpenPGP; it is treated like one (sending is not held up), so new users are never
+  blocked. A profile that never switched OpenPGP on or imported a key has no file and no keyring
+  entry and is never held up.
+- **What the person sees.** The settings page names the reason and first the way back through a
+  copy of `pgp-keys.bin` (or unlocking the keyring); a refused send says the same in short
+  (`error-pgp-lost`). "Start with an empty key list" asks for a confirmation that names what is
+  lost: the contacts' keys with their trust levels and blocks, which conversations use OpenPGP
+  (they send unencrypted until set again), and that own secret keys come back only from a key
+  backup. Receiving and reading go on in every one of these states: messages are shown as they
+  arrived, and read when the feature is on and the key is in memory.
 - **Keyring that does not answer.** While the keyring does not answer, the stored list is
   neither read nor written and no message is sent (the settings page says so); no conversation
   can be set to OpenPGP and no key can be imported or made meanwhile, since that would be dropped

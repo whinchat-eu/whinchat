@@ -553,13 +553,16 @@ impl Mls {
             g.status = Status::Unreadable;
             g.enabled = true;
         }
-        let phase = g.convs.get(conv).map_or(Phase::Idle, |c| c.s.phase());
+        let (phase, protects) = g
+            .convs
+            .get(conv)
+            .map_or((Phase::Idle, false), |c| (c.s.phase(), c.s.protects()));
         // Switched off or not: a lost state may have held a session, and a known one refuses
         // when switched off too (`error-mls-off`).
         if g.status == Status::Unreadable && may_hold(conv) {
             return Plan::Refuse("error-mls-unreadable");
         }
-        if !phase.protects() {
+        if !protects {
             return Plan::Plain;
         }
         if !g.on() {
@@ -568,6 +571,7 @@ impl Mls {
         match phase {
             Phase::Active => Plan::Encrypt,
             Phase::Inviting => Plan::Refuse("error-mls-waiting"),
+            Phase::Invited => Plan::Refuse("error-mls-crossed"),
             _ => Plan::Refuse("error-mls-broken"),
         }
     }
@@ -717,8 +721,7 @@ impl Mls {
             let mut g = self.lock();
             // Ending stays possible while off (also by the policy): a session refuses every
             // send, and ending it is the way back to plain text.
-            let ending =
-                value == "s:own-end" && g.convs.get(conv).is_some_and(|c| c.s.phase().protects());
+            let ending = value == "s:own-end" && g.convs.get(conv).is_some_and(|c| c.s.protects());
             if !g.on() && !ending {
                 return Err("error-mls-off");
             }
@@ -927,6 +930,7 @@ impl Mls {
             "level": trust_name(trust),
             "keyChanged": changed,
             "hasOffer": offer,
+            "crossed": c.s.crossed(),
             "required": rule == Rule::Required,
         });
         drop(g);

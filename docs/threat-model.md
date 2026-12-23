@@ -59,6 +59,8 @@ Not protected:
   previews send a generic `Mozilla/5.0 (compatible; LinkPreview)`. WebSocket handshakes
   (Mattermost, Talk's signalling server) send no `User-Agent`. The TLS handshake still shows a
   rustls client.
+- MLS: when both sides invite at once, a server can make its own invitation count; the chat then
+  shows a changed key and waits for the person (`docs/mls.md`, "Crossed invitations").
 
 ### A malicious contact
 

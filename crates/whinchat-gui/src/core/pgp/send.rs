@@ -47,8 +47,11 @@ pub enum SendError {
     TooLarge,
     Token,
     Failed,
-    /// The key list is not available (locked, unreadable, keyring not answering).
+    /// The key list is locked (panic lock).
     Unavailable,
+    /// The key list is gone, does not open, is an older copy, or the keyring does not answer: the
+    /// person puts back a copy or starts with an empty list (settings page).
+    Lost,
 }
 
 impl SendError {
@@ -69,6 +72,7 @@ impl SendError {
             Self::Token => "error-pgp-token",
             Self::Failed => "error-pgp-failed",
             Self::Unavailable => "error-pgp-unavailable",
+            Self::Lost => "error-pgp-lost",
         }
     }
 }
@@ -135,7 +139,7 @@ impl Pgp {
                     | super::store::Status::Missing
             )
         {
-            return Plan::Refuse(SendError::Unavailable);
+            return Plan::Refuse(SendError::Lost);
         }
         match (
             g.file.conv.get(conv).is_some_and(|c| c.enabled),
@@ -176,7 +180,7 @@ impl Pgp {
                     | super::store::Status::Unreadable
                     | super::store::Status::RolledBack
             ) {
-                return Err(SendError::Unavailable);
+                return Err(SendError::Lost);
             }
             let at = std::time::Instant::now();
             g.secrets

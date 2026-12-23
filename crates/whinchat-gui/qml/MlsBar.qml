@@ -20,7 +20,8 @@ Rectangle {
     readonly property bool blocked: conv.level === "blocked" && phase === "idle"
     // Switched off (by the person or the policy) while a session holds the chat: nothing is sent
     // in it, and ending the session is the only thing offered.
-    readonly property bool off: !Mls.enabled && (phase === "inviting" || phase === "active" || broken)
+    readonly property bool off: !Mls.enabled && (phase === "inviting" || phase === "active" || broken
+                                                 || (phase === "invited" && conv.crossed === true))
     readonly property bool warn: broken || blocked || off || conv.keyChanged === true || view.status === "unreadable"
     readonly property bool shown: (Mls.enabled || off) && conv.eligible === true && convId !== ""
 
@@ -109,17 +110,28 @@ Rectangle {
             }
             AppButton {
                 objectName: "mlsEnd"
-                visible: root.phase !== "idle" && root.phase !== "invited" && root.conv.required !== true
+                visible: (root.off || root.phase !== "idle" && root.phase !== "invited") && root.conv.required !== true
                 kind: "ghost"
                 text: App.tr(root.phase === "inviting" ? "mls-cancel" : "mls-end", App.revision)
                 onClicked: endDialog.open()
             }
             AppButton {
+                objectName: "mlsForgetUnreadable"
                 visible: view.status === "unreadable"
                 text: App.tr("mls-forget-unreadable", App.revision)
-                onClicked: Mls.forgetUnreadable()
+                onClicked: forgetDialog.open()
             }
         }
+    }
+
+    ConfirmDialog {
+        id: forgetDialog
+        objectName: "mlsForgetDialog"
+        title: App.tr("mls-forget-title", App.revision)
+        message: App.tr("mls-forget-body", App.revision)
+        confirmText: App.tr("mls-forget-unreadable", App.revision)
+        danger: true
+        onConfirmed: Mls.forgetUnreadable()
     }
 
     AppDialog {

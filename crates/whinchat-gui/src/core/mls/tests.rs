@@ -741,3 +741,219 @@ fn a_second_state_set_aside_never_replaces_the_first_copy() {
         assert!(kept.contains(c), "a copy is gone: {kept:?}");
     }
 }
+
+/// Both sides pressed "Start" at once (V2 in `docs/mls.md`): `a` and `b` each send an invitation
+/// and read the other's. Returns (the side that answers the other's invitation, the side whose
+/// invitation stands).
+fn cross(a: Arc<Mls>, b: Arc<Mls>) -> (Arc<Mls>, Arc<Mls>) {
+    let (ia, ib) = (a.start(CONV).unwrap(), b.start(CONV).unwrap());
+    a.row(CONV, &ib, false);
+    b.row(CONV, &ia, false);
+    let phase = |m: &Mls| m.conv_json(CONV, true)["phase"].clone();
+    match (phase(&a).as_str(), phase(&b).as_str()) {
+        (Some("invited"), Some("inviting")) => (a, b),
+        (Some("inviting"), Some("invited")) => (b, a),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Crossed invitations never accept by themselves, never send plain text on either side, and
+/// keep that over a restart; only the person's acceptance starts the session.
+#[test]
+fn crossed_invitations_never_accept_by_themselves_or_open_plain_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeyStore::default());
+    let (pa, pb) = (dir.path().join("a.bin"), dir.path().join("b.bin"));
+    let (a, b) = (
+        mls(Some(pa.clone()), Some(keys.clone())),
+        mls(Some(pb.clone()), Some(Arc::new(MemoryKeyStore::default()))),
+    );
+    let (answers, stands) = cross(a.clone(), b.clone());
+    // No automatic acceptance: no session on either side.
+    assert_eq!(answers.active(CONV), None);
+    assert_eq!(stands.active(CONV), None);
+    // Nothing in plain text: the side that pressed "Start" and now answers is held up too.
+    assert_eq!(stands.plan(CONV), Plan::Refuse("error-mls-waiting"));
+    assert_eq!(answers.plan(CONV), Plan::Refuse("error-mls-crossed"));
+    assert_eq!(answers.conv_json(CONV, true)["crossed"], true);
+    // A restart keeps it.
+    if Arc::ptr_eq(&answers, &a) {
+        drop((a, answers));
+        let again = Mls::new(Some(pa), Some(keys as Arc<dyn KeyStore>), Arc::new(|| {}));
+        assert_eq!(again.plan(CONV), Plan::Refuse("error-mls-crossed"));
+        // The person accepts: both sides are active.
+        stands.row(CONV, &again.accept(CONV).unwrap(), false);
+        assert_eq!(again.plan(CONV), Plan::Encrypt);
+    } else {
+        stands.row(CONV, &answers.accept(CONV).unwrap(), false);
+        assert_eq!(answers.plan(CONV), Plan::Encrypt);
+    }
+    assert_eq!(stands.plan(CONV), Plan::Encrypt);
+}
+
+/// What can happen to the side that answers crossed invitations before it accepts: the person
+/// declines, an end arrives (anyone can send one), the feature is switched off, the invitation of
+/// a blocked key comes. None of it sends plain text; only ending it here does.
+#[test]
+fn a_crossed_invitation_falls_back_to_plain_text_only_by_the_person() {
+    // Declined by the person: the own invitation still stands.
+    let (answers, _) = cross(mls(None, None), mls(None, None));
+    answers.decline(CONV).unwrap();
+    assert_eq!(answers.conv_json(CONV, true)["phase"], "inviting");
+    assert_eq!(answers.plan(CONV), Plan::Refuse("error-mls-waiting"));
+    answers.end(CONV).unwrap();
+    assert_eq!(answers.plan(CONV), Plan::Plain);
+    // An end arrives: the chat stays closed, as for a session.
+    let (answers, _) = cross(mls(None, None), mls(None, None));
+    let forged = whinchat_mls::wire::encode(whinchat_mls::wire::Kind::End, b"");
+    answers.row(CONV, &forged, false);
+    assert_ne!(answers.plan(CONV), Plan::Plain);
+    // Switched off: refused, and the bar offers the end.
+    let (answers, _) = cross(mls(None, None), mls(None, None));
+    answers.set_enabled(false);
+    assert_eq!(answers.plan(CONV), Plan::Refuse("error-mls-off"));
+    answers.end(CONV).unwrap();
+    assert_eq!(answers.plan(CONV), Plan::Plain);
+    // The invitation of a key blocked before crosses the own one: it is dropped, and the own
+    // invitation still holds the chat.
+    let (a, m) = pair();
+    let end = a.set_level(CONV, "blocked").unwrap().unwrap();
+    m.row(CONV, &end, false);
+    let b = mls(None, None);
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    b.row(CONV, &a.accept(CONV).unwrap(), false);
+    a.end(CONV).unwrap();
+    let _ = a.start(CONV).unwrap();
+    for _ in 0..32 {
+        a.row(CONV, &m.start(CONV).unwrap(), false);
+        assert_ne!(a.plan(CONV), Plan::Plain);
+        assert_eq!(a.conv_json(CONV, true)["hasOffer"], false);
+    }
+}
+
+/// A crossed invitation from another key (the service can make one with a smaller reference)
+/// never changes the key silently: the conversation says the key changed, the verification is
+/// gone, the old key stays in the history with its level, and nothing is sent until the person
+/// decides.
+#[test]
+fn a_crossed_invitation_from_another_key_is_never_a_silent_key_change() {
+    let (a, b) = pair();
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    let first = a.identities().1[0].1["fingerprint"].clone();
+    b.row(CONV, &a.end(CONV).unwrap(), false);
+    let _ = a.start(CONV).unwrap();
+    let mut crossed = false;
+    for _ in 0..64 {
+        let m = mls(None, None);
+        a.row(CONV, &m.start(CONV).unwrap(), false);
+        assert_ne!(a.plan(CONV), Plan::Plain);
+        assert_eq!(a.active(CONV), None, "never accepted by itself");
+        if a.conv_json(CONV, true)["phase"] == "invited" {
+            crossed = true;
+            break;
+        }
+        // Not crossed: the pin and its level stay.
+        assert_eq!(a.conv_json(CONV, true)["level"], "verified");
+        assert_eq!(a.identities().1[0].1["fingerprint"], first);
+    }
+    assert!(crossed);
+    let json = a.conv_json(CONV, true);
+    assert_eq!(json["keyChanged"], true);
+    assert_eq!(json["verified"], false);
+    assert_eq!(json["level"], "unknown");
+    let id = &a.identities().1[0].1;
+    assert_ne!(id["fingerprint"], first);
+    assert_eq!(id["history"][0]["fingerprint"], first);
+    assert_eq!(id["history"][0]["level"], "verified");
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-crossed"));
+}
+
+/// EN-18 for MLS: a profile that never used it is never held up, whatever the keyring does.
+#[test]
+fn a_profile_that_never_used_mls_is_never_held_up() {
+    use std::sync::atomic::Ordering;
+    for how in ["answers", "later", "never", "no-keyring"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mls-state.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        keys.down
+            .store(matches!(how, "later" | "never"), Ordering::SeqCst);
+        let keys = (how != "no-keyring").then_some(keys);
+        for _ in 0..2 {
+            let a = Mls::new(
+                Some(path.clone()),
+                keys.clone().map(|k| k as Arc<dyn KeyStore>),
+                Arc::new(|| {}),
+            );
+            if how == "later" {
+                keys.as_ref().unwrap().down.store(false, Ordering::SeqCst);
+            }
+            assert_ne!(a.status(), Status::Unreadable, "{how}");
+            assert_eq!(a.plan(CONV), Plan::Plain, "{how}");
+            assert_eq!(a.plan(CONV), Plan::Plain, "{how}");
+            assert!(!path.exists(), "{how}");
+        }
+    }
+}
+
+/// EN-18 for MLS: in every lost state nothing is sent, and receiving goes on: a message of a
+/// session that is no longer known shows as not readable, one of a session still in memory is
+/// read.
+#[test]
+fn receiving_goes_on_while_a_lost_state_holds_sending_up() {
+    use std::sync::atomic::Ordering;
+    for how in ["damaged", "deleted", "keyring", "older"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mls-state.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let b = mls(None, None);
+        let older = {
+            let a = mls(Some(path.clone()), Some(keys.clone()));
+            b.row(CONV, &a.start(CONV).unwrap(), false);
+            a.row(CONV, &b.accept(CONV).unwrap(), false);
+            let older = std::fs::read(&path).unwrap();
+            a.row(CONV, &b.encrypt(CONV, "first").unwrap(), false);
+            older
+        };
+        match how {
+            "damaged" => std::fs::write(&path, b"WCMLS001damaged-damaged-damaged-damaged").unwrap(),
+            "deleted" => std::fs::remove_file(&path).unwrap(),
+            "keyring" => keys.down.store(true, Ordering::SeqCst),
+            _ => std::fs::write(&path, &older).unwrap(),
+        }
+        let a = Mls::new(
+            Some(path.clone()),
+            Some(keys.clone() as Arc<dyn KeyStore>),
+            Arc::new(|| {}),
+        );
+        assert_eq!(a.status(), Status::Unreadable, "{how}");
+        assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"), "{how}");
+        let m = b.encrypt(CONV, "second").unwrap();
+        assert!(
+            matches!(a.row(CONV, &m, false), Some(Body::Note(_))),
+            "{how}"
+        );
+        assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"), "{how}");
+    }
+    // A session built in this run while the keyring did not answer, then the keyring tells of a
+    // lost state: the session in memory still reads, and nothing is sent.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    drop(mls(Some(path.clone()), Some(keys.clone())));
+    std::fs::remove_file(&path).unwrap();
+    keys.down.store(true, Ordering::SeqCst);
+    let a = mls(Some(path.clone()), Some(keys.clone()));
+    let b = mls(None, None);
+    b.row(CONV, &a.start(CONV).unwrap(), false);
+    a.row(CONV, &b.accept(CONV).unwrap(), false);
+    assert_eq!(a.plan(CONV), Plan::Encrypt);
+    keys.down.store(false, Ordering::SeqCst);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    let m = b.encrypt(CONV, "still read").unwrap();
+    assert_eq!(
+        a.row(CONV, &m, false),
+        Some(Body::Text("still read".into()))
+    );
+}

@@ -154,7 +154,17 @@ SettingsPage {
         visible: ["unreadable", "rolled-back", "missing", "blocked"].indexOf(root.view.status) >= 0
                  && !root.locked
         text: App.tr("pgp-start-empty", App.revision)
-        onClicked: Pgp.startEmptyList()
+        onClicked: startEmptyDialog.open()
+    }
+    // Names what is lost; a copy of the file put back comes first (EN-18).
+    ConfirmDialog {
+        id: startEmptyDialog
+        objectName: "startEmptyDialog"
+        title: App.tr("pgp-start-empty-title", App.revision)
+        message: App.tr(root.view.status === "blocked" ? "pgp-start-empty-text-blocked" : "pgp-start-empty-text", App.revision)
+        confirmText: App.tr("pgp-start-empty", App.revision)
+        danger: true
+        onConfirmed: Pgp.startEmptyList()
     }
     // The key list was wiped from memory (panic lock): only reading it again brings it back.
     ColumnLayout {

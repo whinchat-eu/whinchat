@@ -139,7 +139,12 @@ in the same change.
 - When the OpenPGP key list (`pgp-keys.bin`) is missing although the keyring says one was saved,
   Whinchat does not start with an empty list: OpenPGP is blocked until you put the copy back or
   choose "Start with an empty key list" (`docs/pgp.md`). While the keyring does not answer, no
-  message is sent either, until it answers or you start with an empty list for this run.
+  message is sent either, until it answers or you start with an empty list for this run. A list
+  that is gone while the keyring does not answer during the whole run looks like a profile that
+  never used OpenPGP and is not held up.
+- MLS invitations that cross (both sides press "Start" at once) cost one more acceptance: the side
+  whose invitation lost sends nothing until it accepts the other one, and the service can win the
+  race with an invitation of its own, which shows as a changed key (`docs/mls.md`).
 
 ## Security
 

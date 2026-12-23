@@ -63,6 +63,7 @@ error-pgp-unknown-recipient = Not sent: a chosen key is no longer in the list.
 error-pgp-no-encryption-key = Not sent: a key cannot be used to encrypt.
 error-pgp-locked = Not sent: your key needs its passphrase or PIN. Enter it and send again.
 error-pgp-unavailable = Not sent: the OpenPGP keys are not available right now (locked, the key list missing or unreadable, or the key store did not answer). Nothing is sent in the clear.
+error-pgp-lost = Not sent: the OpenPGP key list is missing, does not open or is older than the last one, or the keyring did not answer. It held which conversations use OpenPGP, so nothing is sent until that is settled, and nothing in the clear. Settings > OpenPGP says what to do: first put back a copy of the key list (or unlock the keyring), otherwise start with an empty one.
 error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 KiB).
 error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
 error-pgp-failed = Not sent: the message could not be encrypted.
@@ -112,8 +113,9 @@ error-next-storage = Free some space on the disk and check that the data folder 
 
 # Whinchat-to-Whinchat encryption (MLS, experimental)
 error-mls-off = This conversation has an encrypted session, and the Whinchat encryption is switched off. Nothing was sent. End the session in the bar above the message field to write in plain text.
-error-mls-unreadable = The state of the Whinchat encryption could not be read, so nothing is sent in plain text. Start again in the bar above the message field.
+error-mls-unreadable = The state of the Whinchat encryption could not be read, so nothing is sent in plain text. The bar above the message field says what to do: put back a copy of the state, or start again.
 error-mls-waiting = The other side has not accepted the encrypted chat yet. Nothing was sent; nothing is sent in plain text meanwhile.
+error-mls-crossed = You both started an encrypted chat at the same time, and the other side's invitation counts. Accept it in the bar above the message field. Nothing was sent; nothing is sent in plain text meanwhile.
 error-mls-broken = The encrypted session has to be rebuilt first. Nothing was sent.
 error-mls-state = That is not possible in the current state of the encrypted session.
 error-mls-too-large = The message is too long for an encrypted message (at most 8000 bytes). Nothing was sent.
