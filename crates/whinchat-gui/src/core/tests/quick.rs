@@ -5,7 +5,7 @@ use super::*;
 use crate::core::cache::MemoryKeyStore;
 use crate::core::notify::{Clock, NotificationSink, RecordingSink};
 use crate::core::quick::{Entry, Outcome};
-use crate::core::{MessageCommand, NotifyCommand, QuickCommand};
+use crate::core::{MessageCommand, NotifyCommand, PrivacyCommand, QuickCommand};
 use std::sync::atomic::{AtomicI64, Ordering as AtomicOrdering};
 
 const ACCT: &str = "corp:p1";
@@ -61,13 +61,24 @@ fn setup(
 }
 
 async fn rig(name: &str) -> Rig {
+    rig_with(name, true).await
+}
+
+/// `keyring` false: there is no keyring, the lists live only in memory.
+async fn rig_with(name: &str, keyring: bool) -> Rig {
     let factory = FakeFactory::new(&["p1"]);
     let keys = Arc::new(MemoryKeyStore::default());
     let sink = Arc::new(RecordingSink::default());
     let clock = Arc::new(TestClock {
         now: AtomicI64::new(START),
     });
-    let h = start_with(name, &factory, setup(&keys, &sink, &clock));
+    let prepare = setup(&keys, &sink, &clock);
+    let h = start_with(name, &factory, move |cfg, dir| {
+        prepare(cfg, dir);
+        if !keyring {
+            cfg.key_store = None;
+        }
+    });
     h.ready(&["p1"]).await;
     let fake = factory.fake("p1");
     Rig {
@@ -168,6 +179,45 @@ async fn the_reminder_follows_hide_content_pause_and_the_open_conversation() {
         r.sink.sent()[0].body,
         "You asked to be reminded about this conversation."
     );
+}
+
+#[tokio::test]
+async fn a_reminder_while_locked_does_not_name_the_conversation() {
+    // No keyring: the marks exist nowhere else, so they stay in memory while locked.
+    let r = rig_with("quick-locked-memory", false).await;
+    r.h.send(later("c2", "1h"));
+    until_ok("listed", || later_list(&r).len() == 1).await;
+    assert_eq!(r.h.core.quick_view().status, "memory");
+    r.h.core.panic_lock();
+    assert!(r.h.core.is_locked());
+    r.clock.advance(HOUR + 1_000);
+    r.h.core.quick_tick();
+    until_ok("announced", || !r.sink.sent().is_empty()).await;
+    let n = &r.sink.sent()[0];
+    assert_eq!(n.title, "Reply later");
+    assert_eq!(n.body, "You asked to be reminded about this conversation.");
+}
+
+#[tokio::test]
+async fn the_panic_lock_takes_the_marks_out_of_memory_and_the_reminder_waits_for_unlocking() {
+    let r = rig("quick-locked").await;
+    r.h.send(later("c2", "1h"));
+    until_ok("listed", || later_list(&r).len() == 1).await;
+    r.h.core.panic_lock();
+    // The second step of the lock writes the marks and drops them from memory.
+    until_ok("out of memory", || later_list(&r).is_empty()).await;
+    r.clock.advance(HOUR + 1_000);
+    r.h.core.quick_tick();
+    r.h.idle().await;
+    assert!(r.sink.sent().is_empty());
+    r.h.send(Command::Privacy(PrivacyCommand::Unlock(Password(
+        String::new(),
+    ))));
+    until_ok("unlocked", || !r.h.core.is_locked()).await;
+    assert_eq!(later_list(&r).len(), 1);
+    r.h.core.quick_tick();
+    until_ok("announced", || !r.sink.sent().is_empty()).await;
+    assert_eq!(r.sink.sent()[0].title, "Demo Charlie");
 }
 
 #[tokio::test]

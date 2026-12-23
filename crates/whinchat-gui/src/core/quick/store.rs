@@ -765,6 +765,39 @@ mod tests {
     }
 
     #[test]
+    fn the_panic_lock_drops_the_lists_and_unlocking_reads_them_again() {
+        let d = dir("lock");
+        let path = d.join("quick.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        put(&a, "before");
+        // The lock writes what changed first.
+        a.lock_keys();
+        assert!(names(&a).is_empty());
+        let sealed = std::fs::read(&path).unwrap();
+        // Locked: a change is not kept and nothing is written.
+        put(&a, "while locked");
+        a.flush();
+        assert!(names(&a).is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), sealed);
+        a.unlock();
+        assert_eq!(names(&a), ["before"]);
+        assert_eq!(a.status(), Status::Stored);
+        // Without a keyring the lists exist nowhere else: the lock keeps them.
+        let b = QuickStore::open(None, None);
+        put(&b, "memory only");
+        b.lock_keys();
+        assert_eq!(names(&b), ["memory only"]);
+        // Nor does a list that could not be written go.
+        keys.down.store(true, Ordering::SeqCst);
+        let c = QuickStore::open(Some(d.join("other.bin")), Some(keys));
+        put(&c, "unwritten");
+        c.lock_keys();
+        assert_eq!(names(&c), ["unwritten"]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn destroy_removes_the_file_and_the_keys() {
         let d = dir("destroy");
         let path = d.join("quick.bin");
