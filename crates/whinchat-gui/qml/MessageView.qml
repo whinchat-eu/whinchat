@@ -318,7 +318,7 @@ Rectangle {
 
     TextEdit { id: clip; visible: false }
     // The header buttons that do not fit a small pane.
-    Menu {
+    AppMenu {
         id: moreMenu
         objectName: "headerMoreMenu"
         MenuItem {
@@ -339,8 +339,14 @@ Rectangle {
             text: App.tr("window-open", App.revision)
             onTriggered: root.windowRequested(root.accountId, root.convId)
         }
+        MenuItem {
+            visible: root.videoCallsOn
+            height: visible ? implicitHeight : 0
+            text: App.tr("call-start-video", App.revision)
+            onTriggered: Calls.start(root.accountId, root.convId, "video")
+        }
     }
-    Menu {
+    AppMenu {
         id: msgMenu
         property var bubble: null
         property string selected: ""
@@ -622,7 +628,8 @@ Rectangle {
                 }
                 IconButton {
                     objectName: "callVideoButton"
-                    visible: root.videoCallsOn
+                    // A small pane has it in the menu "More actions": the title keeps its room.
+                    visible: root.videoCallsOn && !root.tight
                     glyph: "video-camera"
                     tip: App.tr("call-start-video", App.revision)
                     onClicked: Calls.start(root.accountId, root.convId, "video")
