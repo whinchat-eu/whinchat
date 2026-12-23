@@ -80,6 +80,10 @@ const SECRET_KEYS: &[&str] = &[
     "usercode",
     // An HLS key as the app names it (live_stream::Stream).
     "decryptionkeyvalue",
+    // Matrix's key backup; TDLib's database key and the app's API hash.
+    "recoverykey",
+    "databaseencryptionkey",
+    "apihash",
 ];
 
 /// Keys whose whole value goes, however short its strings: an HLS stream's
@@ -90,6 +94,7 @@ fn is_secret_key(n: &str) -> bool {
     n.ends_with("token")
         || n.ends_with("secret")
         || n.ends_with("password")
+        || n.ends_with("passphrase")
         // PKCE's code_verifier.
         || n.ends_with("verifier")
         || SECRET_KEYS.contains(&n)
@@ -292,7 +297,7 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
         // `proofToken`, `code_verifier`) and the OAuth device and user codes.
         const PARAMS: &str = "[a-z0-9_]*token|[a-z0-9_]*secret|[a-z0-9_]*verifier|device_?code|user_?code|code|client_?assertion|assertion|password|passwd|pwd|passcode|sig|signature|tempauth|key|api_?key|auth_?key|otc";
         // JSON keys that carry one (any `…token`, `…secret`, `…password`).
-        const KEYS: &str = "[a-z0-9_.-]*token|[a-z0-9_.-]*secret|[a-z0-9_.-]*password|[a-z0-9_.-]*verifier|device_?code|user_?code|passwd|pwd|passcode|meeting_?passcode|authorization|proxy-authorization|cookie|set-cookie|assertion|client_?assertion|sig|signature|tempauth|api_?key|auth_?key|access_?key|otc|credentials?";
+        const KEYS: &str = "[a-z0-9_.-]*token|[a-z0-9_.-]*secret|[a-z0-9_.-]*password|[a-z0-9_.-]*verifier|device_?code|user_?code|passwd|pwd|passcode|meeting_?passcode|authorization|proxy-authorization|cookie|set-cookie|assertion|client_?assertion|sig|signature|tempauth|api_?key|auth_?key|access_?key|otc|credentials?|[a-z0-9_.-]*passphrase|recovery_?key|database_?encryption_?key|api_?hash";
         compile(vec![
             // Headers and their values, to the end of the value: a quoted
             // value to its closing quote (escaped quotes inside it, anything stuck
@@ -360,8 +365,11 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
                 format!(r#"(?i)\b({KEYS})(\s*[:=]\s*)(Some\()?"(?:[^"\\]|\\.)*""#),
                 "$1$2$3\"<redacted>\"",
             ),
-            // A Synapse access token (`syt_<user>_<random>_<check>`) on its own.
-            (r"\bsyt_[A-Za-z0-9_]{10,}".into(), "<token>"),
+            // A Matrix token on its own: Synapse's access and refresh tokens
+            // (`syt_<user>_<random>_<check>`, `syr_…`) and the authentication
+            // service's access, refresh and compatibility tokens (`mat_`, `mar_`,
+            // `mct_`, `mcr_`).
+            (r"\b(?:sy[tr]|ma[tr]|mc[tr])_[A-Za-z0-9_]{10,}".into(), "<token>"),
             // An OAuth code; an error code ("Forbidden") stays.
             (
                 r#"(?i)"code"(\s*:\s*)"[^"\\]{65,}""#.into(),
@@ -623,6 +631,25 @@ mod tests {
             Level::Secrets,
             &["SECRET"],
         );
+    }
+
+    #[test]
+    fn matrix_tokens_of_every_server_kind_and_store_keys_go() {
+        // Synapse's refresh token; the authentication service's access, refresh and
+        // compatibility tokens (what a password sign-in gets on such a homeserver).
+        gone(
+            "syr_ZGVtbw_SECRETaSECRETa_1a2b3c mat_SECRETbSECRETbSECRETb_1a2b3c mar_SECRETcSECRETc_1a2b3c mct_SECRETdSECRETd_1a2b3c mcr_SECRETeSECRETe_1a2b3c",
+            Level::Secrets,
+            &["SECRET"],
+        );
+        // A store passphrase, a recovery key and TDLib's database key and API hash, as
+        // JSON and as a struct's Debug form.
+        let out = gone(
+            r#"{"@type":"setTdlibParameters","database_encryption_key":"SECRETf","api_hash":"SECRETg","api_id":1} Keys { store_passphrase: "SECRETh", recovery_key: "SECRETi", passphrase: "SECRETj" }"#,
+            Level::Secrets,
+            &["SECRET"],
+        );
+        assert!(out.contains(r#""api_id":1"#), "{out}");
     }
 
     #[test]

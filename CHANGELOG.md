@@ -669,6 +669,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The log scrubber also removes the quoted value of a credential field that is not JSON (a
   tracing field `password="…"`, a struct's debug form `access_token: "…"` or `Some("…")`) and
   Synapse access tokens (`syt_…`) on their own.
+- The log scrubber also removes Synapse refresh tokens (`syr_…`) and the access, refresh and
+  compatibility tokens of a Matrix authentication service (`mat_`, `mar_`, `mct_`, `mcr_`), and
+  the values of passphrase, recovery key, TDLib database key and API hash fields.
 - `docs/threat-model.md`: assets, attackers, what is protected and what is not, and the known
   limits; `SECURITY.md` sums it up.
 - The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
