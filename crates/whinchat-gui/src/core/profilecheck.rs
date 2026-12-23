@@ -137,7 +137,8 @@ pub fn newer_text(file: &str) -> String {
 /// there but does not read as a JSON object of at most `max` bytes (the bound its reader has).
 /// Returns whether it did.
 pub fn set_aside_unreadable(path: &Path, max: u64) -> bool {
-    if std::fs::symlink_metadata(path).is_err() {
+    // Only a file: anything else in its place (a folder) is not data, and a write there fails.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return false;
     }
     let ok = super::fsutil::read_bounded(path, max)
@@ -264,6 +265,12 @@ mod tests {
             !set_aside_unreadable(&f, 1024),
             "a missing file stays missing"
         );
+        std::fs::create_dir(&f).unwrap();
+        assert!(
+            !set_aside_unreadable(&f, 1024),
+            "a folder in its place stays"
+        );
+        std::fs::remove_dir(&f).unwrap();
         std::fs::write(&f, r#"{"version":3}"#).unwrap();
         assert!(!set_aside_unreadable(&f, 1024), "a good file stays");
         for (n, bad) in [&b"{\"version\":3,\"acc"[..], b"\xff\xfe", b"[1,2]"]
