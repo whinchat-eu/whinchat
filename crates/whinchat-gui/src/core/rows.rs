@@ -754,7 +754,7 @@ mod tests {
             (ConvRow::ROLES.len(), 15),
             (MsgRow::ROLES.len(), 19),
             (TrafficRow::ROLES.len(), 10),
-            (SheetRow::ROLES.len(), 6),
+            (SheetRow::ROLES.len(), 7),
             (AreaRow::ROLES.len(), 4),
         ] {
             assert_eq!(roles, cells);
