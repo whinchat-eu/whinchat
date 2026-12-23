@@ -134,7 +134,7 @@ mod tests {
         let msg = rich(&"**a** ".repeat(1400));
         assert!(msg.text.len() < MAX_FORMATTED_BYTES);
         assert!(formatted_body(&msg).is_err());
-        assert!(crate::ops::message_content(&msg).is_err());
+        assert!(crate::ops::message_content(&msg, false).is_err());
     }
 
     #[test]
