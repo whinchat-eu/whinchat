@@ -26,8 +26,10 @@ in the same change.
   offscreen, without a graphics card. They say nothing about rendering speed on your hardware.
 - **Fuzzing** covers the parsers that read untrusted input (`docs/fuzzing.md`), with short runs
   on one machine; it is not a continuous campaign.
-- Some end-to-end call tests (`scripts/call-integration.sh`) failed now and then on a heavily
-  loaded machine (sound share below the threshold after a recovery); the cause is not proven.
+- The sound test of the Talk group call through a signaling server (`CALL_HPB=1`) failed now and
+  then. The cause was the mixer, which played a late voice shifted in time; since the fix the full
+  run passed 14 of 14 times. Other end-to-end call tests can still be slow on a heavily loaded
+  machine.
 
 ## Services
 
@@ -42,7 +44,13 @@ in the same change.
 - **Large accounts.** The list is paged, but Teams, Talk, Matrix and Mattermost have no page API
   for it: the backend reads the whole list once and hands out pages from it (kept for 120
   seconds). Matrix reads at most 5,000 rooms. The title search asks the service only on Telegram;
-  elsewhere it searches the list the backend has read. Setting or clearing the list filter at 5,000 rows takes 90 to 140 ms.
+  elsewhere it searches the list the backend has read. A search the service could not answer
+  shows an error with a retry, not "no hits". Setting or clearing the list filter at 5,000 rows
+  takes 90 to 140 ms.
+- **Matrix, read receipts off:** a private read receipt (`m.read.private`) and the `m.fully_read`
+  marker still go to your own homeserver (so the unread count follows you to your other devices);
+  nobody else sees them. Whether to send nothing at all is still open.
+- **Typing notices** are neither sent nor shown, so there is no switch for them.
 
 ## Calls
 
@@ -54,8 +62,9 @@ in the same change.
   `scripts/hpb-instance.sh`, not against a production setup). Matrix: one to one in chats of exactly two
   people; MatrixRTC room calls are not supported. Teams and Telegram calls are not carried; the
   call list only shows a hint.
-- **Video** is one to one only (Talk and Matrix, VP8) and chosen when the call starts: a voice call
-  cannot become a video call, and video cannot be added later in the call. When you switch the
+- **Video** (VP8) works one to one on Talk and Matrix and in Talk group calls through a signaling
+  server, and is chosen when the call starts: a voice call cannot become a video call, and video
+  cannot be added later in the call. When you switch the
   camera off the other side sees a black picture, not a notice. Video in group calls is tested
   only against the local signaling server and Janus. A full HD screen at 30 frames per second is at the limit of the decoder. The Flatpak has
   no camera access (no camera portal path, no `--device=all`).
@@ -82,6 +91,22 @@ in the same change.
   calls' actor has already sent to the server (start, accept) is not aborted; the server may hear
   of the hang-up up to 20 seconds later.
 
+## Profile and start
+
+- **One program per profile.** A second start on the same profile ends at once. A profile written
+  by a newer version is not opened at all, so that this version cannot damage it. Both messages
+  go only to the terminal (standard error): started from the application menu, the window simply
+  does not open. Start `whinchat` in a terminal to read why (`docs/data-layout.md`, "When the
+  profile does not open").
+- **Going back to an older version** needs a copy of the profile made with it; older versions do
+  not have these checks and may damage a newer profile.
+
+## Pictures in messages
+
+- A picture address in a message stays a link: Whinchat never loads it, not even after a click
+  on "Load". Pictures come from attachments (read in the sandboxed decoder) and from link previews
+  you ask for (`docs/link-previews.md`).
+
 ## Voice messages
 
 - A paused recording (at most 5 minutes) stays in the memory of the interface while the window
@@ -96,13 +121,19 @@ in the same change.
   writes to whom, when, how often, roughly how long, and that MLS is used. The suite is not
   post-quantum. No group chats, no second device. Messages are processed only while the
   conversation is shown, so a key renewal outside the loaded history can put the session out of
-  step (it is then rebuilt; nothing falls back to plain text). Comparing the safety number is up
+  step (it is then rebuilt; nothing falls back to plain text). When the stored MLS state is lost,
+  damaged or cannot be read (or the keyring does not answer), the chats that had a session send
+  nothing on Talk and Mattermost until you press "Start again" in the bar above the message field;
+  this costs availability on purpose. Comparing the safety number is up
   to you; there is no camera scan of its QR code (the scan exists for OpenPGP key codes only).
   See `docs/mls.md`.
 - **OpenPGP** messages are experimental and not reviewed by others. New keys are stored with
   Argon2id and AES-256/OCB, which GnuPG 2.4 cannot import; the key backup therefore holds a copy
   locked the older way (iterated S2K), behind the passphrase of the backup file. See
   `docs/keys-and-trust.md`.
+- When the OpenPGP key list (`pgp-keys.bin`) is missing although the keyring says one was saved,
+  Whinchat does not start with an empty list: OpenPGP is blocked until you put the copy back or
+  choose "Start with an empty key list" (`docs/pgp.md`).
 
 ## Security
 

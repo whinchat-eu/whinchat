@@ -186,7 +186,8 @@ a public room (the test uses private rooms).
 
 ## Not supported
 
-- **Group calls, video, screen sharing, call-level end-to-end keys** (see "Calls").
+- **Group calls (MatrixRTC) and call-level end-to-end keys** (see "Calls (one to one)"); video
+  and screen sharing work in one-to-one calls only.
 - **OIDC-native sign-in** (the account-management flow of the newest servers): the sign-in
   uses the classic `m.login.sso` / `m.login.token` exchange, which servers keep for clients
   that are not registered with the identity provider.

@@ -236,10 +236,10 @@ may differ between TDLib versions. Check them in the first real test below.
   signing out removes the whole staging folder. The call waits up to 30 minutes
   for the confirmation.
 - **Logs.** No file name, path or content is in an error text or a log.
-- **Not wired yet.** The Qt front end resolves the staging folder per backend
-  in its own code (`staging_resolver`); Telegram is not added there by this
-  change, so until it is the front end sends only files up to 1 MiB (inline)
-  to a Telegram account.
+- **Front end.** The Qt front end finds the staging folder of every backend,
+  Telegram included, through `whinchat_protocol::paths::staging_path` (its
+  `staging_resolver`): a file up to 1 MiB goes inline, a larger one is copied
+  there and sent by path, up to the limit above.
 
 ## Data at rest
 

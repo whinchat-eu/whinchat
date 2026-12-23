@@ -102,13 +102,15 @@ that applies nothing is connected); the media transport itself
 
 ## Limits
 
-* **Tested against local containers, not against a browser.** Besides the mock server and a fake
+* **Tested against local containers only.** Besides the mock server and a fake
   signaling WebSocket (`calls_tests.rs`, `hpb_tests.rs`), the end-to-end tests
   (`docs/calls.md`, "End-to-end tests") run a one-to-one call through the internal signaling of a
   real Talk, and one-to-one calls and voice and video group calls of three through a real
   signaling server, Janus and coturn (`scripts/hpb-instance.sh`), with the real media process.
-  Screen sharing through the signaling server, the Talk web client and a signaling server on
-  another host are not tested.
+  The Talk web UI of the local Nextcloud was called both ways, with sound and video, one to one
+  through the internal signaling (`docs/calls.md`, "Interop with web clients"). Not tested: screen
+  sharing through the signaling server, the web client in a group call or through a signaling
+  server, a signaling server on another host, and any real server.
 * **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
   the Nextcloud app store, which needs internet; the official image does not bundle it.
 * **A second offer of the web client.** When the web client does not get our answer within 10 s,

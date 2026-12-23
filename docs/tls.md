@@ -1,7 +1,8 @@
 # TLS
 
-All network connections of the app and of both backends (Teams, Nextcloud
-Talk and Matrix) use rustls with the aws-lc-rs provider. OpenSSL is no longer a
+All network connections of the app and of the backends Teams, Nextcloud Talk,
+Matrix and Mattermost use rustls with the aws-lc-rs provider (Telegram's
+connections belong to TDLib, which brings its own TLS). OpenSSL is no longer a
 dependency of the app (`libssl-dev` is not needed to build it). The shared
 setup is the crate `whinchat-tls`.
 

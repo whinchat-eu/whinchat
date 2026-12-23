@@ -61,6 +61,9 @@ Protected:
 - Links: tracking parameters are removed; a preview needs a click, and then only public `https`
   hosts are fetched, every address checked (`docs/link-previews.md`).
 - File names are cleaned before they touch the disk.
+- A picture address in a message is never loaded, and foreign text outside the message body
+  (reactions, pins, names) is shown as plain text, never as Qt rich text, so a message cannot
+  make the program contact a host without a click.
 - "Hide my IP address" makes calls relayed only (TURN).
 
 Not protected:

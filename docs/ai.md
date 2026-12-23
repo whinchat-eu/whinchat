@@ -219,7 +219,7 @@ connection log.
 | `~/.local/share/whinchat/models/<id>/` | An installed model (0700, files 0600), plus the generated `config.yml`. |
 | keyring entry `whinchat` / `ai-summary-token` | The bearer token of the summary server. |
 
-"Delete all local data" removes the first three.
+"Delete all local data" removes the three files and the keyring entry.
 
 ## Code
 

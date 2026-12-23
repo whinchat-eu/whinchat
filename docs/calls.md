@@ -128,7 +128,7 @@ invented. What the rules say for a call:
 | Notifications switched off for that area | no | yes |
 | A focus profile that does not let the conversation through | no | yes |
 | Contact marked as an **alarm** contact | **yes**, breaks through pause, quiet hours and a focus profile | yes |
-| Text rules (keywords, regular expressions) | not applied: a call has no text | - |
+| Text rules (keywords) | not applied: a call has no text | - |
 | Lock screen on | no window, no names; a neutral notification ("Incoming call", no name) if notifications are allowed, else only the log without names | yes, without names |
 | Calls forbidden by the organisation | the call is refused at once and logged | yes, as "not allowed" |
 
