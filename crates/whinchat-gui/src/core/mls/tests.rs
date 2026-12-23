@@ -471,6 +471,11 @@ fn a_lost_state_never_opens_plain_text() {
     assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
     // A backend that never holds a session is not held up.
     assert_eq!(a.plan(other), Plan::Plain);
+    // Whatever happens next writes nothing over the loss and keeps the block.
+    let _ = a.start(CONV);
+    a.forget_account("talk:a1");
+    assert_eq!(a.status(), Status::Unreadable);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
     a.forget_unreadable();
     assert_eq!(a.plan(CONV), Plan::Plain);
     // Deleted file: the keyring's counter says there was one.

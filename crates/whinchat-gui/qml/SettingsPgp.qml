@@ -145,11 +145,13 @@ SettingsPage {
         Layout.fillWidth: true
         Accessible.role: Accessible.AlertMessage
     }
-    // The stored list is gone: nothing is written or encrypted until the person chooses this.
+    // The stored list is gone or did not open: nothing is written or encrypted until the
+    // person chooses this.
     AppButton {
         id: startEmptyButton
         objectName: "startEmptyButton"
-        visible: root.view.status === "missing" && !root.locked
+        visible: (root.view.status === "missing" || root.view.status === "unreadable"
+                  || root.view.status === "rolled-back") && !root.locked
         text: App.tr("pgp-start-empty", App.revision)
         onClicked: Pgp.startEmptyList()
     }

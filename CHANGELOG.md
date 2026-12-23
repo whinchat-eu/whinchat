@@ -1303,6 +1303,14 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   lost file, so "normal sending" could be plain text in one of them. A conversation set to
   OpenPGP while OpenPGP is switched off as a whole refuses to send instead of sending in the
   clear.
+- OpenPGP: a key list that does not open or is older than the last one written blocks sending
+  the same way, and no longer gives way to a new empty list at the next change on the settings
+  page (switching on, an import, a conversation setting, a removed account), which turned the
+  chats set to OpenPGP into plain text. Only "Start with an empty key list" ends the block.
+- A file name in the message menu ("Save …") and in the tooltips of the file buttons is shown as
+  text. Both labels read markup (an `<img>` in the menu entry crashes Qt 6.12); received names
+  reach them only through `sanitize_filename`, which already replaces `<` and `>`, so this is
+  a second line of defence.
 - MLS: an older copy of the state put back, a state or a session of another version, and switching
   the feature off while the state is lost no longer let a protected chat send in plain text; the
   settings page offers "start again" as well.

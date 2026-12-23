@@ -947,3 +947,59 @@ fn switched_off_as_a_whole_a_conversation_set_to_it_sends_nothing() {
     r.pgp.set_enabled(false);
     assert_eq!(r.pgp.plan("a|c"), Plan::Plain);
 }
+
+/// A lost list (gone, unreadable, or an older copy put back) keeps refusing every send through
+/// whatever the person does on the key page next (switch on, import a key, set a conversation,
+/// forget an account): those writes would start a new, empty list in which no conversation is set
+/// to OpenPGP, so the ones that were would send in the clear. Only "start with an empty key list"
+/// ends the block.
+#[test]
+fn only_starting_with_an_empty_list_ends_the_block_of_a_lost_one() {
+    use crate::core::pgp::Plan;
+    let refused = Plan::Refuse(SendError::Unavailable);
+    let bob = generate("bob@example.invalid", None);
+    for how in ["unreadable", "rolled-back", "missing"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pgp-keys.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        {
+            let r = rig_with(Some(path.clone()), Some(keys.clone()));
+            r.pgp.set_enabled(true);
+            r.pgp.set_conv("a|old", true, &[], None);
+        }
+        let older = std::fs::read(&path).unwrap();
+        {
+            let r = rig_with(Some(path.clone()), Some(keys.clone()));
+            r.pgp.set_conv("a|new", true, &[], None);
+        }
+        match how {
+            "unreadable" => {
+                let mut bytes = std::fs::read(&path).unwrap();
+                let last = bytes.len() - 1;
+                bytes[last] ^= 1;
+                std::fs::write(&path, &bytes).unwrap();
+            }
+            "rolled-back" => std::fs::write(&path, &older).unwrap(),
+            _ => std::fs::remove_file(&path).unwrap(),
+        }
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(r.view("")["status"], how);
+        assert_eq!(r.pgp.plan("a|old"), refused, "{how}");
+        // What the person may do next on the key page.
+        r.pgp.set_enabled(true);
+        r.pgp
+            .import_bytes(&public_armor(&bob), ImportKind::Public, Source::File);
+        r.pgp.set_conv("p:x|c", true, &[], None);
+        r.pgp.forget_account("p:x");
+        assert_eq!(r.view("")["status"], how, "{how}");
+        assert_eq!(r.pgp.plan("a|old"), refused, "{how}");
+        drop(r);
+        // A restart does not end it either.
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(r.pgp.plan("a|old"), refused, "{how}");
+        // The person's decision does.
+        r.pgp.start_empty_list();
+        assert_eq!(r.view("")["status"], "stored", "{how}");
+        assert_eq!(r.pgp.plan("a|old"), Plan::Plain, "{how}");
+    }
+}

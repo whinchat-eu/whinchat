@@ -90,6 +90,39 @@ Item {
             mv.closeMedia()
             tryVerify(() => !mv.pictureViewer.visible && !mv.fileGallery.visible && !mv.composerItem.recorderItem.dialog.visible)
         }
+        function test_a_file_name_in_the_menu_and_in_the_tips_is_shown_as_text() {
+            // The sender chose the name: a menu entry and the shared tooltip read markup, and an
+            // `<img>` there loads from its server (and ends the program on Qt 6.12).
+            App.mutateMessages("corp:alpha", "c2", list => {
+                list.push({ id: "mark1", sender: "Demo Delta", text: "", sentAtMs: Date.now(), fromMe: false, pending: false, failed: false, externalUnlocked: false,
+                            attachmentsJson: JSON.stringify([{ id: "mk1", name: "<img src=\"p.png\">.png", size: 10, mime: "image/png", kind: "image", thumb: false }]) })
+                return list
+            })
+            wait(300)
+            const list = mv.messageList
+            let b = null
+            for (let i = 0; i < list.count && !b; i++) {
+                list.positionViewAtIndex(i, ListView.Contain)
+                const it = list.itemAtIndex(i)
+                if (it && it.msgId === "mark1") b = it
+            }
+            verify(b, "the message")
+            mv.openMenu(b, 10, 10)
+            tryVerify(() => mv.actionMenu.opened)
+            const m = mv.actionMenu
+            let entry = null
+            for (let i = 0; i < m.count; i++) {
+                const it = m.itemAt(i)
+                if (it && it.visible && String(it.text).indexOf("<img") >= 0) entry = it
+            }
+            verify(entry, "the save entry")
+            compare(entry.contentItem.textFormat, Text.PlainText)
+            verify(entry.contentItem.text.indexOf("<img") > 0, entry.contentItem.text)
+            m.close()
+            const tipped = all(b, it => it instanceof IconButton && String(it.tip).indexOf("<img") >= 0)
+            verify(tipped.length > 0, "a button of the card has the name in its tip")
+            compare(tipped[0].ToolTip.toolTip.contentItem.textFormat, Text.PlainText)
+        }
         function test_the_record_button_follows_the_backend() {
             const b = all(mv, it => it.objectName === "recordButton")[0]
             verify(!b.visible, "Teams has no voice messages")

@@ -103,7 +103,12 @@ Item {
             mouseClick(button)
             compare(Pgp.calls[Pgp.calls.length - 1].name, "startEmptyList")
             compare(button.visible, false)
-            Pgp.view = Object.assign({}, Pgp.view, { status: "unreadable" })
+            // A list that did not open blocks sending the same way, and is ended the same way.
+            for (const how of ["unreadable", "rolled-back"]) {
+                Pgp.view = Object.assign({}, Pgp.view, { status: how })
+                compare(button.visible, true, how)
+            }
+            Pgp.view = Object.assign({}, Pgp.view, { status: "stored" })
             compare(button.visible, false)
         }
         function test_notice_text_uses_the_translation() {

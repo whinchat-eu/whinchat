@@ -20,6 +20,9 @@ Button {
     ToolTip.text: tip
     ToolTip.visible: (hovered || visualFocus) && tip !== ""
     ToolTip.delay: 600
+    // A tip can hold another person's text (a file name). The tooltip is one item for all
+    // controls, and its label reads markup (an `<img>` loads from its server): text only.
+    Component.onCompleted: ToolTip.toolTip.contentItem.textFormat = Text.PlainText
 
     background: Rectangle {
         radius: Theme.radiusM
