@@ -83,11 +83,13 @@ outside every host's reach.
 ### Going back to an older version
 
 An older version does not know the new layout: it would find no accounts. To go
-back, move the contents of the matching `<backend>.pre-migration-<n>` folder back
-(for Telegram also `<data>/profiles/<p>/telegram-db` and `<data>/staging`, which are in
-the copy under the same relative paths), and remove `<backend>/.layout-2`. Changes
-made after the move (new accounts, new messages stored by the backend) are not in the
-copy.
+back, first rename the folder `<backend>` (for Telegram also `<data>/telegram`) to a
+name of your choice, so nothing of the new layout stays in its place; then move the
+contents of the matching `<backend>.pre-migration-<n>` folder back (for Telegram also
+`<data>/profiles/<p>/telegram-db` and `<data>/staging`, which are in the copy under the
+same relative paths). With the new layout left in place, a later start of the new
+version finds the new places taken and stops the move at every start. Changes made
+after the move (new accounts, new messages stored by the backend) are not in the copy.
 
 A folder that carries the marker of a later layout (`.layout-3` and up) was moved on
 by a newer version: this version does not touch it and the accounts of that backend
