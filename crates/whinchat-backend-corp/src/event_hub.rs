@@ -374,13 +374,20 @@ fn is_control(ev: &serde_json::Value) -> bool {
 pub(crate) fn event_conversation_id(ev: &serde_json::Value) -> Option<String> {
     let resource = ev.get("resource");
     // Messages link to …/conversations/<id>; thread changes (members,
-    // read horizons) to …/threads/<id>.
+    // read horizons) to …/threads/<id>. A channel reply's link names its
+    // post too ("…@thread.tacv2;messageid=<post>"): the conversation is the
+    // channel.
     let from_link = |link: Option<&serde_json::Value>| {
         let l = link.and_then(|l| l.as_str())?;
         l.split("/conversations/")
             .nth(1)
             .or_else(|| l.split("/threads/").nth(1))
-            .map(|rest| rest.split(['/', '?']).next().unwrap_or(rest).to_string())
+            .map(|rest| {
+                rest.split(['/', '?', ';'])
+                    .next()
+                    .unwrap_or(rest)
+                    .to_string()
+            })
     };
     from_link(resource.and_then(|r| r.get("conversationLink")))
         .or_else(|| from_link(ev.get("resourceLink")))

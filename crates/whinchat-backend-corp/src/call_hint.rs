@@ -160,6 +160,14 @@ mod tests {
     }
 
     #[test]
+    fn a_call_in_a_channel_post_is_a_hint_for_the_channel() {
+        let started = "<partlist alt=\"\"></partlist><callEventType>callStarted</callEventType>";
+        let link = json!({"conversationLink": "https://x/v1/users/ME/conversations/19:c@thread.tacv2;messageid=1"});
+        let n = notices(&push(started, "8:orgid:ann", link), Some(ME));
+        assert_eq!(n[0].conversation.0, "19:c@thread.tacv2");
+    }
+
+    #[test]
     fn an_ended_call_is_ended_and_one_without_duration_is_missed() {
         let ended = "<ended/><partlist alt=\"\" count=\"2\"><part identity=\"8:orgid:ann\"><duration>134</duration></part></partlist><callEventType>callEnded</callEventType><callId>c1</callId>";
         let n = notices(&push(ended, "8:orgid:ann", json!({})), Some(ME));
