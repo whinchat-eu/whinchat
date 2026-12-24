@@ -964,6 +964,8 @@ struct Fake {
     history: Mutex<HashMap<String, Vec<Message>>>,
     send_result: Mutex<Option<ErrorKind>>,
     send_gate: Gate<()>,
+    /// Holds the next `send_message_with` until opened.
+    send_with_gate: Gate<()>,
     /// Held by the first call of the call it is named for, until opened.
     messages_gate: Gate<()>,
     events_gate: Gate<()>,
@@ -1071,6 +1073,7 @@ impl Fake {
             )])),
             send_result: Mutex::new(None),
             send_gate: Mutex::new(None),
+            send_with_gate: Mutex::new(None),
             messages_gate: Mutex::new(None),
             events_gate: Mutex::new(None),
             policy_gate: Mutex::new(None),
@@ -1655,6 +1658,10 @@ impl Backend for Fake {
             ));
             if let Some(doc) = &m.format {
                 self.log(format!("format {conversation} {}", doc.to_source()));
+            }
+            let gate = self.send_with_gate.lock().unwrap().take();
+            if let Some(g) = gate {
+                let _ = g.await;
             }
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
