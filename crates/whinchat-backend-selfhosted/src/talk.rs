@@ -14,6 +14,8 @@ use whinchat_protocol::{
 /// The most mentions, files and reactions read from one message (the limit the other backends
 /// use), so the lists of a message stay far below what one frame of a history may hold.
 pub(crate) const MAX_PER_MESSAGE: usize = 100;
+/// The text a message's placeholders may grow to (bytes) before the rest is left unfilled.
+const MAX_RENDERED: usize = 256 * 1024;
 
 /// `{"ocs":{"meta":{..},"data":T}}`.
 #[derive(Deserialize)]
@@ -200,6 +202,10 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
     let mut out = Text::with_capacity(m.message.len());
     let mut rest = m.message.as_str();
     while let Some(open) = rest.find('{') {
+        // A name may be named again and again: past this the rest stays as it came.
+        if out.text.len() > MAX_RENDERED {
+            break;
+        }
         out.push(&rest[..open]);
         let after = &rest[open + 1..];
         let key_end = after
@@ -496,6 +502,22 @@ mod tests {
 
     fn msg(v: Value) -> ChatMessage {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn placeholders_cannot_blow_up_the_text() {
+        // A long name used many times: the text stays bounded however often it is named.
+        let m = msg(json!({
+            "id": 8, "message": "{mention-user1}{file}".repeat(10_000),
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "bob", "name": "n".repeat(100_000)},
+                "file": {"type": "file", "id": "f", "name": "f".repeat(100_000)}
+            }
+        }));
+        let out = render_full(&m);
+        // At most one name past the bound, then the rest of the message as it came.
+        let bound = MAX_RENDERED + 100_001 + m.message.len();
+        assert!(out.text.len() <= bound, "{}", out.text.len());
     }
 
     #[test]
