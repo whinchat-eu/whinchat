@@ -6,10 +6,11 @@ steps behind each line are in [releasing.md](releasing.md). The workspace versio
 changelog carries the placeholder `YYYY-MM-DD`, the metainfo a draft date). What remains is
 everything that needs the owner: the date, keys, repository, real screenshots, tag.
 
-Release candidate: the final state of the integration branch `feature/p12-extended`, commit
-`<COMMIT>` (set when the branch is frozen). The candidate contains the five comfort features
-catch up quickly, reply later, text snippets, drafts and a status for several accounts, and the
-fixes of the last review round (changelog, sections "Added" and "Fixed").
+Release candidate: the final state of the integration branch `feature/p12-extended`, its tip
+at the freeze (a file cannot name the commit it is part of; the release checklist names it).
+The candidate contains the five comfort features catch up quickly, reply later, text snippets,
+drafts and a status for several accounts, and the fixes of the last review round (changelog,
+sections "Added" and "Fixed").
 
 ## Release notes (draft, English)
 
@@ -149,7 +150,7 @@ fingerprint (`CC83BA26499923C3DCE94C83FC297F71B3DBAFC6`) in `packaging/release-s
 
 Before the tag:
 
-- [ ] The integration branch `feature/p12-extended` (`<COMMIT>`) merged into `dev`, CI green,
+- [ ] The integration branch `feature/p12-extended` (its frozen tip) merged into `dev`, CI green,
       `dev` merged into `main`.
 - [ ] Hand test with real accounts done (the owner's list), findings fixed or listed under
       known limits.
