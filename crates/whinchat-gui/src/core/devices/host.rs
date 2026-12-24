@@ -270,6 +270,12 @@ impl State {
         self.local_video = None;
     }
 
+    /// The scan dialog of a QR code opens or closes; the factory is told as well.
+    fn set_scan(&mut self, on: bool) {
+        self.scan = on;
+        self.factory.scanning(on);
+    }
+
     /// Opens what is wanted and closes what is not, switching a device whose choice changed or
     /// vanished. Returns what could not be opened.
     fn reconcile(&mut self) -> Vec<Failure> {
@@ -725,8 +731,7 @@ impl DeviceHost {
             st.calls.clear();
             st.test = None;
             st.ring = None;
-            st.scan = false;
-            st.factory.scanning(false);
+            st.set_scan(false);
             st.close_all();
         }
         self.changed();
@@ -753,8 +758,7 @@ impl DeviceHost {
                 // tray or minimised, it ends (the microphone does not listen to nobody). So
                 // does a scan of a QR code.
                 st.test = None;
-                st.scan = false;
-                st.factory.scanning(false);
+                st.set_scan(false);
             }
             st.reconcile()
         };
@@ -917,12 +921,10 @@ impl DeviceHost {
             if st.hidden {
                 return Err(DeviceError::Failed);
             }
-            st.scan = true;
-            st.factory.scanning(true);
+            st.set_scan(true);
             let failures = st.reconcile();
             if !st.cam.is_open() {
-                st.scan = false;
-                st.factory.scanning(false);
+                st.set_scan(false);
                 return Err(failures.first().map_or(DeviceError::NoDevice, |f| f.error));
             }
             failures
@@ -935,8 +937,7 @@ impl DeviceHost {
     pub fn scan_stop(&self) {
         {
             let mut st = lock(&self.st);
-            st.scan = false;
-            st.factory.scanning(false);
+            st.set_scan(false);
             st.reconcile();
         }
         self.changed();
