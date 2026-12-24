@@ -389,11 +389,13 @@ fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     while let Some(rest) = [".unreadable", ".rejected", ".bak", ".new"]
         .iter()
         .find_map(|s| base.strip_suffix(s))
-        // `<name>.unreadable-2`, ...: the further copies of a file set aside.
+        // `<name>.unreadable-2`, `<name>.rejected-2`, ...: the further copies of a file set aside.
         .or_else(|| {
-            base.rsplit_once(".unreadable-")
-                .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                .map(|(b, _)| b)
+            [".unreadable-", ".rejected-"].iter().find_map(|s| {
+                base.rsplit_once(s)
+                    .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    .map(|(b, _)| b)
+            })
         })
     {
         base = rest;
@@ -666,6 +668,7 @@ mod tests {
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
             "gui-accounts.json.unreadable-2",
+            "rules.json.rejected-2",
             ".instance.lock",
             "mls-state.bin",
             "mls-state.bin.unreadable",
@@ -712,6 +715,7 @@ mod tests {
             "pgp-keys.bin.unreadable",
             "contacts.bin.tmp",
             "gui-accounts.json.unreadable-2",
+            "rules.json.rejected-2",
             ".instance.lock",
             "mls-state.bin",
             "mls-state.bin.unreadable",

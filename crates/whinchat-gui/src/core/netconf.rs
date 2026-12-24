@@ -25,8 +25,8 @@ use whinchat_tls::netconf::{
 
 use super::fsutil;
 
-const FILE: &str = "netconf.json";
-const MAX_FILE: u64 = 64 * 1024;
+pub(crate) const FILE: &str = "netconf.json";
+pub(crate) const MAX_FILE: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CaEntry {

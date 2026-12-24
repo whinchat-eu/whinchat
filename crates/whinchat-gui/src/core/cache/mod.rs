@@ -68,6 +68,34 @@ const DISK_RETRY_MS: i64 = 60 * 1000;
 const HEAL_RETRY_MS: i64 = 60 * 1000;
 /// Messages per record.
 const PAGE: usize = 100;
+/// Bytes of messages per record, below what a record may hold ([`record::MAX_PLAIN`]).
+const PAGE_BYTES: usize = record::MAX_PLAIN - 64 * 1024;
+
+/// The messages as records of at most [`PAGE`] messages and [`PAGE_BYTES`] bytes, so a run
+/// of large messages never makes a record that cannot be written. A message too big for any
+/// record is left out of the log (it could not be written; memory keeps it for this run).
+fn msg_recs(list: &[CachedMsg]) -> Vec<Rec> {
+    let mut out = Vec::new();
+    let (mut page, mut bytes) = (Vec::new(), 0usize);
+    for m in list {
+        let n = serde_json::to_vec(m).map_or(usize::MAX, |v| v.len().saturating_add(1));
+        if n > PAGE_BYTES {
+            continue;
+        }
+        if page.len() == PAGE || bytes + n > PAGE_BYTES {
+            out.push(Rec::Msgs {
+                list: std::mem::take(&mut page),
+            });
+            bytes = 0;
+        }
+        bytes += n;
+        page.push(m.clone());
+    }
+    if !page.is_empty() {
+        out.push(Rec::Msgs { list: page });
+    }
+    out
+}
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -563,11 +591,7 @@ impl Cache {
                 list: chunk.to_vec(),
             });
         }
-        for chunk in self.index_read().all_of(account).chunks(PAGE) {
-            recs.push(Rec::Msgs {
-                list: chunk.to_vec(),
-            });
-        }
+        recs.extend(msg_recs(&self.index_read().all_of(account)));
         if acct.store.rewrite(&recs).is_ok() {
             acct.dead = 0;
             acct.write_failed = false;
@@ -670,13 +694,8 @@ impl Cache {
                     }
                 }
                 let n = changed.len();
-                for chunk in changed.chunks(PAGE) {
-                    Self::append(
-                        acct,
-                        &Rec::Msgs {
-                            list: chunk.to_vec(),
-                        },
-                    );
+                for rec in msg_recs(&changed) {
+                    Self::append(acct, &rec);
                 }
                 for (conv, id) in deleted {
                     acct.dead += 2;

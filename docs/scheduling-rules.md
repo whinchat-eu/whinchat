@@ -146,8 +146,10 @@ rules did to conversations). It is read like any untrusted input:
   every list and string (names 60 characters, values 100), control characters refused;
 - keys it does not know are ignored with a warning (at most 20 are reported);
 - one flaw rejects the whole file and names the rule, so nothing is half applied;
-- a stored file that does not read is moved to `rules.json.rejected`, not deleted, and the page
-  says so.
+- a stored file that does not read is moved to `rules.json.rejected` (`.rejected-2`, ... when
+  that exists; an earlier copy is never replaced), not deleted, and the page says so. A file
+  of a newer version is not touched: the start ends as for the other files of a newer version
+  (see data-layout.md).
 
 Export writes the rules (without the routes) to a file you choose; import reads one, and asks
 whether to add to or replace the present rules. Nothing happens in the background. An imported

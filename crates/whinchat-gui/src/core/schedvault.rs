@@ -111,8 +111,8 @@ fn open(key: &DataKey, bytes: &[u8]) -> Option<(u64, Zeroizing<Vec<u8>>)> {
 fn sanitize(mut item: Item) -> Option<Item> {
     if !sched::valid_id(&item.id)
         || item.account.is_empty()
-        || item.account.len() > 200
-        || item.conversation.len() > 400
+        || item.account.len() > sched::MAX_ACCOUNT_BYTES
+        || item.conversation.len() > sched::MAX_CONVERSATION_BYTES
         || item.files.len() > sched::MAX_FILES
         || item.files.iter().any(|f| !sched::valid_id(&f.blob))
     {

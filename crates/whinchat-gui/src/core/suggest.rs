@@ -40,10 +40,7 @@ pub fn abbr_for(label: &str) -> String {
         [one] => take(2, one),
         [a, b, ..] => format!("{}{}", take(1, a), take(1, b)),
     };
-    abbr.chars()
-        .take(MAX_ABBR)
-        .collect::<String>()
-        .to_uppercase()
+    abbr.to_uppercase().chars().take(MAX_ABBR).collect()
 }
 
 fn capitalise(s: &str) -> String {
@@ -103,6 +100,11 @@ mod tests {
         assert_eq!(abbr_for("Contoso"), "CO");
         assert_eq!(abbr_for("x"), "X");
         assert_eq!(abbr_for("a b c d"), "AB");
+        assert_eq!(
+            abbr_for("ßß"),
+            "SSS",
+            "within the stored limit after the case change"
+        );
         assert_eq!(abbr_for("..."), "?");
         assert_eq!(abbr_for("élan"), "ÉL");
     }

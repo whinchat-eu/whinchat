@@ -697,7 +697,7 @@ impl Notifier {
         if self
             .last
             .get(&notice.id)
-            .is_some_and(|t| now_ms - t < PER_CONVERSATION_MS)
+            .is_some_and(|t| (0..PER_CONVERSATION_MS).contains(&(now_ms - t)))
         {
             // A flood in one conversation: the newest message waits and replaces the older.
             self.pending.insert(notice.id.clone(), notice);
@@ -741,22 +741,25 @@ impl Notifier {
     /// last minute has room again, the summary of what the limit held back.
     pub fn poll(&mut self, now_ms: i64) -> Vec<Out> {
         let mut out = Vec::new();
+        // A time in the future (the wall clock went back) counts as over, or nothing would
+        // leave the window until the clock caught up again.
+        let over = |t: i64, window: i64| t > now_ms || now_ms - t >= window;
         while self
             .sent
             .front()
-            .is_some_and(|t| now_ms - t >= GLOBAL_WINDOW_MS)
+            .is_some_and(|t| over(*t, GLOBAL_WINDOW_MS))
         {
             self.sent.pop_front();
         }
         self.last
-            .retain(|_, t| now_ms - *t < PER_CONVERSATION_MS.max(GLOBAL_WINDOW_MS));
+            .retain(|_, t| !over(*t, PER_CONVERSATION_MS.max(GLOBAL_WINDOW_MS)));
         let due: Vec<String> = self
             .pending
             .keys()
             .filter(|k| {
                 self.last
                     .get(*k)
-                    .is_none_or(|t| now_ms - t >= PER_CONVERSATION_MS)
+                    .is_none_or(|t| over(*t, PER_CONVERSATION_MS))
             })
             .cloned()
             .collect();
@@ -1176,6 +1179,27 @@ mod tests {
         assert!(n.poll(t0 + 60_001).is_empty(), "one summary only");
         // And normal service goes on.
         assert_eq!(notices(&n.handle(&msg("c99"), t0 + 61_000, 0)).len(), 1);
+    }
+
+    #[test]
+    fn the_wall_clock_going_back_does_not_hold_notices_back() {
+        let mut n = notifier();
+        let t0 = at(1, 12, 0);
+        for i in 0..10 {
+            assert_eq!(
+                notices(&n.handle(&msg(&format!("c{i}")), t0 + i * 100, 0)).len(),
+                1
+            );
+        }
+        // The clock goes back an hour: the stamps of the last minute now lie in the future.
+        let back = t0 - 3_600_000;
+        assert_eq!(
+            notices(&n.handle(&msg("c10"), back, 0)).len(),
+            1,
+            "not held back"
+        );
+        // A conversation notified just before the jump is not held for the hour either.
+        assert_eq!(notices(&n.handle(&msg("c0"), back + 1_000, 0)).len(), 1);
     }
 
     #[test]

@@ -30,6 +30,8 @@ const SAMPLE: usize = 200;
 const SAMPLE_TEXT: usize = 400;
 /// The most routes kept (conversations that a rule changed).
 const MAX_ROUTES: usize = 500;
+/// The longest conversation key of a route that a stored file keeps.
+const MAX_ROUTE_KEY: usize = 400;
 /// How many matches the preview lists.
 const PREVIEW_MAX: usize = 20;
 /// The most of a rules file read (start or import): the file and an export are written
@@ -75,7 +77,7 @@ fn routes_from_value(v: &Value) -> HashMap<String, Route> {
         return out;
     };
     for (k, r) in o.iter().take(MAX_ROUTES) {
-        if k.len() > 400 || r.as_object().is_none() {
+        if k.len() > MAX_ROUTE_KEY || r.as_object().is_none() {
             continue;
         }
         let route = Route {
@@ -111,10 +113,9 @@ impl RulesHub {
                 data.rules = parsed.rules;
                 data.routes = routes_from_value(v);
             } else {
-                // Moved aside, not deleted: the person's rules are not ours to destroy.
-                let mut aside = p.as_os_str().to_owned();
-                aside.push(".rejected");
-                let _ = std::fs::rename(p, PathBuf::from(aside));
+                // Moved aside, not deleted: the person's rules are not ours to destroy, and an
+                // earlier copy is never replaced (`.rejected-2`, ...).
+                crate::core::profilecheck::move_aside_as(p, "rejected");
                 data.rejected = true;
             }
         }
@@ -234,7 +235,10 @@ impl Inner {
             if changed {
                 if route.is_empty() {
                     d.routes.remove(&key);
-                } else if d.routes.len() < MAX_ROUTES || d.routes.contains_key(&key) {
+                } else if (d.routes.len() < MAX_ROUTES || d.routes.contains_key(&key))
+                    // As written (escaped), so the file stays within what the loader reads back.
+                    && Value::from(key.as_str()).to_string().len() <= MAX_ROUTE_KEY
+                {
                     d.routes.insert(key.clone(), route);
                 }
                 self.rules.save(&d);

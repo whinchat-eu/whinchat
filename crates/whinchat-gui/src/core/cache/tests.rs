@@ -1158,3 +1158,22 @@ fn an_organisations_limit_caps_the_choice_and_what_was_chosen_before() {
     // Without the limit the person's own setting is back.
     assert_eq!(rig.open().retention("a:1"), Retention::Days7);
 }
+
+#[test]
+fn a_run_of_large_messages_is_written_whole_and_compacts_and_rotates() {
+    let rig = Rig::new("cache-large-run");
+    let c = rig.open();
+    // 100 messages whose stored form (control characters as \u00XX) is far over 4 MiB together.
+    let text = "\u{1}".repeat(20_000);
+    let list: Vec<Message> = (0..100)
+        .map(|i| msg(&format!("m{i:03}"), "c", &text, T0 - 1000 + i))
+        .collect();
+    assert_eq!(c.store_messages("a:1", &list), 100);
+    let accounts = vec!["a:1".to_string()];
+    assert_eq!(c.status(&accounts)["a:1"].state, "ok");
+    assert!(c.rotate_keys().is_ok());
+    drop(c);
+    let again = rig.open();
+    assert_eq!(texts(&again, "a:1", "c").len(), 100);
+    assert_eq!(again.status(&accounts)["a:1"].state, "ok");
+}

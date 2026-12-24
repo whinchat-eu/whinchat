@@ -238,13 +238,25 @@ impl Inner {
         } else {
             vec![account.to_string()]
         };
-        // Up to the newest mention there is, or now: a mention that arrives later is unseen.
-        let now = now_ms();
+        // Up to the newest mention there is, not the clock: a mention that arrives later is
+        // unseen, also when this computer's clock was ahead (the mark is kept and never goes back).
         let mut moved = false;
         {
+            let log = lock(&self.convo.log);
             let mut seen = lock(&self.convo.seen);
             for a in &accounts {
-                moved |= seen.mark(a, conversation, now);
+                let newest = log
+                    .entries()
+                    .iter()
+                    .filter(|e| {
+                        e.account == *a
+                            && (conversation.is_empty() || e.conversation == conversation)
+                    })
+                    .map(|e| e.sent_ms)
+                    .max();
+                if let Some(up_to) = newest {
+                    moved |= seen.mark(a, conversation, up_to);
+                }
             }
         }
         if moved {

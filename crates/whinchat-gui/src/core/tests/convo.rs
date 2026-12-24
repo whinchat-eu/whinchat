@@ -102,6 +102,29 @@ async fn groups_are_newest_first_and_seen_marks_clear_the_badge_for_good() {
 }
 
 #[tokio::test]
+async fn a_seen_mark_goes_up_to_the_newest_mention_not_the_clock() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("convo-seen-clock", &factory);
+    h.ready(&["p1"]).await;
+    let now = crate::core::state::now_ms();
+    let f = factory.fake("p1");
+    f.emit(mention("c1", "z1", "old", now - 60_000));
+    until_ok("counted", || count(&h) == 1).await;
+    convo(
+        &h,
+        ConvoCommand::MentionsSeen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+        },
+    );
+    until_ok("seen", || count(&h) == 0).await;
+    // Dated after the newest seen mention but before this computer's clock (a clock that runs
+    // ahead, or a late delivery): it is new to the person.
+    f.emit(mention("c1", "z2", "late", now - 30_000));
+    until_ok("unseen", || count(&h) == 1).await;
+}
+
+#[tokio::test]
 async fn a_mention_in_the_open_conversation_is_seen_at_once() {
     let factory = FakeFactory::new(&["p1"]);
     let h = start("convo-open", &factory);
@@ -523,6 +546,30 @@ async fn a_thread_answer_goes_into_the_thread_and_shows_at_once() {
     .await;
     until_ok("shown", || thread(&h).is_some_and(|t| t["count"] == 1)).await;
     assert_eq!(thread(&h).unwrap()["replies"][0]["fromMe"], true);
+}
+
+#[tokio::test]
+async fn the_thread_panel_hides_while_its_conversation_is_not_shown() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.threads = true));
+    let h = start("convo-thread-away", &factory);
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    until_ok("open", || thread(&h).is_some()).await;
+    // Another conversation: an answer typed in the panel could not be sent, so it is not there.
+    h.select("corp:p1", "c2");
+    until_ok("hidden", || thread(&h).is_none()).await;
+    h.select("corp:p1", "c1");
+    until_ok("back", || thread(&h).is_some()).await;
 }
 
 #[tokio::test]

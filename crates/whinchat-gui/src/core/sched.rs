@@ -36,6 +36,9 @@ pub const MAX_AHEAD_MS: i64 = 366 * 86_400_000;
 /// The longest name of a conversation or an account kept with an item (file names follow
 /// `whinchat_protocol::sanitize_filename`).
 pub const MAX_NAME_CHARS: usize = 200;
+/// The longest account key and conversation id of an item (bytes) that the stored list keeps.
+pub const MAX_ACCOUNT_BYTES: usize = 200;
+pub const MAX_CONVERSATION_BYTES: usize = 400;
 
 /// Where an item stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

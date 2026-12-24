@@ -206,11 +206,18 @@ impl Inner {
         }
     }
 
-    /// The thread panel's JSON (`""` while it is closed).
+    /// The thread panel's JSON (`""` while it is closed, or while its conversation is not
+    /// shown: an answer typed there could not be sent and would be lost).
     pub(in crate::core::hub) fn convo_thread_view(&self) -> String {
         let open = lock(&self.convo.thread).clone();
         open.map_or_else(String::new, |(a, c, r)| {
-            self.read(|s: &State| s.convo_thread_json(&a, &c, &r))
+            self.read(|s: &State| {
+                if s.convo_shown(&a, &c).is_some() {
+                    s.convo_thread_json(&a, &c, &r)
+                } else {
+                    String::new()
+                }
+            })
         })
     }
 

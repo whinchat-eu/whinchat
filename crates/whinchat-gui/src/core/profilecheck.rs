@@ -91,6 +91,11 @@ pub fn newer_file(paths: &LocalPaths) -> Option<String> {
     {
         return Some(name(p));
     }
+    if let Some(p) = paths.rules_file()
+        && json_of(&p).is_some_and(|v| version_of(&v) > super::rules::VERSION)
+    {
+        return Some(name(&p));
+    }
     let data = paths.drafts.as_deref().and_then(Path::parent)?;
     sealed_files()
         .into_iter()
@@ -150,13 +155,18 @@ pub fn set_aside_unreadable(path: &Path, max: u64) -> bool {
 /// Renames `path` to the first free name of `<name>.unreadable`, `<name>.unreadable-2`, ...:
 /// an earlier copy is never replaced. Returns whether it did.
 pub fn move_aside(path: &Path) -> bool {
+    move_aside_as(path, "unreadable")
+}
+
+/// [`move_aside`] with another tag: `<name>.<tag>`, `<name>.<tag>-2`, ...
+pub fn move_aside_as(path: &Path, tag: &str) -> bool {
     let aside = (1..)
         .map(|n| {
             let mut s = path.as_os_str().to_owned();
             s.push(if n == 1 {
-                ".unreadable".to_string()
+                format!(".{tag}")
             } else {
-                format!(".unreadable-{n}")
+                format!(".{tag}-{n}")
             });
             PathBuf::from(s)
         })
@@ -166,11 +176,16 @@ pub fn move_aside(path: &Path) -> bool {
 
 /// The copies [`set_aside_unreadable`] made of `path` (for "Delete all local data").
 pub fn asides_of(path: &Path) -> Vec<PathBuf> {
+    asides_tagged(path, "unreadable")
+}
+
+/// The copies [`move_aside_as`] made of `path` with `tag`.
+pub fn asides_tagged(path: &Path, tag: &str) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Vec::new();
     };
     let mut prefix = name.to_os_string();
-    prefix.push(".unreadable");
+    prefix.push(format!(".{tag}"));
     let prefix = prefix.to_string_lossy().into_owned();
     std::fs::read_dir(dir)
         .into_iter()
@@ -242,6 +257,12 @@ mod tests {
         assert_eq!(newer_file(&p).as_deref(), Some("gui-accounts.json"));
         assert!(newer_text("gui-accounts.json").contains("newer version"));
         std::fs::write(dir.join("gui-accounts.json"), "{}").unwrap();
+        // The rules file: a newer version is not moved aside as "rejected" by this one.
+        std::fs::write(dir.join("rules.json"), r#"{"version":1,"rules":[]}"#).unwrap();
+        assert_eq!(newer_file(&p), None);
+        std::fs::write(dir.join("rules.json"), r#"{"version":2,"rules":[]}"#).unwrap();
+        assert_eq!(newer_file(&p).as_deref(), Some("rules.json"));
+        std::fs::remove_file(dir.join("rules.json")).unwrap();
         // The sealed files beside the drafts: only a higher number of the same kind counts.
         let p = LocalPaths {
             drafts: Some(dir.join("drafts.bin")),

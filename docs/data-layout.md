@@ -85,11 +85,13 @@ outside every host's reach.
 ### Going back to an older version
 
 An older version does not know the new layout: it would find no accounts. To go
-back, move the contents of the matching `<backend>.pre-migration-<n>` folder back
-(for Telegram also `<data>/profiles/<p>/telegram-db` and `<data>/staging`, which are in
-the copy under the same relative paths), and remove `<backend>/.layout-2`. Changes
-made after the move (new accounts, new messages stored by the backend) are not in the
-copy.
+back, first rename the folder `<backend>` (for Telegram also `<data>/telegram`) to a
+name of your choice, so nothing of the new layout stays in its place; then move the
+contents of the matching `<backend>.pre-migration-<n>` folder back (for Telegram also
+`<data>/profiles/<p>/telegram-db` and `<data>/staging`, which are in the copy under the
+same relative paths). With the new layout left in place, a later start of the new
+version finds the new places taken and stops the move at every start. Changes made
+after the move (new accounts, new messages stored by the backend) are not in the copy.
 
 A folder that carries the marker of a later layout (`.layout-3` and up) was moved on
 by a newer version: this version does not touch it and the accounts of that backend
@@ -109,8 +111,8 @@ them).
 | Situation | What Whinchat does | Way back |
 |---|---|---|
 | A second start on the same profile (same `<config>`) | The second program ends at once with "Whinchat already runs with this profile". The first keeps a lock on `<config>/.instance.lock` for as long as it runs; the system drops it when the program ends, also after a crash. | Use the open window, or end that program first. |
-| A profile saved by a **newer version** (the account store `gui-accounts.json` or a part of `gui.json` with a higher `version`, a sealed file with a higher number in its magic, such as `WCDRAFT3`, or a layout marker `.layout-3`) | The start ends with "This profile was saved by a newer version of Whinchat (file)"; nothing in the profile is changed. For a layout marker the accounts of that backend show an error instead. | Start the newer version again. To use this version anyway, restore a copy of the profile made with it (see below). |
-| The file `gui-accounts.json` or `gui.json` cannot be read (cut, not JSON, too big, no permission) | It is moved aside unchanged as `<name>.unreadable` (`.unreadable-2`, ... when that exists), the defaults are used, and the window says so. The accounts themselves are still found (they come from the backends); their labels, colours and areas, or the settings, start from the defaults. | Repair the file (or give it back its permission), end Whinchat, and rename it back over the new one. "Delete all local data" removes the copies. |
+| A profile saved by a **newer version** (the account store `gui-accounts.json`, a part of `gui.json` or `rules.json` with a higher `version`, a sealed file with a higher number in its magic, such as `WCDRAFT3`, or a layout marker `.layout-3`) | The start ends with "This profile was saved by a newer version of Whinchat (file)"; nothing in the profile is changed. For a layout marker the accounts of that backend show an error instead. | Start the newer version again. To use this version anyway, restore a copy of the profile made with it (see below). |
+| The file `gui-accounts.json`, `gui.json`, `privacy.json` or `netconf.json` cannot be read (cut, not JSON, too big, no permission) | It is moved aside unchanged as `<name>.unreadable` (`.unreadable-2`, ... when that exists), the defaults are used, and the window says so. The accounts themselves are still found (they come from the backends); their labels, colours and areas, or the settings, start from the defaults. | Repair the file (or give it back its permission), end Whinchat, and rename it back over the new one. "Delete all local data" removes the copies. |
 | A sealed file (`drafts.bin`, `pgp-keys.bin`, `mls-state.bin`, `quick.bin`, `scheduled.bin`, `contacts.bin`) cannot be read (no permission, too big) | Its status is `unreadable` and nothing is written over it until it can be read again (each write first tries to read it). The OpenPGP key list and the MLS state move it aside as `<name>.unreadable` instead, as in the next row. | Give the file back its permission; the next start (or write) reads it. For the key list and the MLS state, also rename the copy back. |
 | A sealed file does not open (altered, cut, of another kind, its key is no longer in the keyring) | It is never read as plain text. Its status is `unreadable`. The OpenPGP key list and the MLS state set it aside as `<name>.unreadable` (`.unreadable-2`, ... when that exists; an earlier copy is never replaced); the drafts, bookmarks, scheduled messages and the contact book replace it with the next change of that list (its content cannot be used without its key). Nothing else of the profile is affected. | Put back the keyring together with a copy of the file made at the same time. |
 | `pgp-keys.bin` is missing while the keyring says one was written | See [pgp.md](pgp.md): nothing is written or encrypted until the copy is back or you start with an empty list. | Put the copy back and restart. |

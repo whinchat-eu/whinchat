@@ -988,6 +988,13 @@ impl Backup {
         serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
     }
 
+    /// Reads the undo copy as [`Backup::to_text`] wrote it: the whole settings and account
+    /// store, so the bound is theirs, not that of an export.
+    pub fn load(path: &Path, lang: Option<&str>) -> Option<Self> {
+        let max = 2 * (super::settings::MAX_FILE + store::MAX_FILE);
+        super::fsutil::read_bounded(path, max).and_then(|t| Self::from_text(&t, lang))
+    }
+
     pub fn from_text(text: &str, lang: Option<&str>) -> Option<Self> {
         let v: Value = serde_json::from_str(text).ok()?;
         if v.get("format")?.as_str()? != BACKUP_FORMAT {
@@ -1505,6 +1512,19 @@ mod tests {
         let text = backup.to_text();
         assert_eq!(Backup::from_text(&text, Some("en")), Some(backup.clone()));
         assert!(Backup::from_text("{}", None).is_none());
+        // A large settings file (many long keys of marked conversations) reads back after a restart.
+        let mut big = backup.clone();
+        for i in 0..500 {
+            big.settings
+                .comfort
+                .marked_unread
+                .insert(format!("{i:03}{}", "\"".repeat(600)));
+        }
+        let dir = super::super::settings::temp_dir("backup-undo-big");
+        let path = dir.join("settings-backup.json");
+        std::fs::write(&path, big.to_text()).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 2 * MAX_BYTES);
+        assert!(Backup::load(&path, Some("en")).is_some());
         // An import changed things and added a placeholder; later an account was added by hand.
         let file = Parsed {
             settings: s.clone(),

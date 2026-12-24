@@ -257,11 +257,7 @@ impl Cache {
                 list: chunk.to_vec(),
             });
         }
-        for chunk in self.index_read().all_of(name).chunks(PAGE) {
-            recs.push(Rec::Msgs {
-                list: chunk.to_vec(),
-            });
-        }
+        recs.extend(super::msg_recs(&self.index_read().all_of(name)));
         store.rewrite(&recs).map_err(|_| RotateError::Failed)?;
         store.sync().map_err(|_| RotateError::Failed)?;
         let seq = store.last_seq();

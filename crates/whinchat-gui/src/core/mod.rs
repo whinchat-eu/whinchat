@@ -1254,9 +1254,8 @@ impl LocalPaths {
             v.extend([d.join("scheduled.bin"), d.join("scheduled")]);
         }
         if let Some(r) = self.rules_file() {
-            let mut aside = r.as_os_str().to_owned();
-            aside.push(".rejected");
-            v.extend([r, PathBuf::from(aside)]);
+            v.extend(profilecheck::asides_tagged(&r, "rejected"));
+            v.push(r);
         }
         v
     }
