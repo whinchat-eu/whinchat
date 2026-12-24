@@ -104,10 +104,7 @@ impl<T: Clone> TokenCache<T> {
                 left_s = left.as_secs(),
                 "token reused"
             );
-            // (the lesser of both clocks': after a suspend the monotonic one
-            // has more left than the service counts)
-            let left = left.as_secs().min(e.wall.secs_left().unwrap_or(u64::MAX));
-            return Ok((e.value.clone(), Some(left)));
+            return Ok((e.value.clone(), Some(e.wall.secs_left(left.as_secs()))));
         }
         let generation = self.generation.load(Ordering::SeqCst);
         let asked = Instant::now();

@@ -283,9 +283,7 @@ fn kept(key: &str) -> Option<(String, String, u64)> {
     let c = CACHE.lock().ok()?;
     let e = c.as_ref()?.get(key)?;
     let left = e.until.checked_duration_since(Instant::now())?;
-    // (what's left is the lesser of both clocks': after a suspend the
-    // monotonic one has more left than the service counts)
-    let secs = left.as_secs().min(e.wall.secs_left().unwrap_or(u64::MAX));
+    let secs = e.wall.secs_left(left.as_secs());
     (left > RENEW_BEFORE && !e.wall.is_expired())
         .then(|| (e.access_token.clone(), e.id_token.clone(), secs))
 }

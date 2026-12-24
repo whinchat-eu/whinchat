@@ -2590,24 +2590,22 @@ pub async fn name_events(client: &TeamsClient, chat_id: &str, out: &mut [Message
             }
         }
     }
+    let name = |id: &str| {
+        shown_name(id).unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"))
+    };
     for u in out
         .iter_mut()
         .flat_map(|m| m.reactions.iter_mut())
         .flat_map(|r| r.users.iter_mut())
     {
-        u.name = shown_name(&u.mri)
-            .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
+        u.name = name(&u.mri);
     }
     for f in out.iter_mut().filter_map(|m| m.forward.as_mut()) {
         if f.sender_name.is_empty() {
-            f.sender_name = shown_name(&f.sender_mri)
-                .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
+            f.sender_name = name(&f.sender_mri);
         }
     }
     let meeting = chat_id.starts_with("19:meeting_");
-    let name = |id: &str| {
-        shown_name(id).unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"))
-    };
     let backroom = super::chat::backroom_of(chat_id);
     mark_agent_adds(out);
     for m in out.iter_mut() {
