@@ -29,9 +29,9 @@ Popup {
         const a = (s.abbr || "").toLowerCase()
         if (q === "")
             return 2
-        if (a !== "" && a === q)
+        if (a === q)
             return 0
-        if (a !== "" && a.indexOf(q) === 0)
+        if (a.indexOf(q) === 0)
             return 1
         return s.name.toLowerCase().indexOf(q) >= 0 || Util.fuzzy(q, s.name) >= 0 ? 2 : -1
     }

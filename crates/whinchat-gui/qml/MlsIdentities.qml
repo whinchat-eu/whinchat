@@ -8,17 +8,10 @@ import eu.whinchat.app
 // number is compared in the chat. A blocked key gets no session.
 ColumnLayout {
     id: root
-    readonly property var view: parse(Mls.viewJson)
+    readonly property var view: Util.parseObject(Mls.viewJson) || ({})
     readonly property var identities: view.identities || []
     spacing: Theme.s2
 
-    function parse(text) {
-        try {
-            return JSON.parse(text || "{}")
-        } catch (e) {
-            return {}
-        }
-    }
     function date(ms) {
         return ms === null || ms === undefined ? "" : new Date(ms).toISOString().slice(0, 10)
     }

@@ -294,15 +294,19 @@ fn protect(cert: Cert, passphrase: &str) -> Result<Cert, Error> {
 fn lock<R: KeyRole>(key: Key<SecretParts, R>, pw: &Password) -> Result<Key<SecretParts, R>, Error> {
     let (t, p, m) = ARGON2;
     let s2k = S2K::argon2(t, p, m).map_err(|_| Error::Failed)?;
+    seal(key, s2k, Some(AEADAlgorithm::OCB), pw)
+}
+
+/// `key`'s secret part encrypted with AES-256 under `s2k` (and `aead`, if any).
+fn seal<R: KeyRole>(
+    key: Key<SecretParts, R>,
+    s2k: S2K,
+    aead: Option<AEADAlgorithm>,
+    pw: &Password,
+) -> Result<Key<SecretParts, R>, Error> {
     let (public, mut secret) = key.take_secret();
     secret
-        .encrypt_in_place_with(
-            &public,
-            s2k,
-            SymmetricAlgorithm::AES256,
-            Some(AEADAlgorithm::OCB),
-            pw,
-        )
+        .encrypt_in_place_with(&public, s2k, SymmetricAlgorithm::AES256, aead, pw)
         .map_err(|_| Error::Failed)?;
     Ok(public.add_secret(secret).0)
 }
@@ -339,17 +343,7 @@ fn relock<R: KeyRole>(
     let open = crate::policy::decrypt_secret(key, passphrase)
         .map_err(|_| Error::NeedSecret(fp.into(), SecretKind::Passphrase))?;
     let s2k = S2K::new_iterated(HashAlgorithm::SHA256, 0x3e0_0000).map_err(|_| Error::Failed)?;
-    let (public, mut secret) = open.take_secret();
-    secret
-        .encrypt_in_place_with(
-            &public,
-            s2k,
-            SymmetricAlgorithm::AES256,
-            None,
-            &Password::from(passphrase),
-        )
-        .map_err(|_| Error::Failed)?;
-    Ok(public.add_secret(secret).0)
+    seal(open, s2k, None, &Password::from(passphrase))
 }
 
 fn set_expiry(

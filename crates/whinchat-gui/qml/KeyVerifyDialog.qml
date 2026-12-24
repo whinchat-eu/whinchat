@@ -77,34 +77,14 @@ AppDialog {
         Layout.fillWidth: true
         Accessible.name: App.tr("pgp-fingerprint", App.revision) + " " + PgpUtil.spaced(root.key.fingerprint)
     }
-    Canvas {
+    QrCode {
         id: code
         objectName: "qrCode"
-        readonly property var rows: root.qr.rows || []
-        readonly property int quiet: 4
+        rows: root.qr.rows || []
         Layout.alignment: Qt.AlignHCenter
         Layout.preferredWidth: Theme.px(200)
         Layout.preferredHeight: Theme.px(200)
-        visible: rows.length > 0
-        Accessible.role: Accessible.Graphic
         Accessible.name: App.tr("keys-verify-qr", App.revision)
-        onRowsChanged: requestPaint()
-        onPaint: {
-            const ctx = getContext("2d")
-            ctx.reset()
-            ctx.fillStyle = "#ffffff"
-            ctx.fillRect(0, 0, width, height)
-            const n = rows.length
-            if (n === 0)
-                return
-            const cell = Math.floor(Math.min(width, height) / (n + 2 * quiet))
-            const off = Math.floor((Math.min(width, height) - cell * n) / 2)
-            ctx.fillStyle = "#000000"
-            for (let y = 0; y < n; y++)
-                for (let x = 0; x < n; x++)
-                    if (rows[y].charAt(x) === "1")
-                        ctx.fillRect(off + x * cell, off + y * cell, cell, cell)
-        }
     }
     Txt {
         visible: code.rows.length === 0

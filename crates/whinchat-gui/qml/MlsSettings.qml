@@ -7,7 +7,7 @@ import eu.whinchat.app
 // shows the managed value and cannot be changed.
 ColumnLayout {
     id: root
-    readonly property var view: { try { return JSON.parse(Mls.viewJson || "{}") } catch (e) { return {} } }
+    readonly property var view: Util.parseObject(Mls.viewJson) || ({})
     readonly property bool managed: view.rule === "forbidden" || view.rule === "required"
     spacing: Theme.s2
 
