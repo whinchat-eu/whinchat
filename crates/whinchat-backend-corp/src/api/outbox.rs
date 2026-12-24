@@ -1222,22 +1222,45 @@ impl Drop for RunGuard {
 }
 
 /// The outbox stored at `path`. A file that can't be read as one (cut short
-/// by a crash in an older version) is kept aside as `<name>.bad` rather than
-/// overwritten by the next save, and the outbox starts empty.
+/// by a crash in an older version, no permission, a read error) is kept aside
+/// as `<name>.bad` (`.bad-2`, ... when that exists) rather than overwritten by
+/// the next save, and the outbox starts empty.
 fn load(path: &std::path::Path) -> Vec<Outgoing> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            set_aside(path, &e);
+            return Vec::new();
+        }
     };
     match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(e) => {
-            let aside = path.with_extension("json.bad");
-            tracing::warn!("outbox unreadable ({e}); kept as {}", aside.display());
-            let _ = std::fs::rename(path, &aside);
-            crate::private_fs::make_private(&aside);
+            set_aside(path, &e);
             Vec::new()
         }
     }
+}
+
+/// Renames `path` to the first free `<name>.bad`, `<name>.bad-2`, ...: an
+/// earlier copy is never replaced.
+fn set_aside(path: &std::path::Path, why: &dyn std::fmt::Display) {
+    let Some(aside) = (1..)
+        .map(|n| {
+            path.with_extension(if n == 1 {
+                "json.bad".to_string()
+            } else {
+                format!("json.bad-{n}")
+            })
+        })
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+    else {
+        return;
+    };
+    tracing::warn!("outbox unreadable ({why}); kept as {}", aside.display());
+    let _ = std::fs::rename(path, &aside);
+    crate::private_fs::make_private(&aside);
 }
 
 #[cfg(test)]
@@ -1802,6 +1825,29 @@ mod tests {
             std::fs::read(&aside).unwrap(),
             b"[{\"conversation_id\":\"19:a"
         );
+        // A second bad file never replaces the first copy.
+        std::fs::write(&path, b"[{\"conversation_id\":\"19:b").unwrap();
+        let _ = Outbox::open(Some(path.clone()));
+        assert_eq!(
+            std::fs::read(&aside).unwrap(),
+            b"[{\"conversation_id\":\"19:a"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("outbox.json.bad-2")).unwrap(),
+            b"[{\"conversation_id\":\"19:b"
+        );
+        // A file that can't be read at all (no permission) is kept aside too, not saved over.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&path, b"[]").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read(&path).is_err() {
+                let _ = Outbox::open(Some(path.clone()));
+                assert!(!path.exists());
+                assert!(dir.join("outbox.json.bad-3").exists());
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
