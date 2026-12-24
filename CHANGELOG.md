@@ -857,6 +857,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Reply later: the panic lock withdraws reminders that are on the screen; a reminder that falls
   due while locked does not name the conversation (with a keyring it waits for the unlock); Tab
   and Shift+Tab reach every row of the reply-later list in order.
+- Status for several accounts: set one status on the accounts you choose (status menu or Ctrl+K)
+  for 30 minutes to tomorrow 08:00; each account gets back its previous status afterwards, also
+  after a restart, and accounts that cannot show a status are greyed out with the reason.
 
 ### Changed
 
