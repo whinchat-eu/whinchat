@@ -941,6 +941,38 @@ fn a_reflexive_candidate_names_the_engines_own_base_socket() {
 }
 
 #[test]
+fn a_late_reflexive_candidate_on_a_socket_an_ice_restart_closed_is_ignored() {
+    let mut h = Harness::new(29);
+    h.call(&config(false, false));
+    h.run_until_connected(Duration::from_secs(10));
+    let (&socket, &local) = h.sides[0].sockets.iter().next().expect("a host socket");
+    h.cmd(0, Command::RestartIce { session: S });
+    // The STUN answer for the old socket was still in the pump's queue: it is stale, not a fault
+    // that ends the call.
+    h.cmd(
+        0,
+        Command::AddLocalCandidate {
+            session: S,
+            socket,
+            candidate: format!(
+                "candidate:2 1 udp 1694498815 203.0.113.7 50001 typ srflx raddr {} rport {}",
+                local.ip(),
+                local.port()
+            ),
+        },
+    );
+    assert!(h.sides[0].errors.is_empty(), "{:?}", h.sides[0].errors);
+    assert!(
+        !h.sides[0]
+            .candidates
+            .iter()
+            .any(|c| c.contains("203.0.113.7")),
+        "{:?}",
+        h.sides[0].candidates
+    );
+}
+
+#[test]
 fn a_hostile_peer_gets_nothing_but_a_counter() {
     let mut h = Harness::new(23);
     h.call(&config(false, false));

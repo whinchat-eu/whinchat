@@ -584,6 +584,14 @@ impl WebRtcEngine {
             .sessions
             .get_mut(&session)
             .ok_or(MediaError::UnknownSession)?;
+        // A socket of the engine's that is already gone (an ICE restart closed it while the
+        // interface's STUN answer was on its way): the candidate is stale, not a fault.
+        if candidate.typ == CandidateType::Srflx
+            && socket.0 < s.next_socket
+            && !s.sockets.contains_key(&socket)
+        {
+            return Ok(());
+        }
         // Below EXTERNAL_SOCKET_BASE the sockets are the engine's own: the interface may name one
         // only as the base of a server-reflexive candidate it learnt on that socket.
         if socket.0 < EXTERNAL_SOCKET_BASE
