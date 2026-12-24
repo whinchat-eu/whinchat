@@ -778,3 +778,36 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
     };
     assert_eq!(m.text, "*new*");
 }
+
+/// A message first seen as undecryptable (its key came later, or from the key backup) is
+/// replaced by its decrypted form once, with the reactions it has; then nothing changes.
+#[test]
+fn a_placeholder_is_replaced_when_the_message_comes_decrypted() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    let sealed = json!({"type": "m.room.encrypted", "event_id": "$1", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    assert!(matches!(t.apply(&sealed, &c)[..], [Change::New(_)]));
+    t.apply(&react("$r", ME, "$1", "👍"), &c);
+    assert!(t.apply(&sealed, &c).is_empty());
+    let opened = msg("$1", BOB, "hello", 3);
+    match &t.apply(&opened, &c)[..] {
+        [Change::Edited(m)] => {
+            assert_eq!(m.text, "hello");
+            assert_eq!(m.reactions.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    assert!(t.apply(&opened, &c).is_empty());
+    assert!(t.apply(&sealed, &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    // A message that came readable is never replaced by another event with its id.
+    assert!(t.apply(&msg("$1", BOB, "other", 3), &c).is_empty());
+    // Another sender cannot fill a placeholder.
+    let sealed2 = json!({"type": "m.room.encrypted", "event_id": "$2", "sender": BOB,
+        "origin_server_ts": 4, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    t.apply(&sealed2, &c);
+    assert!(t.apply(&msg("$2", ME, "spoof", 4), &c).is_empty());
+    assert_eq!(t.get("$2").unwrap().text, UNDECRYPTABLE);
+}

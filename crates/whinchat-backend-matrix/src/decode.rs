@@ -432,6 +432,8 @@ struct Entry {
     reactions: Vec<(String, String, String)>,
     /// The votes of a poll message.
     poll: Option<crate::poll::State>,
+    /// Stored as the placeholder of an event that could not be decrypted.
+    undecryptable: bool,
 }
 
 /// The state of the messages seen so far.
@@ -504,6 +506,35 @@ impl Timeline {
         }
     }
 
+    /// A message seen before as an undecryptable placeholder that now came
+    /// decrypted (its key arrived later) takes the placeholder's place; the
+    /// reactions stay. Anything else seen before changes nothing.
+    fn decrypted_later(&mut self, mut m: Message, ev: &Value, undecryptable: bool) -> Vec<Change> {
+        let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
+        let placeholder = self.entries.get(&m.id.0).is_some_and(|e| {
+            e.undecryptable && !e.msg.deleted && !e.msg.edited && e.sender == sender
+        });
+        if undecryptable || !placeholder {
+            return Vec::new();
+        }
+        self.fill_reply(&mut m);
+        let Some(e) = self.entries.get_mut(&m.id.0) else {
+            return Vec::new();
+        };
+        m.reactions = std::mem::take(&mut e.msg.reactions);
+        e.poll = m
+            .poll
+            .is_some()
+            .then(|| {
+                crate::poll::parse_start(ev.get("content").unwrap_or(&Value::Null))
+                    .map(|spec| crate::poll::State::new(spec, &sender))
+            })
+            .flatten();
+        e.msg = m;
+        e.undecryptable = false;
+        vec![Change::Edited(e.msg.clone())]
+    }
+
     /// Applies an event and tells what changed. Applying an event twice
     /// changes no stored message the second time: no `New`, `Edited` or
     /// `Reactions` follows (an event whose target is unknown is reported as
@@ -511,8 +542,9 @@ impl Timeline {
     pub fn apply(&mut self, ev: &Value, ctx: &Ctx<'_>) -> Vec<Change> {
         match decode(ev, ctx) {
             Decoded::Message(mut m) => {
+                let undecryptable = s(ev, "type") == Some("m.room.encrypted");
                 if self.entries.contains_key(&m.id.0) {
-                    return Vec::new();
+                    return self.decrypted_later(m, ev, undecryptable);
                 }
                 self.fill_reply(&mut m);
                 let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
@@ -531,6 +563,7 @@ impl Timeline {
                                     .map(|spec| crate::poll::State::new(spec, &author))
                             })
                             .flatten(),
+                        undecryptable,
                     },
                 );
                 vec![Change::New(m)]
