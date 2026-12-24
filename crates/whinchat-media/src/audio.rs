@@ -30,6 +30,8 @@ const MAX_BACKLOG: usize = 24_000;
 /// The samples a second the receiver decodes at most: twice real time, so a burst after a stall
 /// catches up while a peer that sends far more audio than time passes cannot hold the process.
 const MAX_DECODE_RATE: f64 = 2.0 * 48_000.0;
+/// A packet whose time lies further back than this (one second) is a new start, not a late one.
+const RESYNC_SAMPLES: u64 = 48_000;
 /// The most bytes of one Opus packet we make.
 const MAX_PACKET_BYTES: usize = 1275;
 /// The bitrate we start with: wide band speech with margin.
@@ -238,8 +240,17 @@ impl Receiver {
         };
         let samples64 = samples as u64;
         let mut missing = 0;
+        let end = ts.saturating_add(samples64);
+        if let Some(expected) = self.expected
+            && end <= expected
+            && expected - end > RESYNC_SAMPLES
+        {
+            // The peer's clock went back far (a new stream, a restarted sender): its packets are
+            // not late, the time starts again here.
+            self.expected = None;
+        }
         if let Some(expected) = self.expected {
-            if ts + samples64 <= expected {
+            if end <= expected {
                 // Late or twice: its time has passed.
                 return;
             }
@@ -280,7 +291,7 @@ impl Receiver {
             Ok(n) => self.put(n),
             Err(_) => self.bad += 1,
         }
-        self.expected = Some(ts + samples64);
+        self.expected = Some(end);
     }
 
     /// The next frame of 20 ms as little endian 16 bit PCM, when a whole one is ready.
@@ -449,6 +460,37 @@ mod tests {
             rx.push(ts, &p, at(f));
         }
         assert_eq!(rx.concealed, 0);
+    }
+
+    #[test]
+    fn a_clock_that_goes_far_back_starts_again_and_does_not_mute_the_voice() {
+        let mut tx = Sender::new().unwrap();
+        let mut rx = Receiver::new().unwrap();
+        let mut got = 0usize;
+        for f in 0..100usize {
+            tx.push(&tone(f * FRAME, FRAME), f as u64 * 20_000);
+            let (ts, p) = tx.next_packet().unwrap();
+            // The first half at a late time, the second from zero (the sender started again).
+            let ts = if f < 50 {
+                ts + 10_000_000
+            } else {
+                ts - 50 * FRAME as u64
+            };
+            rx.push(ts, &p, at(f));
+            if f >= 50 {
+                while let Some(frame) = rx.pop() {
+                    got += frame.len() / 2;
+                }
+            } else {
+                while rx.pop().is_some() {}
+            }
+        }
+        assert!(got >= 45 * FRAME, "{got}");
+        // A time at the very end of the range overflows nothing.
+        tx.push(&tone(0, FRAME), 2_000_000);
+        let (_, p) = tx.next_packet().unwrap();
+        rx.push(u64::MAX - 10, &p, at(100));
+        rx.push(u64::MAX, &p, at(101));
     }
 
     #[test]
