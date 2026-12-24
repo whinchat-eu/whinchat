@@ -191,6 +191,10 @@ fn age_ms(ev: &Value, now_ms: i64) -> i64 {
         .map_or(0, |ts| (now_ms - ts).max(0))
 }
 
+fn sdp_fits(sdp: &str) -> bool {
+    !sdp.is_empty() && sdp.len() <= MAX_SDP_BYTES
+}
+
 /// The `a=mid` value of the first media section of an SDP, `"0"` when it has none.
 fn mid_of(sdp: &str) -> String {
     sdp.lines()
@@ -410,7 +414,7 @@ impl Calls {
         let call = self.calls.get_mut(id).ok_or_else(gone)?;
         let bad = || Error::new(ErrorKind::InvalidInput, "Not what this call is waiting for");
         if let CallSignal::Offer(sdp) | CallSignal::Answer(sdp) = signal
-            && (sdp.is_empty() || sdp.len() > MAX_SDP_BYTES)
+            && !sdp_fits(sdp)
         {
             return Err(bad());
         }
@@ -647,7 +651,7 @@ impl Calls {
             .get("offer")
             .filter(|o| text(o, "type") == Some("offer"))
             .and_then(|o| text(o, "sdp"))
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
         else {
             return out;
         };
@@ -734,7 +738,7 @@ impl Calls {
             .get("answer")
             .filter(|a| text(a, "type") == Some("answer"))
             .and_then(|a| text(a, "sdp"))
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
         else {
             return Vec::new();
         };
@@ -795,7 +799,7 @@ impl Calls {
             return Vec::new();
         };
         let Some(sdp) = text(description, "sdp")
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
             .map(str::to_string)
         else {
             return Vec::new();
