@@ -20,7 +20,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, Ctrl+Alt+A/D/H/M/V, F1, F5, F6) are refused as the key |
 | Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
 | Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
-| Shift+Page Up | Jump to the first unread message of the conversation you work in (the line "New"); older messages load until it is there (`docs/comfort.md`). In the message list too; the button "Jump to the first unread message" above the history does the same |
+| Shift+Page Up | Jump to the first unread message of the conversation you work in (the line "New"); older messages load until it is there (`docs/comfort.md`). In the message list and in the composer too (there it is not "select one page up"; Shift+Up and Ctrl+Shift+Home still select). The date grid of the search filters keeps Shift+Page Up for "one year back". The button "Jump to the first unread message" above the history does the same |
 | Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
 | F6, Shift+F6 | Move the focus between areas, list, messages and composer (and the same of the second pane); Tab moves within a part |
 | Enter | Send the message (default) |

@@ -80,7 +80,8 @@ a conversation that has unread messages or a mark it says "Mark as read".
   Working in the other pane or window again after new messages came there puts it above those.
   The line lives in memory only: nothing is stored.
 - **Jump to the first unread message.** Shift+Page Up (in the main window and in chat windows,
-  also while the composer has the focus), or the button "Jump to the first unread message" above
+  also while the composer has the focus, where it replaces "select one page up"; the date grid of
+  the search filters keeps the key for "one year back"), or the button "Jump to the first unread message" above
   the history while the line is above the shown part (Tab reaches it). When the line still sits
   on the first row and older messages exist, they are loaded until the line has found its
   message or nothing older is left.
