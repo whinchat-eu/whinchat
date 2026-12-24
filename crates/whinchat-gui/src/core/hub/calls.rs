@@ -1157,12 +1157,17 @@ impl Actor {
         // Only the candidates the interface accepts reach the engine, and only their addresses
         // receive datagrams of the session.
         let private_ok = self.private_peers.contains(&ck);
-        let signal = match signal {
-            CallSignal::Offer(sdp) => CallSignal::Offer(self.admit_sdp(session, &sdp, private_ok)),
-            CallSignal::Answer(sdp) => {
+        let signal = match (signal, we_offer) {
+            // Only an SDP that goes to the engine makes peers or starts an ICE round.
+            (CallSignal::Offer(sdp), false) => {
+                CallSignal::Offer(self.admit_sdp(session, &sdp, private_ok))
+            }
+            (CallSignal::Answer(sdp), true) => {
                 CallSignal::Answer(self.admit_sdp(session, &sdp, private_ok))
             }
-            CallSignal::Candidate(c) => {
+            // An offer to the one who offers, an answer to the one who answers: not for this call.
+            (CallSignal::Offer(_) | CallSignal::Answer(_), _) => return,
+            (CallSignal::Candidate(c), _) => {
                 let Some(addr) = super::calls_net::peers::admit(&c, private_ok) else {
                     tracing::debug!(target: "whinchat::calls", "a candidate of the other side was refused");
                     return;
@@ -1170,7 +1175,7 @@ impl Actor {
                 let _ = self.pump.allow_peer(session, addr);
                 CallSignal::Candidate(c)
             }
-            other => other,
+            (other, _) => other,
         };
         match (signal, we_offer) {
             (CallSignal::Offer(sdp), false) => {
