@@ -181,8 +181,24 @@ pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
     members
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|m| Some((m.user_id().to_string(), m.display_name()?.to_string())))
+        .map(|m| (m.user_id().to_string(), member_name(&m)))
         .collect()
+}
+
+/// The name a member of a room is shown with: without control, bidirectional
+/// or zero-width characters, the local part when no name is left, and with
+/// the Matrix id when another member has the same name (anyone can choose
+/// any name).
+pub(crate) fn member_name(m: &matrix_sdk::room::RoomMember) -> String {
+    shown_member_name(m.display_name(), m.user_id().as_str(), m.name_ambiguous())
+}
+
+fn shown_member_name(name: Option<&str>, id: &str, ambiguous: bool) -> String {
+    match name.map(crate::sso::clean_name).filter(|n| !n.is_empty()) {
+        None => crate::decode::local_part(id),
+        Some(n) if ambiguous => format!("{n} ({id})"),
+        Some(n) => n,
+    }
 }
 
 /// The unread count of a room: the larger of the server's and the SDK's.
@@ -407,7 +423,10 @@ impl Inner {
         let title = room
             .display_name()
             .await
-            .map_or_else(|_| id.clone(), |n| n.to_string());
+            .map(|n| crate::sso::clean_name(&n.to_string()))
+            .ok()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.clone());
         let kind = if room.is_direct().await.unwrap_or(false) {
             ConversationKind::Direct
         } else {
@@ -843,10 +862,7 @@ impl Inner {
             out.push(Member {
                 person: Person {
                     id: AccountId(m.user_id().to_string()),
-                    display_name: m.display_name().map_or_else(
-                        || crate::decode::local_part(m.user_id().as_str()),
-                        str::to_string,
-                    ),
+                    display_name: member_name(m),
                     detail: Some(m.user_id().to_string()),
                 },
                 verification,
@@ -1507,6 +1523,23 @@ mod tests {
         );
         // A page without the encryption event is all after it.
         assert_eq!(ids(shown_events(page[2..].to_vec(), true, true)), ["$e2e"]);
+    }
+
+    /// A member's name loses what changes the layout, and a name another member has too
+    /// carries the Matrix id.
+    #[test]
+    fn member_names_are_cleaned_and_told_apart() {
+        let id = "@mallory:x.invalid";
+        assert_eq!(
+            shown_member_name(Some("A\u{202e}b\u{200b}\n"), id, false),
+            "Ab"
+        );
+        assert_eq!(
+            shown_member_name(Some("Alice"), id, true),
+            "Alice (@mallory:x.invalid)"
+        );
+        assert_eq!(shown_member_name(Some("\u{202e}"), id, false), "mallory");
+        assert_eq!(shown_member_name(None, id, false), "mallory");
     }
 
     /// A verified person with a device their keys did not sign is not verified.
