@@ -406,9 +406,10 @@ impl Inner {
                 let Ok(root) = ical::parse(data) else {
                     continue;
                 };
+                // Copied into every instance: only one a change could use.
                 let etag = r
                     .text("getetag")
-                    .filter(|e| !e.is_empty())
+                    .filter(|e| check_etag(e).is_ok())
                     .map(str::to_string);
                 for inst in ical::events_in_range(&root, range) {
                     let mut e = inst.event;
