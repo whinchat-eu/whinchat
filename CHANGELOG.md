@@ -860,6 +860,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Status for several accounts: set one status on the accounts you choose (status menu or Ctrl+K)
   for 30 minutes to tomorrow 08:00; each account gets back its previous status afterwards, also
   after a restart, and accounts that cannot show a status are greyed out with the reason.
+- Drafts per conversation, sealed (XChaCha20-Poly1305, key in the keyring) in drafts.bin: they
+  survive a restart and a crash, the conversation list marks conversations with a draft (never
+  the text), and the panic lock always deletes them together with their key.
 
 ### Changed
 
