@@ -224,7 +224,6 @@ fn rtc_error(_: str0m::RtcError) -> MediaError {
     MediaError::Engine
 }
 
-/// The `raddr` and `rport` of a candidate line.
 /// The ICE credentials of an SDP (its first `a=ice-ufrag` and `a=ice-pwd`), which str0m compares
 /// to see an ICE restart.
 fn ice_creds(sdp: &str) -> Option<String> {
@@ -242,6 +241,7 @@ fn note_remote_ice(s: &mut Sess, sdp: &str) {
     s.remote_ice = creds;
 }
 
+/// The `raddr` and `rport` of a candidate line.
 fn related(line: &str) -> Option<SocketAddr> {
     let f: Vec<&str> = line.split(' ').collect();
     let at = |name: &str| f.iter().position(|w| *w == name).and_then(|i| f.get(i + 1));
