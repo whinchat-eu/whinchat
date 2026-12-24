@@ -65,6 +65,9 @@ struct Pump {
     emitted: HashMap<String, i64>,
     /// The latest moment of any post reported (server time).
     last_seen: i64,
+    /// Channels a resync could not read, with the moment their own missed posts start: the next
+    /// resync reads them again from there (at most `RESYNC_CHANNELS`).
+    behind: HashMap<String, i64>,
     typing: Vec<(Instant, String, String)>,
 }
 
@@ -90,6 +93,7 @@ pub fn spawn(
         based: false,
         emitted: HashMap::new(),
         last_seen: 0,
+        behind: HashMap::new(),
         typing: Vec::new(),
     };
     tokio::spawn(pump.run());
@@ -496,14 +500,23 @@ impl Pump {
         let mut order: Vec<(&String, i64)> =
             after.iter().map(|(id, c)| (id, c.last_post_at)).collect();
         order.sort_by_key(|a| std::cmp::Reverse(a.1));
-        let wanted: Vec<String> = order
+        let mut wanted: Vec<String> = order
             .iter()
             .enumerate()
             .filter(|(i, (_, at))| *at >= since || *i < RESYNC_CHANNELS / 2)
             .take(RESYNC_CHANNELS)
             .map(|(_, (id, _))| (*id).clone())
             .collect();
+        // The channels an earlier resync could not read come along in any case.
+        let behind: Vec<String> = self
+            .behind
+            .keys()
+            .filter(|c| !wanted.contains(c))
+            .cloned()
+            .collect();
+        wanted.extend(behind);
         for channel in wanted {
+            let since = self.behind.get(&channel).map_or(since, |b| (*b).min(since));
             let list: PostList = match self
                 .inner
                 .fetch(
@@ -517,9 +530,19 @@ impl Pump {
                 .await
             {
                 Ok(list) => list,
-                // A channel that is gone or closed to the account, or whose answer is too large
-                // or not understood, must not stop the others (and every later resync).
-                Err(e) if gone(&e) || e.kind() == ErrorKind::Service => continue,
+                // A channel that is gone or closed to the account must not stop the others.
+                Err(e) if gone(&e) => {
+                    self.behind.remove(&channel);
+                    continue;
+                }
+                // Nor one whose answer is too large or not understood (it would stop every later
+                // resync); the next resync tries it again from the same moment.
+                Err(e) if e.kind() == ErrorKind::Service => {
+                    if self.behind.len() < RESYNC_CHANNELS || self.behind.contains_key(&channel) {
+                        self.behind.entry(channel).or_insert(since);
+                    }
+                    continue;
+                }
                 Err(e) => return Err(e),
             };
             for post in list.oldest_first().into_iter().cloned() {
@@ -533,6 +556,7 @@ impl Pump {
                 };
                 self.report(post, kind, false).await?;
             }
+            self.behind.remove(&channel);
         }
         Ok(())
     }
@@ -587,6 +611,7 @@ mod tests {
             based: true,
             emitted: HashMap::new(),
             last_seen: 0,
+            behind: HashMap::new(),
             typing: Vec::new(),
         };
         for i in 0..EMITTED_MAX + 1000 {

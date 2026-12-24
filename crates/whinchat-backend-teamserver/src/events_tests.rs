@@ -419,6 +419,86 @@ async fn a_channel_whose_missed_posts_cannot_be_read_does_not_stop_the_resync() 
 }
 
 #[tokio::test]
+async fn a_channel_a_resync_could_not_read_is_read_from_its_own_point_by_the_next() {
+    let m = Mock::http().await;
+    script(&m);
+    let (_b, mut s) = started(&m).await;
+    // A live post first: the first read of the channels is done, the last post seen is 2500.
+    let p2 = post_json("p2", &town(), &bob(), "live", 2500);
+    m.ws_send(&posted(&p2, &town(), &[]));
+    until(&mut s, |e| matches!(e, Event::Unread { .. }).then_some(())).await;
+
+    m.clear("GET", "/users/me/channels");
+    m.on(
+        "GET",
+        "/users/me/channels",
+        vec![resp(
+            200,
+            &format!(
+                r#"[{{"id":"{t}","team_id":"{tm}","type":"O","display_name":"Town Square","name":"town-square","total_msg_count":7,"last_post_at":3000}},
+                    {{"id":"{d}","team_id":"","type":"D","display_name":"","name":"{a}__{b}","total_msg_count":4,"last_post_at":3100}}]"#,
+                t = town(),
+                tm = crate::tests::team(),
+                d = dm(),
+                a = bob(),
+                b = me()
+            ),
+        )],
+    );
+    // The town channel cannot be read on the first reconnect, and can on the second; the direct
+    // channel's newer post moves the last post seen past the town channel's missed one.
+    let p3 = post_json("p3", &town(), &bob(), "missed", 3000);
+    m.on(
+        "GET",
+        &format!("/channels/{}/posts", town()),
+        vec![resp(200, "not json"), resp(200, &post_list(&[p3], &["p3"]))],
+    );
+    let p4 = post_json("p4", &dm(), &bob(), "direct", 3100);
+    m.on(
+        "GET",
+        &format!("/channels/{}/posts", dm()),
+        vec![resp(200, &post_list(&[p4], &["p4"]))],
+    );
+    m.ws_drop();
+    let direct = until(&mut s, |e| match e {
+        Event::Message(m) if m.text == "direct" => Some(()),
+        _ => None,
+    });
+    tokio::time::timeout(Duration::from_secs(5), direct)
+        .await
+        .expect("the direct channel's post");
+    assert!(m.until(Mock::ws_connected).await);
+    m.ws_drop();
+
+    let mut seen = Vec::new();
+    let collect = async {
+        loop {
+            let e = next(&mut s).await.expect("open");
+            let done =
+                matches!(&e, Event::Message(m) | Event::MessageEdited(m) if m.text == "missed");
+            seen.push(e);
+            if done {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), collect)
+        .await
+        .expect("the town channel's missed post");
+    // Nothing more of it later.
+    while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(300), s.next()).await {
+        seen.push(e);
+    }
+    assert_eq!(texts(&seen), vec!["missed".to_string()], "{seen:?}");
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::MessageEdited(m) if m.text == "missed")),
+        "{seen:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_post_in_a_channel_the_account_has_left_again_keeps_the_connection() {
     let m = Mock::http().await;
     script(&m);
