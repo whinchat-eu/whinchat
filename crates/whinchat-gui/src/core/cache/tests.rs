@@ -1107,6 +1107,33 @@ fn a_crash_at_any_step_of_a_rotation_loses_nothing_and_leaves_no_litter() {
 }
 
 #[test]
+fn a_commit_that_fails_keeps_the_cache_closed_until_the_journal_is_finished() {
+    let mut checked = 0;
+    for steps in 0..40 {
+        let rig = Rig::new(&format!("cache-rotate-commit-fails-{steps}"));
+        let c = filled(&rig);
+        if c.rotate_keys_crashing_after(steps).is_ok() {
+            break;
+        }
+        let journal = std::fs::read_to_string(rig.dir.join("rotation.journal")).unwrap_or_default();
+        // Cut off inside the commit: a next key is still waiting.
+        let unfinished = rig
+            .keys
+            .accounts()
+            .iter()
+            .any(|a| a.starts_with("rot-next:"));
+        if journal.contains("\"commit\"") && unfinished {
+            checked += 1;
+            assert!(
+                c.0.rotation_pending.load(Ordering::SeqCst),
+                "a commit cut off after {steps} steps"
+            );
+        }
+    }
+    assert!(checked > 0);
+}
+
+#[test]
 fn an_unreachable_keyring_stops_a_rotation_and_changes_nothing() {
     let rig = Rig::new("cache-rotate-nokeyring");
     let c = filled(&rig);
