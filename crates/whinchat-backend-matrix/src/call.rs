@@ -409,12 +409,14 @@ impl Calls {
         self.expire(now_ms);
         let call = self.calls.get_mut(id).ok_or_else(gone)?;
         let bad = || Error::new(ErrorKind::InvalidInput, "Not what this call is waiting for");
+        if let CallSignal::Offer(sdp) | CallSignal::Answer(sdp) = signal
+            && (sdp.is_empty() || sdp.len() > MAX_SDP_BYTES)
+        {
+            return Err(bad());
+        }
         let mut actions = Vec::new();
         match signal {
             CallSignal::Offer(sdp) if !call.incoming && call.phase == Phase::Pending => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.mid = mid_of(sdp);
                 call.phase = Phase::Invited;
                 call.until_ms = now_ms + INVITE_LIFETIME_MS;
@@ -430,9 +432,6 @@ impl Calls {
                 actions.extend(call.flush(id));
             }
             CallSignal::Answer(sdp) if call.incoming && call.phase == Phase::Accepted => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.mid = mid_of(sdp);
                 call.phase = Phase::Answered;
                 actions.push(call.send(
@@ -444,16 +443,10 @@ impl Calls {
             }
             // A new offer on a running call (an ICE restart) and the answer to the peer's.
             CallSignal::Offer(sdp) if call.established() => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.awaiting_answer = true;
                 actions.push(call.negotiate(id, "offer", sdp));
             }
             CallSignal::Answer(sdp) if call.owe_answer && call.established() => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.owe_answer = false;
                 actions.push(call.negotiate(id, "answer", sdp));
             }
