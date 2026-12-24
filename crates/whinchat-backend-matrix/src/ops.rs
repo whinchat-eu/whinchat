@@ -171,7 +171,13 @@ pub fn trusted_json_of(
     ev: &matrix_sdk::deserialized_responses::TimelineEvent,
     room: &Room,
 ) -> Option<(Value, bool)> {
-    let room_encrypted = room.encryption_state().is_encrypted();
+    shown_json(ev, room.encryption_state().is_encrypted())
+}
+
+fn shown_json(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room_encrypted: bool,
+) -> Option<(Value, bool)> {
     let v = event_json(ev, room_encrypted)?;
     let plain = plain_state(&v, sealed(ev), room_encrypted)?;
     Some((v, plain))
@@ -184,14 +190,10 @@ fn page_json(
     room: &Room,
 ) -> Vec<(Value, bool)> {
     let room_encrypted = room.encryption_state().is_encrypted();
-    let events = chunk
+    chunk
         .iter()
         .rev()
-        .filter_map(|ev| Some((event_json(ev, room_encrypted)?, sealed(ev))))
-        .collect();
-    shown_events(events, room_encrypted)
-        .into_iter()
-        .map(|(v, _, plain)| (v, plain))
+        .filter_map(|ev| shown_json(ev, room_encrypted))
         .collect()
 }
 
