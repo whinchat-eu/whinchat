@@ -443,7 +443,7 @@ impl WebRtcEngine {
             }
             RtcEvent::MediaData(d) => {
                 s.stats.bytes_received += d.data.len() as u64;
-                s.receiver.push(d.time.numer(), &d.data);
+                s.receiver.push(d.time.numer(), &d.data, now);
                 while let Some(pcm) = s.receiver.pop() {
                     s.stats.audio_frames_received += 1;
                     out.push_back(Event::Frame {

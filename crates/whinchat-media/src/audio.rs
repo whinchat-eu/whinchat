@@ -13,6 +13,7 @@
 //! about 60 ms) is the interface's work.
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use rusty_opus::{Application, OpusDecoder, OpusEncoder};
 
@@ -26,6 +27,9 @@ const MAX_PACKET_SAMPLES: usize = 5760;
 const MAX_CONCEALED: u64 = 5;
 /// The most decoded samples held for the interface: half a second.
 const MAX_BACKLOG: usize = 24_000;
+/// The samples a second the receiver decodes at most: twice real time, so a burst after a stall
+/// catches up while a peer that sends far more audio than time passes cannot hold the process.
+const MAX_DECODE_RATE: f64 = 2.0 * 48_000.0;
 /// The most bytes of one Opus packet we make.
 const MAX_PACKET_BYTES: usize = 1275;
 /// The bitrate we start with: wide band speech with margin.
@@ -177,7 +181,11 @@ pub struct Receiver {
     expected: Option<u64>,
     out: VecDeque<i16>,
     scratch: Vec<f32>,
-    /// Frames thrown away because the interface did not collect them in time.
+    /// The samples that may still be decoded now ([`MAX_DECODE_RATE`], at most [`MAX_BACKLOG`]).
+    tokens: f64,
+    last: Option<Instant>,
+    /// Frames thrown away because the interface did not collect them in time, and packets
+    /// thrown away because they came faster than [`MAX_DECODE_RATE`].
     pub dropped: u64,
     /// Packets that did not decode.
     pub bad: u64,
@@ -196,6 +204,8 @@ impl Receiver {
             expected: None,
             out: VecDeque::with_capacity(MAX_BACKLOG),
             scratch: vec![0.0; MAX_PACKET_SAMPLES],
+            tokens: MAX_BACKLOG as f64,
+            last: None,
             dropped: 0,
             bad: 0,
             concealed: 0,
@@ -215,36 +225,52 @@ impl Receiver {
         }
     }
 
-    /// Takes one packet (`ts`: its RTP time at 48 kHz).
-    pub fn push(&mut self, ts: u64, packet: &[u8]) {
+    /// Takes one packet (`ts`: its RTP time at 48 kHz) that arrived at `now`.
+    pub fn push(&mut self, ts: u64, packet: &[u8], now: Instant) {
+        let dt = self
+            .last
+            .map_or(0.0, |l| now.saturating_duration_since(l).as_secs_f64());
+        self.last = Some(now);
+        self.tokens = (self.tokens + dt * MAX_DECODE_RATE).min(MAX_BACKLOG as f64);
         let Some(samples) = packet_samples(packet) else {
             self.bad += 1;
             return;
         };
         let samples64 = samples as u64;
+        let mut missing = 0;
         if let Some(expected) = self.expected {
             if ts + samples64 <= expected {
                 // Late or twice: its time has passed.
                 return;
             }
             let gap = ts.saturating_sub(expected);
-            let missing = gap / FRAME as u64;
-            if (1..=MAX_CONCEALED).contains(&missing) {
-                // All but the last missing frame are made up; the last one is rebuilt from the
-                // redundancy in this packet when the sender wrote it, else made up as well.
-                for i in 0..missing {
-                    let n = if i + 1 == missing {
-                        self.decoder
-                            .decode_fec(packet, FRAME, &mut self.scratch)
-                            .unwrap_or(0)
-                    } else {
-                        self.decoder
-                            .decode(&[], FRAME, &mut self.scratch)
-                            .unwrap_or(0)
-                    };
-                    self.concealed += 1;
-                    self.put(n);
-                }
+            missing = gap / FRAME as u64;
+            if !(1..=MAX_CONCEALED).contains(&missing) {
+                missing = 0;
+            }
+        }
+        // Every decoded sample costs, the made-up ones too.
+        let cost = (samples64 + missing * FRAME as u64) as f64;
+        if self.tokens < cost {
+            self.dropped += 1;
+            return;
+        }
+        self.tokens -= cost;
+        if missing > 0 {
+            // All but the last missing frame are made up; the last one is rebuilt from the
+            // redundancy in this packet when the sender wrote it, else made up as well.
+            for i in 0..missing {
+                let n = if i + 1 == missing {
+                    self.decoder
+                        .decode_fec(packet, FRAME, &mut self.scratch)
+                        .unwrap_or(0)
+                } else {
+                    self.decoder
+                        .decode(&[], FRAME, &mut self.scratch)
+                        .unwrap_or(0)
+                };
+                self.concealed += 1;
+                self.put(n);
             }
         }
         match self
@@ -307,6 +333,12 @@ mod tests {
             .collect()
     }
 
+    /// The arrival time of frame `f` of a stream in real time (20 ms a frame).
+    fn at(f: usize) -> Instant {
+        static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *T0.get_or_init(Instant::now) + std::time::Duration::from_millis(20 * f as u64)
+    }
+
     fn samples(bytes: &[u8]) -> Vec<i16> {
         bytes
             .as_chunks::<2>()
@@ -335,7 +367,7 @@ mod tests {
         for f in 0..100usize {
             tx.push(&tone(f * FRAME, FRAME), f as u64 * 20_000);
             while let Some((ts, p)) = tx.next_packet() {
-                rx.push(ts, &p);
+                rx.push(ts, &p, at(f));
             }
             while let Some(frame) = rx.pop() {
                 got.extend(samples(&frame));
@@ -394,7 +426,7 @@ mod tests {
                 if f % 7 == 3 || f == 30 || f == 31 {
                     continue;
                 }
-                rx.push(ts, &p);
+                rx.push(ts, &p, at(f));
             }
             while let Some(frame) = rx.pop() {
                 got += frame.len() / 2;
@@ -414,7 +446,7 @@ mod tests {
             tx.push(&tone(f * FRAME, FRAME), (f as u64) * 20_000 + 1);
             let (ts, p) = tx.next_packet().unwrap();
             // The sender's own clock moved on for the pause only through its pts.
-            rx.push(ts, &p);
+            rx.push(ts, &p, at(f));
         }
         assert_eq!(rx.concealed, 0);
     }
@@ -431,7 +463,7 @@ mod tests {
             &[0xff; 2000],
             &[0x78, 1, 2],
         ] {
-            rx.push(0, p);
+            rx.push(0, p, at(0));
         }
         // Whatever happened, nothing is queued past the bound and nothing panicked.
         let mut n = 0;
@@ -443,13 +475,36 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_of_long_packets_is_decoded_at_twice_real_time_at_most() {
+        // The longest packet a peer can send: code 3, 48 frames of 2.5 ms, 120 ms in 2 bytes,
+        // and each one later than the last, so none is a duplicate.
+        let flood = [0x03 | (16 << 3), 48];
+        assert_eq!(packet_samples(&flood), Some(MAX_PACKET_SAMPLES));
+        let mut rx = Receiver::new().unwrap();
+        let mut decoded = 0usize;
+        let mut ts = 0u64;
+        for i in 0..1000u64 {
+            // Five hundred at once, then five hundred spread over one second.
+            let now = at(0) + std::time::Duration::from_millis(i.saturating_sub(500) * 2);
+            rx.push(ts, &flood, now);
+            ts += MAX_PACKET_SAMPLES as u64;
+            while let Some(frame) = rx.pop() {
+                decoded += frame.len() / 2;
+            }
+        }
+        let budget = MAX_BACKLOG + MAX_DECODE_RATE as usize;
+        assert!(decoded <= budget, "{decoded} > {budget}");
+        assert!(rx.dropped > 900, "{}", rx.dropped);
+    }
+
+    #[test]
     fn a_slow_consumer_is_bounded() {
         let mut tx = Sender::new().unwrap();
         let mut rx = Receiver::new().unwrap();
         for f in 0..200usize {
             tx.push(&tone(f * FRAME, FRAME), f as u64 * 20_000);
             let (ts, p) = tx.next_packet().unwrap();
-            rx.push(ts, &p);
+            rx.push(ts, &p, at(f));
         }
         assert!(rx.out.len() <= MAX_BACKLOG);
         assert!(rx.dropped > 0);
