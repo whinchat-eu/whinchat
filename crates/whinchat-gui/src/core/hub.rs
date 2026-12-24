@@ -241,6 +241,20 @@ struct Inner {
     paging: Mutex<paging::Paging>,
 }
 
+/// The JSON files that are moved aside at the start when they do not read, with their bounds.
+fn aside_checked(paths: &LocalPaths) -> Vec<(PathBuf, u64)> {
+    let dir = paths.settings.as_deref().and_then(std::path::Path::parent);
+    [
+        paths.store.clone().map(|p| (p, super::store::MAX_FILE)),
+        paths.settings.clone().map(|p| (p, settings::MAX_FILE)),
+        privlock::priv_file(paths).map(|p| (p, super::privprefs::MAX_FILE)),
+        dir.map(|d| (d.join(super::netconf::FILE), super::netconf::MAX_FILE)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Every path `delete_all` removes: the files of the paths, what the
 /// directories of `contents` hold now, and the stored state of each profile.
 fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBuf> {
@@ -252,10 +266,9 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     // The copies of a store or settings file that did not read.
     doomed.extend(
-        [&paths.settings, &paths.store]
-            .into_iter()
-            .flatten()
-            .flat_map(|p| super::profilecheck::asides_of(p)),
+        aside_checked(paths)
+            .iter()
+            .flat_map(|(p, _)| super::profilecheck::asides_of(p)),
     );
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(
@@ -2609,15 +2622,12 @@ impl Core {
         let paths = config.paths;
         let convo = convo::Convo::new(&paths.drafts);
         // A store or settings file that does not read is moved aside first: the defaults used
-        // instead must never be written over it.
-        let set_aside = [
-            paths.store.as_deref().map(|p| (p, super::store::MAX_FILE)),
-            paths.settings.as_deref().map(|p| (p, settings::MAX_FILE)),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|(p, max)| super::profilecheck::set_aside_unreadable(p, *max))
-        .count()
+        // instead must never be written over it. So are the privacy and network settings (an
+        // app lock or a manual proxy must not vanish without a word).
+        let set_aside = aside_checked(&paths)
+            .into_iter()
+            .filter(|(p, max)| super::profilecheck::set_aside_unreadable(p, *max))
+            .count()
             > 0;
         let stored = config.initial_store.unwrap_or_else(|| {
             paths

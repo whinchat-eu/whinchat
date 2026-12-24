@@ -126,6 +126,24 @@ async fn a_store_or_settings_file_that_does_not_read_is_moved_aside_and_kept() {
     }
 }
 
+#[tokio::test]
+async fn privacy_and_network_settings_that_do_not_read_are_moved_aside_and_kept() {
+    for file in ["privacy.json", "netconf.json"] {
+        let dir = temp_dir("damaged-prefs");
+        std::fs::write(dir.join(file), b"{\"passphrase\": \"cut").unwrap();
+        let h = start_in(dir.clone(), &FakeFactory::new(&["p1"]), |_, _| {});
+        h.until(file, |s| s.error_info.contains("error=profile-aside"))
+            .await;
+        h.core.shutdown();
+        drop(h);
+        assert_eq!(
+            std::fs::read(dir.join(format!("{file}.unreadable"))).unwrap(),
+            b"{\"passphrase\": \"cut",
+            "{file}"
+        );
+    }
+}
+
 /// A sealed file and how its state shows: `(file, status of the current core)`.
 type StatusOf = fn(&Harness) -> String;
 

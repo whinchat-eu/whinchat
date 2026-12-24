@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::tracker;
 
 /// The file is a few lines; a bigger one is not ours.
-const MAX_FILE: u64 = 64 * 1024;
+pub(crate) const MAX_FILE: u64 = 64 * 1024;
 /// The longest stored passphrase hash (the text form of `applock`).
 const MAX_HASH: usize = 256;
 /// The shortcut that locks, until the person chooses another.
