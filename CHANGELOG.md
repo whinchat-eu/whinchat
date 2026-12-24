@@ -1168,6 +1168,56 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Smaller fixes: paging of tagged contacts, failed app lookups are not kept,
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
+- Self-hosted calendar: a single calendar object with long texts or many recurrence dates can no
+  longer use up memory and CPU; texts are cut at 2000 characters and one object gives at most
+  2000 instances.
+- Self-hosted calendar: an event with an endless DURATION no longer overflows its end time.
+- Self-hosted calendar: calendars and events with names of up to 255 bytes are no longer
+  skipped.
+- Self-hosted calls: a proxy password containing percent signs no longer breaks calls through
+  the signaling server.
+- Self-hosted calls: a signaling session id longer than 512 bytes is ignored instead of causing
+  resyncs and an invisible participant.
+- Self-hosted calls: the session tables a signaling server fills during a call are bounded.
+- Self-hosted Talk: a message gives at most 100 mentions, files and reactions, so a hostile
+  server can no longer make a conversation unloadable; a mention of you past the first 100 still
+  counts.
+- Self-hosted Talk: mentioning a federated user with the same id as yours no longer counts as a
+  mention of you.
+- Self-hosted Talk: guests, bridged and federated senders are marked "(guest)", "(bridge)" or
+  "(federated)", and their names lose control and direction characters.
+- Mattermost: a channel whose missed posts cannot be read (too large or not understood) no
+  longer stops the resync after a reconnect; the next resync reads it again from where it was
+  behind, so its missed posts still arrive once. A post or unread notice for a channel the
+  account was taken out of no longer drops the connection.
+- Mattermost: post ids from the WebSocket and the resync must have the server's form, and
+  deleted posts no longer grow the list of reported posts without limit.
+- Mattermost: history is read in pages of 50 posts with the same page size throughout, so long
+  posts no longer fail the whole request and the history no longer stops at 200 messages; a page
+  naming posts it does not hold ends the paging.
+- Mattermost: a message keeps at most 100 different reactions, 100 mentions and 100 files.
+- Mattermost: the server's answer to a file upload is read with the usual size limit.
+- Mattermost: a send whose answer was lost is only repeated within 25 seconds of the first try,
+  so a late timeout no longer posts the message twice.
+- Mattermost: names of people, channels and teams no longer carry control characters, line
+  breaks or direction overrides.
+- Matrix: a plain message, edit or poll in an encrypted room, and an encrypted message the
+  server moved to another sender, are now marked "[Not encrypted]" instead of passing as
+  end-to-end encrypted messages of their sender; plain reactions and votes there are ignored.
+- Matrix: a room member counts as verified only when every device of theirs is signed by their
+  verified keys, and invited people count for the room's lock when the room's history is visible
+  to them.
+- Matrix: a message whose key arrives later (or comes from the key backup) replaces its "could
+  not be decrypted" placeholder without a restart.
+- Matrix: member names lose control, bidirectional and zero-width characters, and a name two
+  members share shows the Matrix id; mentions of such a name are still found.
+- Matrix: finished verification requests are forgotten, and at most 16 incoming requests of
+  other people are followed at once.
+- Matrix: signing in again while the keyring is unavailable no longer deletes the encrypted
+  store of the session kept in the keyring.
+- Matrix: in an encrypted room, an edit the server attaches to a message is used only when it
+  came decrypted from a device of its sender, so the server can no longer swap in a different
+  text.
 
 ### Security
 

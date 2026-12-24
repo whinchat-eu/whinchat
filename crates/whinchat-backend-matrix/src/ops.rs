@@ -15,6 +15,7 @@ use matrix_sdk::attachment::{
     AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
 };
 use matrix_sdk::config::SyncSettings;
+use matrix_sdk::deserialized_responses::{VerificationLevel, VerificationState};
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
@@ -84,6 +85,111 @@ pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option
     serde_json::from_str(ev.raw().json().get()).ok()
 }
 
+/// Whether the event came encrypted by a device of its sender: a Megolm
+/// session of another account (the server put another sender on the event)
+/// vouches for nothing, as if the event were plain.
+pub fn sealed(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
+    ev.encryption_info()
+        .is_some_and(|i| vouches(&i.verification_state))
+}
+
+fn vouches(state: &VerificationState) -> bool {
+    !matches!(
+        state,
+        VerificationState::Unverified(VerificationLevel::MismatchedSender)
+    )
+}
+
+/// The event as JSON for the decoder. In an encrypted room a bundled
+/// replacement (`unsigned` / `m.relations` / `m.replace`) the SDK did not
+/// decrypt from a device of its sender is dropped: the server could have put
+/// any text there. The edit itself also comes as an event of its own.
+pub fn event_json(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room_encrypted: bool,
+) -> Option<Value> {
+    use matrix_sdk::deserialized_responses::UnsignedEventLocation;
+    let mut v = json_of(ev)?;
+    let replace_sealed = ev
+        .kind
+        .unsigned_encryption_map()
+        .and_then(|m| m.get(&UnsignedEventLocation::RelationsReplace))
+        .and_then(|r| r.encryption_info())
+        .is_some_and(|i| vouches(&i.verification_state));
+    drop_unsealed_replace(&mut v, room_encrypted, replace_sealed);
+    Some(v)
+}
+
+fn drop_unsealed_replace(v: &mut Value, room_encrypted: bool, replace_sealed: bool) {
+    if room_encrypted
+        && !replace_sealed
+        && let Some(relations) = v
+            .pointer_mut("/unsigned/m.relations")
+            .and_then(Value::as_object_mut)
+    {
+        relations.remove("m.replace");
+    }
+}
+
+/// How an event that came in plain into an encrypted room is shown: any member can send
+/// one, or the server under any sender, so the room's lock does not vouch for it. A message
+/// or poll is marked as not encrypted (`Some(true)`); a reaction, vote or poll end cannot
+/// carry a mark and is no message, so it is left out (`None`). Anything else is shown as it
+/// is (`Some(false)`).
+fn plain_state(ev: &Value, sealed: bool, room_encrypted: bool) -> Option<bool> {
+    if sealed || !room_encrypted {
+        return Some(false);
+    }
+    match ev.get("type").and_then(Value::as_str).unwrap_or_default() {
+        "m.room.message" => Some(true),
+        k if crate::poll::is_start(k) => Some(true),
+        k if k == "m.reaction" || crate::poll::is_response(k) || crate::poll::is_end(k) => None,
+        _ => Some(false),
+    }
+}
+
+/// The events (each with whether it came encrypted) as they are shown: with whether each
+/// is marked as not encrypted, without the ones [`plain_state`] leaves out.
+pub fn shown_events(events: Vec<(Value, bool)>, room_encrypted: bool) -> Vec<(Value, bool, bool)> {
+    events
+        .into_iter()
+        .filter_map(|(v, sealed)| {
+            let plain = plain_state(&v, sealed, room_encrypted)?;
+            Some((v, sealed, plain))
+        })
+        .collect()
+}
+
+/// One event of `room` fetched on its own, as JSON with whether it is marked
+/// as not encrypted; `None` for one [`plain_state`] leaves out.
+pub fn trusted_json_of(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room: &Room,
+) -> Option<(Value, bool)> {
+    let room_encrypted = room.encryption_state().is_encrypted();
+    let v = event_json(ev, room_encrypted)?;
+    let plain = plain_state(&v, sealed(ev), room_encrypted)?;
+    Some((v, plain))
+}
+
+/// A page of `room` (newest first, as the server sends it) as JSON, oldest
+/// first, as [`shown_events`] shows it.
+fn page_json(
+    chunk: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    room: &Room,
+) -> Vec<(Value, bool)> {
+    let room_encrypted = room.encryption_state().is_encrypted();
+    let events = chunk
+        .iter()
+        .rev()
+        .filter_map(|ev| Some((event_json(ev, room_encrypted)?, sealed(ev))))
+        .collect();
+    shown_events(events, room_encrypted)
+        .into_iter()
+        .map(|(v, _, plain)| (v, plain))
+        .collect()
+}
+
 /// Display names of the room's known members by Matrix id.
 async fn load_names(room: &Room, sync: bool) -> HashMap<String, String> {
     let members = if sync {
@@ -94,8 +200,24 @@ async fn load_names(room: &Room, sync: bool) -> HashMap<String, String> {
     members
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|m| Some((m.user_id().to_string(), m.display_name()?.to_string())))
+        .map(|m| (m.user_id().to_string(), member_name(&m)))
         .collect()
+}
+
+/// The name a member of a room is shown with: without control, bidirectional
+/// or zero-width characters, the local part when no name is left, and with
+/// the Matrix id when another member has the same name (anyone can choose
+/// any name).
+pub(crate) fn member_name(m: &matrix_sdk::room::RoomMember) -> String {
+    shown_member_name(m.display_name(), m.user_id().as_str(), m.name_ambiguous())
+}
+
+fn shown_member_name(name: Option<&str>, id: &str, ambiguous: bool) -> String {
+    match name.map(crate::sso::clean_name).filter(|n| !n.is_empty()) {
+        None => crate::decode::local_part(id),
+        Some(n) if ambiguous => format!("{n} ({id})"),
+        Some(n) => n,
+    }
 }
 
 /// The unread count of a room: the larger of the server's and the SDK's.
@@ -194,8 +316,12 @@ impl Inner {
         let server = self.server()?;
         self.check_transport(&server, self.policy()).await?;
         // A fresh sign-in starts from a fresh store; one left by an earlier
-        // attempt may be encrypted with a passphrase that is gone.
-        if let Some(data) = &self.env.data_dir {
+        // attempt may be encrypted with a passphrase that is gone. Without the
+        // keyring the new sign-in keeps its store in memory, and the one on disk
+        // may still belong to the session in the keyring: it stays.
+        if self.env.secrets.is_keyring()
+            && let Some(data) = &self.env.data_dir
+        {
             crate::profile::remove_store(data, &self.profile);
         }
         let passphrase = new_store_passphrase()?;
@@ -350,7 +476,10 @@ impl Inner {
         let title = room
             .display_name()
             .await
-            .map_or_else(|_| id.clone(), |n| n.to_string());
+            .map(|n| crate::sso::clean_name(&n.to_string()))
+            .ok()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.clone());
         let kind = if room.is_direct().await.unwrap_or(false) {
             ConversationKind::Direct
         } else {
@@ -389,14 +518,24 @@ impl Inner {
             own,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
-        page.chunk
+        page_json(&page.chunk, room)
             .iter()
-            .find_map(|ev| match decode(&json_of(ev)?, &ctx) {
-                Decoded::Message(m) if !m.deleted => {
-                    Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
+            .rev()
+            .find_map(|(ev, plain)| {
+                match decode(
+                    ev,
+                    &Ctx {
+                        plain: *plain,
+                        ..ctx
+                    },
+                ) {
+                    Decoded::Message(m) if !m.deleted => {
+                        Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
+                    }
+                    _ => None,
                 }
-                _ => None,
             })
     }
 
@@ -414,14 +553,19 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         // Edits, reactions and redactions count as events too: fetch more
         // than asked for and keep the newest `limit` messages.
         let ask = u32::try_from(limit.saturating_mul(3).clamp(20, 500)).unwrap_or(500);
         let page = room.messages(back(ask)).await.map_err(|e| map_err(&e))?;
-        let events: Vec<Value> = page.chunk.iter().rev().filter_map(json_of).collect();
+        let events = page_json(&page.chunk, &room);
         let mut ids = Vec::new();
-        for ev in &events {
+        for (ev, plain) in &events {
+            let ctx = Ctx {
+                plain: *plain,
+                ..ctx
+            };
             if let Decoded::Message(m) = decode(ev, &ctx) {
                 ids.push(m.id.0);
             }
@@ -556,34 +700,48 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         let ev = room
             .event(&event_id(id)?, None)
             .await
             .map_err(|e| map_err(&e))?;
-        if let Some(v) = json_of(&ev) {
-            lock(&self.timeline).apply(&v, &ctx);
+        if let Some((v, plain)) = trusted_json_of(&ev, room) {
+            lock(&self.timeline).apply(&v, &Ctx { plain, ..ctx });
         }
         Ok(())
     }
 
-    /// Applies an event; an edit, reaction or redaction of a message the
-    /// timeline has not seen fetches that message first.
-    pub async fn apply_event(&self, room: &Room, own: &str, ev: &Value) -> Vec<Change> {
+    /// Applies an event (`plain`: marked as not encrypted); an edit, reaction
+    /// or redaction of a message the timeline has not seen fetches that message first.
+    pub async fn apply_event(
+        &self,
+        room: &Room,
+        own: &str,
+        ev: &Value,
+        plain: bool,
+    ) -> Vec<Change> {
         let names = names_of(room, false).await;
         let ctx = Ctx {
             own,
             room: room.room_id().as_str(),
             names: &names,
+            plain,
         };
         let mut changes = lock(&self.timeline).apply(ev, &ctx);
         if let Some(Change::NeedsTarget(t)) = changes.first().cloned() {
             if let Ok(id) = t.parse::<OwnedEventId>()
                 && let Ok(target) = room.event(&id, None).await
-                && let Some(v) = json_of(&target)
+                && let Some((v, target_plain)) = trusted_json_of(&target, room)
             {
                 let mut tl = lock(&self.timeline);
-                tl.apply(&v, &ctx);
+                tl.apply(
+                    &v,
+                    &Ctx {
+                        plain: target_plain,
+                        ..ctx
+                    },
+                );
                 changes = tl.apply(ev, &ctx);
             } else {
                 changes.clear();
@@ -777,10 +935,7 @@ impl Inner {
         {
             let verification = if !encrypted {
                 Verification::NotApplicable
-            } else if let Ok(Some(identity)) =
-                client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            } else if member_verified(client, m.user_id()).await {
                 Verification::Verified
             } else {
                 Verification::Unverified
@@ -788,10 +943,7 @@ impl Inner {
             out.push(Member {
                 person: Person {
                     id: AccountId(m.user_id().to_string()),
-                    display_name: m.display_name().map_or_else(
-                        || crate::decode::local_part(m.user_id().as_str()),
-                        str::to_string,
-                    ),
+                    display_name: member_name(m),
                     detail: Some(m.user_id().to_string()),
                 },
                 verification,
@@ -1124,7 +1276,7 @@ impl Inner {
     async fn members_verification(&self, client: &Client, room: &Room) -> Verification {
         let me = client.user_id().map(ToOwned::to_owned);
         let members = room
-            .members_no_sync(RoomMemberships::JOIN)
+            .members_no_sync(key_recipients(&room.history_visibility_or_default()))
             .await
             .unwrap_or_default();
         let (mut verified, mut total) = (0usize, 0usize);
@@ -1133,9 +1285,7 @@ impl Inner {
             .filter(|m| Some(m.user_id()) != me.as_deref())
         {
             total += 1;
-            if let Ok(Some(identity)) = client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            if member_verified(client, m.user_id()).await {
                 verified += 1;
             }
         }
@@ -1145,6 +1295,43 @@ impl Inner {
             _ => Verification::Partial,
         }
     }
+}
+
+/// Whether `user`'s keys are verified and each of their devices is signed by
+/// those keys: the room key goes to every device, so one the person did not
+/// sign (a server can add one) leaves them unverified.
+async fn member_verified(client: &Client, user: &matrix_sdk::ruma::UserId) -> bool {
+    let enc = client.encryption();
+    let (Ok(Some(identity)), Ok(devices)) = (
+        enc.get_user_identity(user).await,
+        enc.get_user_devices(user).await,
+    ) else {
+        return false;
+    };
+    all_signed(
+        identity.is_verified(),
+        devices
+            .devices()
+            .filter(|d| !d.is_deleted())
+            .map(|d| d.is_cross_signed_by_owner()),
+    )
+}
+
+/// Who gets the room key: invited people too, unless the history is for
+/// joined members only.
+fn key_recipients(
+    history: &matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility,
+) -> RoomMemberships {
+    use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+    if *history == HistoryVisibility::Joined {
+        RoomMemberships::JOIN
+    } else {
+        RoomMemberships::ACTIVE
+    }
+}
+
+fn all_signed(identity_verified: bool, mut devices_signed: impl Iterator<Item = bool>) -> bool {
+    identity_verified && devices_signed.all(|signed| signed)
 }
 
 /// The content of a text message: the text, the quote and the mentions. Checks that something
@@ -1444,6 +1631,159 @@ mod tests {
             edit_event("$1", &edit, true).unwrap_err().message(),
             TOO_LONG
         );
+    }
+
+    /// A plain message or poll in an encrypted room is what a member or the server could send
+    /// under any sender: it is shown, marked as not encrypted. A plain reaction, vote or poll
+    /// end cannot carry the mark and is left out. Encrypted ones, undecryptable ones (still
+    /// `m.room.encrypted`), deletions, state and anything in a plain room are shown as they are.
+    #[test]
+    fn plain_messages_in_an_encrypted_room_are_marked() {
+        let ev = |kind: &str, id: &str| {
+            json!({"type": kind, "event_id": id, "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"}})
+        };
+        let shown = |v: Vec<(Value, bool, bool)>| -> Vec<(String, bool)> {
+            v.iter()
+                .map(|(e, _, plain)| (e["event_id"].as_str().unwrap().to_string(), *plain))
+                .collect()
+        };
+        let batch = vec![
+            (ev("m.room.message", "$plain"), false),
+            (ev("m.room.message", "$sealed"), true),
+            (ev("m.poll.start", "$poll"), false),
+            (ev("m.reaction", "$react"), false),
+            (ev("org.matrix.msc3381.poll.response", "$vote"), false),
+            (ev("m.poll.end", "$end"), false),
+            (ev("m.room.encrypted", "$utd"), false),
+            (ev("m.room.redaction", "$del"), false),
+            (ev("m.room.member", "$join"), false),
+        ];
+        let want = |id: &str, plain: bool| (id.to_string(), plain);
+        assert_eq!(
+            shown(shown_events(batch.clone(), true)),
+            [
+                want("$plain", true),
+                want("$sealed", false),
+                want("$poll", true),
+                want("$utd", false),
+                want("$del", false),
+                want("$join", false),
+            ]
+        );
+        let open = shown(shown_events(batch.clone(), false));
+        assert_eq!(open.len(), batch.len());
+        assert!(open.iter().all(|(_, plain)| !plain));
+        // The decoder marks a message it is told is plain, and only that one.
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@me:x.invalid",
+            room: "!r:x.invalid",
+            names: &names,
+            plain: true,
+        };
+        let text = |ctx: &Ctx<'_>| match decode(&ev("m.room.message", "$m"), ctx) {
+            Decoded::Message(m) => m.text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text(&ctx), format!("{}hi", crate::decode::NOT_ENCRYPTED));
+        assert_eq!(
+            text(&Ctx {
+                plain: false,
+                ..ctx
+            }),
+            "hi"
+        );
+    }
+
+    /// In an encrypted room a bundled replacement the SDK did not decrypt is dropped (the
+    /// server could have invented it); a decrypted one, and any in a plain room, stays.
+    #[test]
+    fn a_bundled_edit_in_an_encrypted_room_needs_the_sdk_decryption() {
+        let ev = || {
+            json!({"type": "m.room.message", "event_id": "$m", "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"},
+            "unsigned": {"m.relations": {"m.replace": {"type": "m.room.message",
+                "sender": "@a:x.invalid", "content": {"m.new_content": {"body": "forged"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$m"}}},
+                "m.thread": {"count": 1}}}})
+        };
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_none());
+        assert!(v.pointer("/unsigned/m.relations/m.thread").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, true);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, false, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
+    }
+
+    /// A member's name loses what changes the layout, and a name another member has too
+    /// carries the Matrix id.
+    #[test]
+    fn member_names_are_cleaned_and_told_apart() {
+        let id = "@mallory:x.invalid";
+        assert_eq!(
+            shown_member_name(Some("A\u{202e}b\u{200b}\n"), id, false),
+            "Ab"
+        );
+        assert_eq!(
+            shown_member_name(Some("Alice"), id, true),
+            "Alice (@mallory:x.invalid)"
+        );
+        assert_eq!(shown_member_name(Some("\u{202e}"), id, false), "mallory");
+        assert_eq!(shown_member_name(None, id, false), "mallory");
+    }
+
+    /// Invited people get the room key, and so count, unless the history is for joined
+    /// members only.
+    #[test]
+    fn invited_people_count_when_they_get_the_room_key() {
+        use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+        assert_eq!(
+            key_recipients(&HistoryVisibility::Joined),
+            RoomMemberships::JOIN
+        );
+        for h in [
+            HistoryVisibility::Shared,
+            HistoryVisibility::Invited,
+            HistoryVisibility::WorldReadable,
+        ] {
+            assert_eq!(key_recipients(&h), RoomMemberships::ACTIVE, "{h:?}");
+        }
+    }
+
+    /// A verified person with a device their keys did not sign is not verified.
+    #[test]
+    fn a_member_is_verified_only_with_every_device_signed() {
+        assert!(all_signed(true, [true, true].into_iter()));
+        assert!(!all_signed(true, [true, false].into_iter()));
+        assert!(!all_signed(false, [true].into_iter()));
+    }
+
+    /// An encrypted event whose Megolm session belongs to another account than its sender
+    /// (the server changed the sender) counts as plain; an unverified sender does not.
+    #[test]
+    fn a_session_of_another_account_vouches_for_nothing() {
+        use matrix_sdk::deserialized_responses::DeviceLinkProblem;
+        assert!(!vouches(&VerificationState::Unverified(
+            VerificationLevel::MismatchedSender
+        )));
+        // Counted as plain, such an event in an encrypted room is marked.
+        let ev = json!({"type": "m.room.message", "content": {"body": "hi"}});
+        assert_eq!(plain_state(&ev, false, true), Some(true));
+        for ok in [
+            VerificationState::Verified,
+            VerificationState::Unverified(VerificationLevel::UnverifiedIdentity),
+            VerificationState::Unverified(VerificationLevel::UnsignedDevice),
+            VerificationState::Unverified(VerificationLevel::None(
+                DeviceLinkProblem::MissingDevice,
+            )),
+        ] {
+            assert!(vouches(&ok), "{ok:?}");
+        }
     }
 }
 

@@ -22,6 +22,8 @@ use whinchat_protocol::{
 
 /// The text shown for a message that could not be decrypted (no keys yet).
 pub const UNDECRYPTABLE: &str = "[This message could not be decrypted]";
+/// The mark before the text of a message that came in plain into an encrypted room.
+pub const NOT_ENCRYPTED: &str = "[Not encrypted] ";
 /// The most messages a [`Timeline`] remembers.
 pub const MAX_ENTRIES: usize = 4000;
 /// The longest text kept in a preview of a quoted message.
@@ -43,6 +45,9 @@ pub struct Ctx<'a> {
     pub room: &'a str,
     /// Display names by Matrix id; unknown ids show their local part.
     pub names: &'a HashMap<String, String>,
+    /// The event came in plain into an encrypted room: its text is marked with
+    /// [`NOT_ENCRYPTED`]. Set by the caller per event, never from the event itself.
+    pub plain: bool,
 }
 
 impl Ctx<'_> {
@@ -121,6 +126,14 @@ pub fn find_mentions(
         if let Some(n) = names.get(*id).filter(|n| !n.is_empty()) {
             candidates.push(format!("@{n}"));
             candidates.push(n.clone());
+            // A name two members share is shown with the id; the text has the bare name.
+            if let Some(bare) = n
+                .strip_suffix(&format!(" ({id})"))
+                .filter(|b| !b.is_empty())
+            {
+                candidates.push(format!("@{bare}"));
+                candidates.push(bare.to_string());
+            }
         }
         for c in candidates {
             if let Some(byte) = body.find(&c) {
@@ -203,7 +216,7 @@ fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
         return None;
     }
     let new = c.get("m.new_content")?;
-    let text = crate::rich::text_of(new)?;
+    let text = marked(ctx, crate::rich::text_of(new)?);
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
     Some((text, mentions, mentions_own_id(new, ctx)))
@@ -277,6 +290,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -328,6 +342,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() || content.is_null() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -385,8 +400,18 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
     }
 }
 
+/// `text` with the mark of a plain event in an encrypted room.
+fn marked(ctx: &Ctx<'_>, text: String) -> String {
+    if ctx.plain {
+        format!("{NOT_ENCRYPTED}{text}")
+    } else {
+        text
+    }
+}
+
 fn base(ev: &Value, ctx: &Ctx<'_>, text: String) -> Message {
     let sender = s(ev, "sender").unwrap_or_default();
+    let text = marked(ctx, text);
     Message {
         id: MessageId(s(ev, "event_id").unwrap_or_default().to_string()),
         conversation: ConversationId(ctx.room.to_string()),
@@ -444,6 +469,8 @@ struct Entry {
     reactions: Vec<(String, String, String)>,
     /// The votes of a poll message.
     poll: Option<crate::poll::State>,
+    /// Stored as the placeholder of an event that could not be decrypted.
+    undecryptable: bool,
 }
 
 /// The state of the messages seen so far.
@@ -525,6 +552,35 @@ impl Timeline {
         }
     }
 
+    /// A message seen before as an undecryptable placeholder that now came
+    /// decrypted (its key arrived later) takes the placeholder's place; the
+    /// reactions stay. Anything else seen before changes nothing.
+    fn decrypted_later(&mut self, mut m: Message, ev: &Value, undecryptable: bool) -> Vec<Change> {
+        let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
+        let placeholder = self.entries.get(&m.id.0).is_some_and(|e| {
+            e.undecryptable && !e.msg.deleted && !e.msg.edited && e.sender == sender
+        });
+        if undecryptable || !placeholder {
+            return Vec::new();
+        }
+        self.fill_reply(&mut m);
+        let Some(e) = self.entries.get_mut(&m.id.0) else {
+            return Vec::new();
+        };
+        m.reactions = std::mem::take(&mut e.msg.reactions);
+        e.poll = m
+            .poll
+            .is_some()
+            .then(|| {
+                crate::poll::parse_start(ev.get("content").unwrap_or(&Value::Null))
+                    .map(|spec| crate::poll::State::new(spec, &sender))
+            })
+            .flatten();
+        e.msg = m;
+        e.undecryptable = false;
+        vec![Change::Edited(e.msg.clone())]
+    }
+
     /// Applies an event and tells what changed. Applying an event twice
     /// changes no stored message the second time: no `New`, `Edited` or
     /// `Reactions` follows (an event whose target is unknown is reported as
@@ -532,8 +588,9 @@ impl Timeline {
     pub fn apply(&mut self, ev: &Value, ctx: &Ctx<'_>) -> Vec<Change> {
         match decode(ev, ctx) {
             Decoded::Message(mut m) => {
+                let undecryptable = s(ev, "type") == Some("m.room.encrypted");
                 if self.entries.contains_key(&m.id.0) {
-                    return Vec::new();
+                    return self.decrypted_later(m, ev, undecryptable);
                 }
                 self.fill_reply(&mut m);
                 let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
@@ -552,6 +609,7 @@ impl Timeline {
                                     .map(|spec| crate::poll::State::new(spec, &author))
                             })
                             .flatten(),
+                        undecryptable,
                     },
                 );
                 vec![Change::New(m)]
