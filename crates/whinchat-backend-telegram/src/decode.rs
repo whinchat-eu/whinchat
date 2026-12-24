@@ -32,6 +32,11 @@ const PREVIEW_CHARS: usize = 100;
 
 /// At most this many mentions are read from or sent in one message.
 pub const MAX_MENTIONS: usize = 100;
+/// The most reactions a message keeps, as the Matrix backend keeps; each one is a list
+/// element of every frame that carries the message.
+const MAX_REACTIONS: usize = 100;
+/// The longest reaction emoji kept, in bytes.
+const MAX_EMOJI_BYTES: usize = 64;
 
 /// Where the authorization of the TDLib client stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -569,9 +574,13 @@ pub fn reactions(info: &Value) -> Vec<Reaction> {
         } else {
             None // custom emoji: no plain text to show
         };
+        let emoji = emoji.filter(|e| e.len() <= MAX_EMOJI_BYTES);
         let (Some(emoji), Some(count)) = (emoji, r["total_count"].as_u64()) else {
             continue;
         };
+        if out.len() >= MAX_REACTIONS {
+            break;
+        }
         out.push(Reaction {
             emoji: emoji.to_string(),
             count: u32::try_from(count).unwrap_or(u32::MAX),
@@ -1267,5 +1276,18 @@ mod reaction_tests {
         ] {
             assert!(reactions(&odd).is_empty(), "{odd}");
         }
+    }
+
+    #[test]
+    fn reactions_are_bounded_in_number_and_length() {
+        let mut list = vec![
+            json!({"type": {"@type": "reactionTypeEmoji", "emoji": "x".repeat(1 << 20)}, "total_count": 1}),
+        ];
+        list.extend((0..200).map(|i| json!({"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": i.to_string()}, "total_count": 1})));
+        list.extend((0..20_001).map(|i| json!({"type": {"@type": "reactionTypeEmoji", "emoji": format!("e{i}")}, "total_count": 1})));
+        let got = reactions(&json!({"reactions": {"reactions": list}}));
+        assert_eq!(got.len(), MAX_REACTIONS);
+        // The long emoji and the custom ones take no place.
+        assert_eq!(got[0].emoji, "e0");
     }
 }
