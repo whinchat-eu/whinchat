@@ -75,7 +75,10 @@ frame  = seq(u64 BE) len(u32 BE) nonce(24) ciphertext(len >= 16)
 The data key lives **only in the operating system's keyring** (Secret Service
 on Linux, Keychain on macOS, Credential Manager on Windows), entry
 `whinchat` / `cache:<account>`. It is never written to a file, a log or the
-settings. It is wiped from memory when dropped (`zeroize`).
+settings. It is wiped from memory when dropped (`zeroize`). A Flatpak adds
+`@<app id>` and a run with `--settings` adds `#<hash of its folder>` to every
+entry name, so two profiles that share the desktop keyring never use each
+other's keys.
 
 - No keyring (not running, locked and refusing, access denied): the cache of
   that account is **off** and the settings page says so. Nothing is stored and

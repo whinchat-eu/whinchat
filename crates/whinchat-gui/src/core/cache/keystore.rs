@@ -49,17 +49,49 @@ fn decode(text: &str) -> Option<KeyRecord> {
     })
 }
 
-/// The real keyring, through `keyring-core`. Entry `whinchat:cache:<account>`.
-pub struct SystemKeyStore;
+/// The real keyring, through `keyring-core`. Entry `whinchat:cache:<account><ns>`.
+pub struct SystemKeyStore {
+    /// Keeps the entries of profiles apart that share the desktop keyring but not the
+    /// instance lock: empty for the standard profile (the entries it always had).
+    ns: String,
+}
 
 impl SystemKeyStore {
-    fn entry(account: &str) -> Result<keyring_core::Entry, KeyStoreError> {
+    /// `settings`: the settings file of a `--settings` run (`None`: the standard profile).
+    pub fn new(settings: Option<&std::path::Path>) -> Self {
+        Self {
+            ns: namespace(settings, std::env::var("FLATPAK_ID").ok().as_deref()),
+        }
+    }
+
+    fn entry(&self, account: &str) -> Result<keyring_core::Entry, KeyStoreError> {
         if !init_store() {
             return Err(KeyStoreError::Unavailable);
         }
-        keyring_core::Entry::new("whinchat", &format!("cache:{account}"))
+        keyring_core::Entry::new("whinchat", &format!("cache:{account}{}", self.ns))
             .map_err(|_| KeyStoreError::Unavailable)
     }
+}
+
+/// `@<app id>` in a Flatpak (its folders are its own, the keyring is the host's, as for the
+/// Corp tokens), and `#<hash of the folder>` for a run with its own settings file.
+fn namespace(settings: Option<&std::path::Path>, flatpak_id: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut ns = String::new();
+    if let Some(id) = flatpak_id.map(str::trim).filter(|id| !id.is_empty()) {
+        let _ = write!(ns, "@{id}");
+    }
+    if let Some(file) = settings {
+        let dir = file.parent().unwrap_or(file);
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let hash = Sha256::digest(dir.as_os_str().as_encoded_bytes());
+        ns.push('#');
+        for b in &hash[..8] {
+            let _ = write!(ns, "{b:02x}");
+        }
+    }
+    ns
 }
 
 /// Sets the platform's default credential store when nobody did yet (the
@@ -96,7 +128,7 @@ fn open_default_store() -> Option<()> {
 
 impl KeyStore for SystemKeyStore {
     fn load(&self, account: &str) -> Result<Option<KeyRecord>, KeyStoreError> {
-        match Self::entry(account)?.get_password() {
+        match self.entry(account)?.get_password() {
             Ok(text) => Ok(decode(&zeroize::Zeroizing::new(text))),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(_) => Err(KeyStoreError::Unavailable),
@@ -104,13 +136,13 @@ impl KeyStore for SystemKeyStore {
     }
 
     fn store(&self, account: &str, record: &KeyRecord) -> Result<(), KeyStoreError> {
-        Self::entry(account)?
+        self.entry(account)?
             .set_password(&encode(record))
             .map_err(|_| KeyStoreError::Unavailable)
     }
 
     fn delete(&self, account: &str) -> Result<(), KeyStoreError> {
-        match Self::entry(account)?.delete_credential() {
+        match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(_) => Err(KeyStoreError::Unavailable),
         }
@@ -219,6 +251,26 @@ mod tests {
             assert!(decode(bad).is_none(), "{bad}");
         }
         assert!(decode(&format!("v1:{}:1:extra", "0".repeat(64))).is_none());
+    }
+
+    #[test]
+    fn profiles_that_share_the_keyring_get_entries_of_their_own() {
+        let a = std::path::Path::new("/nonexistent/a/gui.json");
+        let b = std::path::Path::new("/nonexistent/b/gui.json");
+        let names = [
+            namespace(None, None),
+            namespace(None, Some("eu.whinchat.Whinchat")),
+            namespace(Some(a), None),
+            namespace(Some(b), None),
+            namespace(Some(a), Some("eu.whinchat.Whinchat")),
+        ];
+        // The standard profile keeps the entries it always had.
+        assert_eq!(names[0], "");
+        assert_eq!(names[1], "@eu.whinchat.Whinchat");
+        let unique: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+        assert_eq!(namespace(Some(a), None), names[2]);
+        assert_eq!(namespace(None, Some("  ")), "");
     }
 
     #[test]
