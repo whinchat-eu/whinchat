@@ -586,6 +586,16 @@ pub trait Backend: Send + Sync {
         unsupported("list_members")
     }
 
+    /// [`Backend::list_members`], and `true` when the list was cut to what
+    /// one answer holds (some people are left out). The default cuts nothing.
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<Member>, bool)>> {
+        Box::pin(async move { Ok((self.list_members(account, conversation).await?, false)) })
+    }
+
     // --- Optional: backup of the encryption keys (`Capabilities::key_backup`) ---
 
     /// Where the opt-in server-side key backup stands.
@@ -1060,6 +1070,7 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
+        assert!(unsupported(b.list_members_cut(&a, &c).await.unwrap_err()));
         assert!(unsupported(b.sso_options().await.unwrap_err()));
         assert!(unsupported(
             b.begin_sso_sign_in(None, "http://127.0.0.1:1/")

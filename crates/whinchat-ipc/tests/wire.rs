@@ -613,6 +613,10 @@ fn responses() -> Vec<Response> {
             conversations: vec![],
             next: Some("50".into()),
         }),
+        Response::MembersCut(vec![Member {
+            person: Person::default(),
+            verification: Verification::Unverified,
+        }]),
     ]
 }
 
@@ -656,6 +660,7 @@ fn response_name(r: &Response) -> &'static str {
         CallInfo(_) => "CallInfo",
         IceServers(_) => "IceServers",
         ConversationPage(_) => "ConversationPage",
+        MembersCut(_) => "MembersCut",
     }
 }
 
@@ -875,7 +880,7 @@ fn every_variant_is_in_the_lists() {
         68,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 25);
+    assert_eq!(distinct(&responses(), response_name), 26);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,

@@ -269,6 +269,7 @@ members-intro = Verifizierte Personen zeigen ein Schild mit Häkchen. Eine Perso
 members-loading = Lade die Personen…
 members-failed = Die Personen konnten nicht geladen werden.
 members-empty = Keine weiteren Personen in dieser Unterhaltung.
+members-truncated = Die Liste ist zu lang: Nicht alle werden angezeigt.
 members-verified = Schlüssel verifiziert
 members-unverified = Schlüssel nicht verifiziert
 members-not-applicable = Diese Unterhaltung ist nicht Ende-zu-Ende-verschlüsselt.

@@ -6,6 +6,7 @@
 //! is plain text with its marks visible, never dropped (`Document::degrade`).
 
 use serde_json::json;
+use whinchat_ipc::wire::MAX_NESTED_ITEMS;
 use whinchat_protocol::richtext::{Document, Lost};
 use whinchat_protocol::{Mention, MessageId, OutgoingMessage, RichText};
 
@@ -23,6 +24,11 @@ pub fn outgoing(
 ) -> (OutgoingMessage, Vec<Lost>) {
     let (doc, lost) = Document::parse(source, mentions, false).degrade(caps);
     let flat = doc.flat(true);
+    // A document larger than one frame may hold (a pasted log with a mark in it) would be
+    // refused: it goes as plain text with its marks visible.
+    if caps.any() && doc.node_count() + flat.mentions.len() > MAX_NESTED_ITEMS {
+        return outgoing(source, mentions, reply_to, &RichText::default());
+    }
     // A text with nothing to format goes as the plain text it is.
     let format = (caps.any() && !doc.used().is_empty()).then_some(doc);
     (
@@ -104,6 +110,15 @@ mod tests {
             ("**b** ~~s~~", false)
         );
         assert_eq!(lost.len(), 2);
+    }
+
+    #[test]
+    fn a_document_larger_than_one_frame_goes_as_plain_text() {
+        let source = format!("**log**\n{}", "1\n".repeat(MAX_NESTED_ITEMS));
+        assert!(Document::parse(&source, &[], false).node_count() > MAX_NESTED_ITEMS);
+        let (m, _) = outgoing(&source, &[], None, &all());
+        assert_eq!(m.format, None);
+        assert!(m.text.starts_with("**log**\n1\n"));
     }
 
     #[test]

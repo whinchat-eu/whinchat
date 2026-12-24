@@ -78,7 +78,7 @@ are the usual `<name>Changed`.
 | `signInStep` | string | while `signInState` is `step`: the input asked for, `phone`, `code` or `password` (a step the interface does not know ends the sign-in with `Unsupported`); `""` otherwise |
 | `signInInfo` | string | while `signInState` is `step`: `{"hint": text, "resendAt": epoch ms}`. `hint` is the hint the account set for its two-step password (plain text, `""` without); `resendAt` is when Telegram allows a new code (the code step; `0`: not offered). It is set when a step is shown and kept when the same step is shown again after a wrong input, so the countdown keeps running; `""` otherwise |
 | `verifyJson` | string | `{"state","account","with","emojis","reason","error"}` of the verification of a device or person, see "Verification of devices and people" |
-| `membersJson` | string | `{"state","account","conversation","members","error"}`: the people of a conversation with the state of their keys, see "People of a conversation" |
+| `membersJson` | string | `{"state","account","conversation","members","truncated","error"}`: the people of a conversation with the state of their keys, see "People of a conversation" |
 | `spacesJson` | string | `{"available","current","spaces","rooms"}`: the Matrix spaces and the rooms of one not joined, see "Spaces" |
 | `ssoJson` | string | `{"state","server","providers"}`: what the typed homeserver offers for single sign-on, see "Single sign-on" |
 | `keyBackupJson` | string | `{"state","account","working","keyWaiting","restored","error"}` of the key backup of an account (never the key), see "Key backup" |
@@ -1225,13 +1225,15 @@ keys. `App.membersJson`:
 ```json
 {"state": "ready", "account": "matrix:acct-1", "conversation": "!room:example.org",
  "members": [{"id": "@bob:example.org", "name": "Demo Bob", "detail": "@bob:example.org",
-              "verification": "unverified"}], "error": ""}
+              "verification": "unverified"}], "truncated": false, "error": ""}
 ```
 
 `state`: `idle`, `loading`, `ready`, `failed` (`error` is a translated sentence). `verification`:
 `verified` (shield with a check mark), `unverified` (plain shield, with a "Verify" button) or
 `notApplicable` (the conversation is not end-to-end encrypted: no shield, no button). The own
-account is not listed. `loadMembers(accountId, convId)` asks (a newer ask wins), `closeMembers()`
+account is not listed. `truncated` is `true` when the list was cut to what one answer of the
+account process holds (more than 20 000 people or more than 4 MiB): the dialog says that not
+everyone is shown. `loadMembers(accountId, convId)` asks (a newer ask wins), `closeMembers()`
 resets. The list is read again when a verification of that account ends as `done`.
 
 ### Key backup

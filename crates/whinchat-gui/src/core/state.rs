@@ -1188,7 +1188,8 @@ impl State {
         }
         // What is shown in the pane that is not worked in still counts as unread.
         if !self.reading(&ck) && !m.from_me && counts {
-            *self.unread.entry(ck).or_insert(0) += 1;
+            let n = self.unread.entry(ck).or_insert(0);
+            *n = n.saturating_add(1);
         }
         let Some(conv) = self
             .slot_mut(key)
@@ -1629,7 +1630,7 @@ impl State {
         slot.conversations
             .iter()
             .map(|c| self.counted_unread(&slot.meta.id, c))
-            .sum()
+            .fold(0, u32::saturating_add)
     }
 
     /// What one conversation adds to a badge: nothing when it is muted (by the
@@ -1713,7 +1714,10 @@ impl State {
                 AreaRow {
                     area_id: a.id.clone(),
                     name: a.name.clone(),
-                    unread: members.clone().map(|s| self.account_unread(s)).sum(),
+                    unread: members
+                        .clone()
+                        .map(|s| self.account_unread(s))
+                        .fold(0, u32::saturating_add),
                     account_count: u32::try_from(members.count()).unwrap_or(u32::MAX),
                 }
             })
@@ -2038,7 +2042,7 @@ impl State {
             last_added_account: self.last_added.clone(),
             backends_json: Value::Array(backends).to_string(),
             current_area: self.current_area.clone(),
-            all_unread: self.slots.iter().map(|s| self.account_unread(s)).sum(),
+            all_unread: self.unread_total(),
             current_key: self
                 .selected
                 .as_ref()

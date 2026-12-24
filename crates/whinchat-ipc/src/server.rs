@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use whinchat_protocol::{
     Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, Error, ErrorKind, Event,
-    Result, SignInOutcome,
+    Result, SignInOutcome, Space,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -286,6 +286,49 @@ fn lim(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX).min(MAX_LIST_ITEMS)
 }
 
+/// Cuts a spaces answer to one frame: at most `MAX_NESTED_ITEMS` list elements and
+/// `MAX_FRAME_BYTES`. The spaces come first, then their parents and children as far as
+/// they fit.
+fn fit_spaces(mut v: Vec<Space>) -> Vec<Space> {
+    v.truncate(MAX_NESTED_ITEMS);
+    let mut links: Vec<_> = v
+        .iter_mut()
+        .map(|s| {
+            (
+                std::mem::take(&mut s.parents),
+                std::mem::take(&mut s.children),
+            )
+        })
+        .collect();
+    let mut bytes = 64;
+    let keep = v
+        .iter()
+        .take_while(|s| {
+            bytes += encoded_size(*s);
+            bytes <= MAX_FRAME_BYTES
+        })
+        .count();
+    v.truncate(keep);
+    links.truncate(keep);
+    bytes = encoded_size(&v) + 64;
+    let mut left = MAX_NESTED_ITEMS - v.len();
+    for (s, (parents, children)) in v.iter_mut().zip(links) {
+        for (into, from) in [(&mut s.parents, parents), (&mut s.children, children)] {
+            for id in from {
+                // One byte more per link: the length prefix of the list may grow.
+                let size = encoded_size(&id) + 1;
+                if left == 0 || bytes + size > MAX_FRAME_BYTES {
+                    break;
+                }
+                left -= 1;
+                bytes += size;
+                into.push(id);
+            }
+        }
+    }
+    v
+}
+
 fn answer<T>(r: Result<T>, f: impl FnOnce(T) -> Response) -> Response {
     r.map_or_else(Response::Err, f)
 }
@@ -418,18 +461,8 @@ impl Ctx {
                 b.begin_sso_sign_in(provider.as_deref(), &redirect).await,
                 Response::SignInPrompt,
             ),
-            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
-                // One frame holds MAX_NESTED_ITEMS list elements: the spaces first, then
-                // their parents and children as far as they fit.
-                v.truncate(MAX_NESTED_ITEMS);
-                let mut left = MAX_NESTED_ITEMS - v.len();
-                for s in &mut v {
-                    s.parents.truncate(left);
-                    left -= s.parents.len();
-                    s.children.truncate(left);
-                    left -= s.children.len();
-                }
-                Response::Spaces(v)
+            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |v| {
+                Response::Spaces(fit_spaces(v))
             }),
             Request::SpaceHierarchy {
                 account,
@@ -721,10 +754,28 @@ impl Ctx {
             Request::ListMembers {
                 account,
                 conversation,
-            } => answer(b.list_members(&account, &conversation).await, |mut v| {
-                v.truncate(MAX_LIST_ITEMS);
-                Response::Members(v)
-            }),
+            } => answer(
+                b.list_members_cut(&account, &conversation).await,
+                |(mut v, cut)| {
+                    // One frame holds MAX_NESTED_ITEMS members and MAX_FRAME_BYTES; the rest is
+                    // left out, and the answer says so (as when the backend left people out).
+                    let mut bytes = 64;
+                    let keep = v
+                        .iter()
+                        .take(MAX_NESTED_ITEMS)
+                        .take_while(|m| {
+                            bytes += encoded_size(*m);
+                            bytes <= MAX_FRAME_BYTES
+                        })
+                        .count();
+                    if cut || keep < v.len() {
+                        v.truncate(keep);
+                        Response::MembersCut(v)
+                    } else {
+                        Response::Members(v)
+                    }
+                },
+            ),
             Request::KeyBackupState { account } => {
                 answer(b.key_backup_state(&account).await, Response::KeyBackupState)
             }
@@ -809,7 +860,10 @@ impl Ctx {
 
     /// Sends a list as chunks, then `Done`. Chunks hold at most
     /// `chunk_items` items and stay below the frame limit and the element
-    /// limit the client checks.
+    /// limit the client checks. An item above a limit on its own does not
+    /// cost the rest of the list: a message or conversation goes as its
+    /// stand-in (`ListItem::stand_in`), so the count stays; a person or
+    /// calendar event, or a stand-in still too large, is left out.
     async fn send_list<T: serde::Serialize + ListItem>(
         &self,
         id: u64,
@@ -818,16 +872,24 @@ impl Ctx {
         wrap: fn(Vec<T>) -> Data,
     ) {
         items.truncate(limit);
-        let total = items.len() as u64;
+        let mut total = 0u64;
         let mut chunk = Vec::new();
         let mut bytes = 0;
         let mut nested = 0;
-        for item in items {
-            let size = encoded_size(&item);
-            let n = item.nested();
-            if size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS {
-                let e = Error::new(ErrorKind::Service, "An item is too large to transfer");
-                return self.respond(id, Response::Err(e)).await;
+        let too_large = |size: usize, n: usize| size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS;
+        for mut item in items {
+            let mut size = encoded_size(&item);
+            let mut n = item.nested();
+            if too_large(size, n) {
+                let Some(small) = item.stand_in() else {
+                    continue;
+                };
+                item = small;
+                size = encoded_size(&item);
+                n = item.nested();
+                if too_large(size, n) {
+                    continue;
+                }
             }
             if !chunk.is_empty()
                 && (chunk.len() >= self.opts.chunk_items
@@ -844,6 +906,7 @@ impl Ctx {
             }
             bytes += size;
             nested += n;
+            total += 1;
             chunk.push(item);
         }
         if !chunk.is_empty() {
@@ -933,7 +996,6 @@ impl Ctx {
                 biased;
                 permit = credit.acquire(), if have_output => {
                     let Ok(permit) = permit else { return };
-                    permit.forget();
                     let event = if resync {
                         resync = false;
                         WireEvent::Resync { dropped: std::mem::take(&mut lost) }
@@ -943,13 +1005,25 @@ impl Ctx {
                     } else {
                         continue;
                     };
-                    let frame = Frame::Data { id, data: Data::Event(event) };
+                    let mut frame = Frame::Data { id, data: Data::Event(event) };
+                    // A message too large to send goes as its stand-in, like in a list.
+                    if encode_checked(&frame).is_err()
+                        && let Frame::Data {
+                            data: Data::Event(WireEvent::Event(Event::Message(m) | Event::MessageEdited(m))),
+                            ..
+                        } = &mut frame
+                        && let Some(small) = m.stand_in()
+                    {
+                        *m = small;
+                    }
                     if encode_checked(&frame).is_err() {
                         // An event too large to send, or one the client would refuse:
-                        // tell the client to fetch.
+                        // tell the client to fetch. Nothing went out, so the permit
+                        // goes back (the client returns credit only for frames it got).
                         resync = true;
                         lost += 1;
                     } else {
+                        permit.forget();
                         self.send(&frame).await;
                     }
                 }
@@ -990,4 +1064,84 @@ fn active(accounts: &[Account]) -> Option<&AccountId> {
         .find(|a| a.active)
         .or(accounts.first())
         .map(|a| &a.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whinchat_protocol::{Conversation, ConversationId, ConversationKind};
+
+    #[test]
+    fn a_conversation_too_large_for_a_frame_has_a_small_stand_in() {
+        let big = Conversation {
+            id: ConversationId("c1".into()),
+            title: "é".repeat(3 * 1024 * 1024),
+            kind: ConversationKind::Group,
+            last_activity_ms: Some(5),
+            preview: Some("p".repeat(1024 * 1024)),
+            muted: true,
+            unread: 3,
+        };
+        let small = big.stand_in().unwrap();
+        assert!(small.title.len() <= 1024 && big.title.starts_with(&small.title));
+        assert_eq!(small.preview, None);
+        assert_eq!(
+            (
+                &small.id,
+                small.kind,
+                small.last_activity_ms,
+                small.muted,
+                small.unread
+            ),
+            (
+                &big.id,
+                big.kind,
+                big.last_activity_ms,
+                big.muted,
+                big.unread
+            )
+        );
+    }
+
+    #[test]
+    fn a_spaces_answer_is_cut_to_the_bytes_of_one_frame() {
+        let long = || ConversationId(format!("!{}", "a".repeat(254)));
+        let spaces: Vec<Space> = (0..20)
+            .map(|i| Space {
+                id: ConversationId(format!("!s{i}")),
+                name: "s".into(),
+                parents: vec![long(); 2],
+                children: vec![long(); 1000],
+                invited: false,
+            })
+            .collect();
+        let v = fit_spaces(spaces);
+        assert_eq!(v.len(), 20);
+        assert!(v[0].children.len() == 1000 && v[19].children.len() < 1000);
+        let frame = Frame::Response {
+            id: u64::MAX,
+            response: Response::Spaces(v),
+        };
+        assert!(encode_checked(&frame).is_ok());
+    }
+
+    #[test]
+    fn spaces_too_large_for_one_frame_by_themselves_are_cut() {
+        let spaces: Vec<Space> = (0..20)
+            .map(|i| Space {
+                id: ConversationId(format!("!s{i}")),
+                name: "n".repeat(300 * 1024),
+                parents: Vec::new(),
+                children: vec![ConversationId("!c".into())],
+                invited: false,
+            })
+            .collect();
+        let v = fit_spaces(spaces);
+        assert!(!v.is_empty() && v.len() < 20);
+        let frame = Frame::Response {
+            id: u64::MAX,
+            response: Response::Spaces(v),
+        };
+        assert!(encode_checked(&frame).is_ok());
+    }
 }

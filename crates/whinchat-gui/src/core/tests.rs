@@ -403,6 +403,27 @@ fn the_store_keeps_order_areas_and_choices_also_of_stopped_accounts() {
 }
 
 #[test]
+fn unread_sums_stop_at_the_largest_count_instead_of_wrapping() {
+    let (mut s, a, b) = two_accounts();
+    let mut c1 = conv("c1", "One", Some(1_000));
+    c1.unread = u32::MAX;
+    let mut c2 = conv("c2", "Two", Some(900));
+    c2.unread = 1;
+    s.set_conversations(&a, vec![c1, c2]);
+    let mut c3 = conv("c3", "Three", Some(800));
+    c3.unread = 1;
+    s.set_conversations(&b, vec![c3]);
+    assert_eq!(s.unread_total(), u32::MAX);
+    assert_eq!(s.snapshot().all_unread, u32::MAX);
+    let row = s
+        .accounts_rows()
+        .into_iter()
+        .find(|r| r.account_id == a)
+        .unwrap();
+    assert_eq!(row.unread, u32::MAX);
+}
+
+#[test]
 fn unread_counts_from_the_backend_events_and_the_selection() {
     let (mut s, a, b) = two_accounts();
     let mut c = conv("c1", "Old", Some(1_000));
@@ -973,6 +994,8 @@ struct Fake {
     verification_error: Mutex<Option<ErrorKind>>,
     /// The people `list_members` knows, the key backup state and the key it hands out.
     members: Mutex<Vec<whinchat_protocol::Member>>,
+    /// Whether `list_members_cut` says the list was cut.
+    members_cut: std::sync::atomic::AtomicBool,
     backup: Mutex<whinchat_protocol::KeyBackupState>,
     /// What the spaces methods and the sign-in options answer, and the loopback address
     /// `begin_sso_sign_in` was given.
@@ -1078,6 +1101,7 @@ impl Fake {
             inputs: Mutex::new(Vec::new()),
             verification_error: Mutex::new(None),
             members: Mutex::new(Vec::new()),
+            members_cut: std::sync::atomic::AtomicBool::new(false),
             backup: Mutex::new(whinchat_protocol::KeyBackupState::Disabled),
             spaces: Mutex::new(Vec::new()),
             space_rooms: Mutex::new(Vec::new()),
@@ -1407,6 +1431,16 @@ impl Backend for Fake {
             self.log(format!("list_members {conversation}"));
             self.verification_result()?;
             Ok(self.members.lock().unwrap().clone())
+        })
+    }
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<whinchat_protocol::Member>, bool)>> {
+        Box::pin(async move {
+            let members = self.list_members(account, conversation).await?;
+            Ok((members, self.members_cut.load(Ordering::Relaxed)))
         })
     }
     fn sso_options(&self) -> BoxFuture<'_, Result<whinchat_protocol::SsoOptions>> {

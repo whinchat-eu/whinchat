@@ -10,8 +10,9 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use whinchat_ipc::testing::{FAKE_ACCOUNT, FakeBackend, FakeFactory};
 use whinchat_ipc::wire::{
-    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS, Request,
-    Response, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, EVENT_WINDOW, Frame, Hello, MAX_FRAME_BYTES, MAX_NESTED_ITEMS,
+    Request, Response, STAND_IN_TEXT, WIRE_VERSION, Welcome, WireError, encode_frame, read_frame,
+    write_encoded,
 };
 use whinchat_ipc::{
     BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend, ServeOptions, serve_with,
@@ -513,15 +514,131 @@ async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connec
     assert_eq!(total, 250);
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
 
-    // A message above the limit on its own is an error, and the connection stays.
+    // A message above the limit on its own comes as its stand-in, and the connection stays.
     let backend = Arc::new(FakeBackend {
         nested: MAX_NESTED_ITEMS,
         ..FakeBackend::default()
     });
     let (r, _s) = pair(backend, ServeOptions::default()).await;
-    let err = r.messages(&acct(), &conv(), 5).await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Service);
+    let got = r.messages(&acct(), &conv(), 5).await.unwrap();
+    assert_eq!(got.len(), 5);
+    assert!(
+        got.iter()
+            .all(|m| m.text == STAND_IN_TEXT && m.reactions.is_empty())
+    );
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+fn members(n: usize, name_len: usize) -> Vec<Member> {
+    (0..n)
+        .map(|i| Member {
+            person: Person {
+                id: AccountId(format!("p{i}@example.invalid")),
+                display_name: "x".repeat(name_len),
+                detail: None,
+            },
+            verification: Verification::Unverified,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_member_list_too_long_for_a_frame_arrives_cut_and_marked() {
+    for (list, most) in [
+        // More people than one frame may hold elements.
+        (members(MAX_NESTED_ITEMS + 5, 1), MAX_NESTED_ITEMS),
+        // Few people, but more bytes than one frame.
+        (members(100, 64 * 1024), MAX_FRAME_BYTES / (64 * 1024)),
+    ] {
+        let backend = Arc::new(FakeBackend {
+            members: list,
+            ..FakeBackend::default()
+        });
+        let (r, _s) = pair(backend, ServeOptions::default()).await;
+        let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+        assert!(cut);
+        assert!(!got.is_empty() && got.len() <= most, "{}", got.len());
+        assert_eq!(
+            r.list_members(&acct(), &conv()).await.unwrap().len(),
+            got.len()
+        );
+    }
+    // A list that fits is whole and not marked.
+    let backend = Arc::new(FakeBackend {
+        members: members(MAX_NESTED_ITEMS, 1),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+    assert_eq!((got.len(), cut), (MAX_NESTED_ITEMS, false));
+}
+
+#[tokio::test]
+async fn a_member_list_the_backend_cut_stays_marked_over_the_wire() {
+    let backend = Arc::new(FakeBackend {
+        members: members(3, 1),
+        members_cut: true,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+    assert_eq!((got.len(), cut), (3, true));
+}
+
+#[tokio::test]
+async fn a_request_the_host_would_refuse_fails_alone_and_keeps_the_connection() {
+    let (_backend, r, served) = default_pair().await;
+    let generation = r.generation();
+    let msg = OutgoingMessage {
+        text: "q".into(),
+        mentions: vec![Mention::default(); MAX_NESTED_ITEMS + 1],
+        ..OutgoingMessage::default()
+    };
+    let err = r
+        .send_message_with(&acct(), &conv(), &msg)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+    assert_eq!(r.generation(), generation);
+    assert!(!served.is_finished());
+}
+
+#[tokio::test]
+async fn one_message_above_the_limit_does_not_cost_the_rest_of_the_list() {
+    let backend = Arc::new(FakeBackend {
+        list_size: 3,
+        huge_message: Some(1),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let got = r.messages(&acct(), &conv(), 3).await.unwrap();
+    let ids: Vec<_> = got.iter().map(|m| m.id.0.as_str()).collect();
+    // The count stays: a shorter answer would look like the start of the history.
+    assert_eq!(ids, ["m0", "m1", "m2"]);
+    assert_eq!(got[1].text, STAND_IN_TEXT);
+    assert_eq!(got[1].sender, FakeBackend::message(1).sender);
+    assert_eq!(got[0], FakeBackend::message(0));
+}
+
+#[tokio::test]
+async fn a_message_event_too_large_for_a_frame_comes_as_its_stand_in() {
+    let (backend, r, _s) = default_pair().await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    backend.push_event(&Event::Message(Message {
+        reactions: vec![Reaction::default(); MAX_NESTED_ITEMS + 1],
+        ..FakeBackend::message(7)
+    }));
+    match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
+        Ok(Some(Event::Message(m))) => {
+            assert_eq!((m.id.0.as_str(), m.text.as_str()), ("m7", STAND_IN_TEXT));
+        }
+        other => panic!("no stand-in: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -732,6 +849,40 @@ async fn an_event_the_client_would_refuse_becomes_a_resync_and_keeps_the_connect
             .collect::<Vec<_>>()
     );
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn refused_events_do_not_use_up_the_credit_window() {
+    let (backend, r, _s) = default_pair().await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    // More refused events than the window holds: each one must give its credit back.
+    let refused = EVENT_WINDOW as usize + 44;
+    for _ in 0..refused {
+        backend.push_event(&Event::Call(CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c".repeat(calls::MAX_CALL_TEXT + 1)),
+            kind: CallKind::Audio,
+            peer: String::new(),
+            what: NoticeKind::InProgress,
+        })));
+    }
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 1,
+    });
+    let mut resyncs = 0;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), events.next()).await {
+            Ok(Some(Event::Unread { .. })) => break,
+            Ok(Some(Event::Connection(ConnectionState::Reconnecting))) => resyncs += 1,
+            Ok(Some(Event::Connection(ConnectionState::Connected))) => {}
+            other => panic!("no event after {resyncs} resyncs: {other:?}"),
+        }
+    }
+    assert_eq!(resyncs, refused);
 }
 
 // --- raw protocol ------------------------------------------------------------

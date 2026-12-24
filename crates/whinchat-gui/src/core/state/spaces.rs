@@ -138,7 +138,7 @@ impl State {
                 .iter()
                 .filter(|c| members.contains(&c.id.0))
                 .map(|c| self.counted_unread(account, c))
-                .sum()
+                .fold(0, u32::saturating_add)
         })
     }
 
