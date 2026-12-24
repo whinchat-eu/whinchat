@@ -1342,6 +1342,11 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Calls: datagrams larger than the media limit are dropped before they reach the media process.
 - Calls: ICE server entries the media process would refuse (not STUN or TURN over UDP) are
   filtered out instead of failing the call.
+- A reminder that is snoozed or set again at the moment it is announced is no longer lost.
+- The panic lock also withdraws a reminder on the screen that was snoozed or set again after it
+  appeared, and removing an account withdraws its reminders on the screen.
+- A scheduled message that was being sent when the panic lock came is no longer offered as a
+  send that may not have arrived after the unlock (a second try would have sent it twice).
 
 ### Security
 
