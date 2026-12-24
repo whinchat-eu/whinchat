@@ -2927,6 +2927,8 @@ impl Core {
                 }
             }
             for profile in profiles {
+                // Starting from now, not from the task's first step: a focus run's end waits.
+                inner.update(|s| s.set_starting(&store::account_id(&backend, &profile), true));
                 let (i, backend) = (inner.clone(), backend.clone());
                 inner.spawn(async move { i.restore(backend, profile).await });
             }
