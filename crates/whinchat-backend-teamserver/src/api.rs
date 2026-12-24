@@ -40,15 +40,15 @@ pub struct User {
 
 impl User {
     /// What people see: the full name when the profile has one, else the nickname, else the user name.
+    /// Without control or direction characters.
     pub fn display(&self) -> String {
-        let full = format!("{} {}", self.first_name.trim(), self.last_name.trim());
-        let full = full.trim();
+        let full = clean(&format!("{} {}", self.first_name, self.last_name));
         if !full.is_empty() {
-            full.to_string()
-        } else if !self.nickname.trim().is_empty() {
-            self.nickname.trim().to_string()
+            full
+        } else if !clean(&self.nickname).is_empty() {
+            clean(&self.nickname)
         } else {
-            self.username.clone()
+            clean(&self.username)
         }
     }
 }
@@ -270,24 +270,25 @@ pub fn conversation_from(
     let title = match kind {
         ConversationKind::Direct => other_of_direct(&ch.name, own)
             .and_then(names)
-            .or_else(|| (!ch.display_name.is_empty()).then(|| ch.display_name.clone()))
+            .or_else(|| Some(clean(&ch.display_name)).filter(|n| !n.is_empty()))
             .unwrap_or_else(|| "Direct message".to_string()),
         ConversationKind::Group => {
-            if ch.display_name.is_empty() {
+            let name = clean(&ch.display_name);
+            if name.is_empty() {
                 "Group message".to_string()
             } else {
-                ch.display_name.clone()
+                name
             }
         }
         _ => {
-            let base = if ch.display_name.is_empty() {
+            let base = clean(if ch.display_name.is_empty() {
                 &ch.name
             } else {
                 &ch.display_name
-            };
-            match team {
+            });
+            match team.map(clean) {
                 Some(t) if !t.is_empty() => format!("{base} ({t})"),
-                _ => base.clone(),
+                _ => base,
             }
         }
     };
@@ -407,13 +408,25 @@ pub struct Ctx<'a> {
     pub usernames: &'a HashMap<String, String>,
 }
 
+/// A control or direction character: it has no place in a name.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// A name from the server (a person's, a channel's, a team's), as text: without hidden characters.
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !hidden(*c))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// A name a post brings along, as text: no control or direction characters, at most 64.
 fn shown_name(s: &str) -> String {
     s.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-        })
+        .filter(|c| !hidden(*c))
         .take(64)
         .collect::<String>()
         .trim()
@@ -622,6 +635,40 @@ mod tests {
         assert_eq!(m.reactions.len(), 100);
         assert_eq!((m.attachments.len(), m.attachment_info.len()), (100, 100));
         assert_eq!(m.mentions.len(), 100);
+    }
+
+    #[test]
+    fn names_of_people_channels_and_teams_lose_control_and_direction_characters() {
+        let u = User {
+            first_name: "Al\u{202E}ice\nX".into(),
+            last_name: "\u{2066}".into(),
+            ..User::default()
+        };
+        assert_eq!(u.display(), "AliceX");
+        let nick = User {
+            nickname: "\u{200B}Bo\u{202E}b".into(),
+            ..User::default()
+        };
+        assert_eq!(nick.display(), "Bob");
+        let open = Channel {
+            id: "b".repeat(26),
+            kind: "O".into(),
+            display_name: "Town\u{202E} Square\n".into(),
+            ..Channel::default()
+        };
+        let c = conversation_from(&open, None, "u1", &names, Some("De\u{2066}mo")).unwrap();
+        assert_eq!(c.title, "Town Square (Demo)");
+        let group = Channel {
+            kind: "G".into(),
+            display_name: "a,\u{202E} b".into(),
+            ..open
+        };
+        assert_eq!(
+            conversation_from(&group, None, "u1", &names, None)
+                .unwrap()
+                .title,
+            "a, b"
+        );
     }
 
     #[test]
