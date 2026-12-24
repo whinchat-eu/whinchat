@@ -912,7 +912,7 @@ fn a_reflexive_candidate_names_the_engines_own_base_socket() {
         h.sides[0].candidates
     );
     // Any other use of a socket below the base stays refused: another base, another kind, a
-    // socket the engine never asked for.
+    // socket the engine never asked for (above its sockets, or 0).
     let other: SocketAddr = "192.0.2.10:1".parse().unwrap();
     let relay =
         "candidate:3 1 udp 16777215 203.0.113.5 50002 typ relay raddr 198.51.100.7 rport 50001";
@@ -922,6 +922,7 @@ fn a_reflexive_candidate_names_the_engines_own_base_socket() {
         (socket, host.to_string()),
         (socket, relay.to_string()),
         (SocketId(EXTERNAL_SOCKET_BASE - 1), srflx(local)),
+        (SocketId(0), srflx(local)),
     ] {
         h.sides[0].errors.clear();
         h.cmd(

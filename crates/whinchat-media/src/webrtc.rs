@@ -587,7 +587,7 @@ impl WebRtcEngine {
         // A socket of the engine's that is already gone (an ICE restart closed it while the
         // interface's STUN answer was on its way): the candidate is stale, not a fault.
         if candidate.typ == CandidateType::Srflx
-            && socket.0 < s.next_socket
+            && (1..s.next_socket).contains(&socket.0)
             && !s.sockets.contains_key(&socket)
         {
             return Ok(());
