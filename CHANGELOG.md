@@ -1218,6 +1218,22 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Matrix: in an encrypted room, an edit the server attaches to a message is used only when it
   came decrypted from a device of its sender, so the server can no longer swap in a different
   text.
+- Matrix: an event of one room can no longer delete, edit, react to or vote on a message of
+  another room, a quote no longer shows a message of another room, and a message of another room
+  can no longer take the place of an undecryptable message.
+- Matrix: a reaction key longer than 1024 bytes is ignored, so a message with many long keys no
+  longer breaks the history of its room.
+- Matrix: a person counts once per reaction key, and the reactions of a message are capped at
+  10000; a reaction sent twice by one person stays counted once until both copies are taken
+  back.
+- Matrix: a member with an oversized name or id is left out of the member list instead of hiding
+  everyone after them, and the list stays within the size of one transfer.
+- Matrix: a sync reads the members of a room once instead of once per event, so large rooms no
+  longer slow down the sync.
+- Matrix: attachment file names are cleaned like in every other backend (no faked extensions,
+  line breaks or overlong names).
+- Matrix: a message time far in the future, live or read at start, no longer keeps a room on top
+  of the list with a frozen preview.
 
 ### Security
 
