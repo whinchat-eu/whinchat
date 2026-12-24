@@ -18,7 +18,9 @@ pub struct ConvoBits {
     pub thread_root: Option<String>,
     pub poll: Option<Poll>,
     /// The message is a poll, a voice note or only a file: the text of an edit has nothing to
-    /// replace there, so the interface offers no edit (`"editable": false` in the row).
+    /// replace there, so the interface offers no edit (`"editable": false` in the row). The
+    /// same for the stand-in of a message too large to transfer: an edit would replace the
+    /// real text.
     pub no_edit: bool,
 }
 
@@ -50,6 +52,7 @@ impl ConvoBits {
                 .filter(|r| !r.is_empty()),
             poll: m.poll.clone().filter(|_| !m.deleted),
             no_edit: m.poll.is_some()
+                || m.text == whinchat_ipc::wire::STAND_IN_TEXT
                 || (m.text.trim().is_empty()
                     && (!m.attachments.is_empty() || !m.attachment_info.is_empty()))
                 || m.attachment_info
@@ -271,6 +274,17 @@ mod tests {
             multiple: false,
             closed: false,
         }
+    }
+
+    #[test]
+    fn the_stand_in_of_a_message_too_large_to_transfer_is_not_editable() {
+        let m = Msg::from_message(&Message {
+            text: whinchat_ipc::wire::STAND_IN_TEXT.into(),
+            from_me: true,
+            ..Message::default()
+        });
+        assert!(m.convo.no_edit);
+        assert!(m.convo.json(0).contains(r#""editable":false"#));
     }
 
     #[test]
