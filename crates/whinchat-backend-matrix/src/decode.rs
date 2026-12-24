@@ -37,6 +37,8 @@ const MAX_REACTION_KEYS: usize = 100;
 const MAX_REACTION_KEY_BYTES: usize = 1024;
 /// The most reactions a message keeps, as many as a poll keeps voters.
 const MAX_REACTIONS: usize = 10_000;
+/// The most events of one person with the same key a message keeps; they count once.
+const MAX_REACTION_COPIES: usize = 4;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -486,7 +488,12 @@ pub struct Timeline {
 
 fn reaction_list(own: &str, rs: &[(String, String, String)]) -> Vec<Reaction> {
     let mut out: Vec<Reaction> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (_, sender, key) in rs {
+        // A person counts once per key.
+        if !seen.insert((sender, key)) {
+            continue;
+        }
         let mine = sender == own;
         match out.iter_mut().find(|r| &r.emoji == key) {
             Some(r) => {
@@ -657,12 +664,22 @@ impl Timeline {
                 if e.msg.conversation.0 != ctx.room {
                     return Vec::new();
                 }
-                // A person counts once per key, however many events their server sends.
-                if e.reactions.len() >= MAX_REACTIONS
-                    || e.reactions
-                        .iter()
-                        .any(|(i, s, k)| i == &id || (s == &sender && k == &key))
+                if e.reactions.len() >= MAX_REACTIONS || e.reactions.iter().any(|(i, ..)| i == &id)
                 {
+                    return Vec::new();
+                }
+                // A person counts once per key, however many events their server sends; a
+                // few copies are kept, so taking one back leaves the reaction counted.
+                let copies = e
+                    .reactions
+                    .iter()
+                    .filter(|(_, s, k)| s == &sender && k == &key)
+                    .count();
+                if copies > 0 {
+                    if copies < MAX_REACTION_COPIES {
+                        e.reactions.push((id.clone(), sender, key));
+                        self.reaction_target.insert(id, target);
+                    }
                     return Vec::new();
                 }
                 // Anybody in the room picks the keys, and each one is a list element of

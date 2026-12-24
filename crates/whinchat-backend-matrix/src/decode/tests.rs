@@ -851,7 +851,8 @@ fn reactions_count_each_person_once_and_are_capped() {
         );
     }
     let total: u32 = t.get("$1").unwrap().reactions.iter().map(|r| r.count).sum();
-    assert_eq!(total as usize, MAX_REACTIONS);
+    // Bob's copies take room but count once.
+    assert_eq!(total as usize, MAX_REACTIONS - (MAX_REACTION_COPIES - 1));
     assert_eq!(t.reaction_target.len(), MAX_REACTIONS);
     // The counts kept step by step are the counts of all reactions kept.
     assert_eq!(
@@ -869,6 +870,31 @@ fn reactions_count_each_person_once_and_are_capped() {
     // The vote in still counts and is taken back by its redaction.
     let ch = t.apply(&redact("$d", "$v099"), &c);
     assert_eq!(poll_of(&ch[0]).options[0].votes, 0);
+}
+
+/// Two events of one person with the same key (two devices, a retry) count once, and
+/// taking back one of them leaves the reaction counted until the last is gone.
+#[test]
+fn a_repeated_reaction_counts_once_until_its_last_copy_is_taken_back() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    t.apply(&react("$r1", BOB, "$1", "👍"), &c);
+    assert!(t.apply(&react("$r2", BOB, "$1", "👍"), &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().reactions[0].count, 1);
+    match &t.apply(&redact("$d1", "$r1"), &c)[..] {
+        [Change::Reactions { reactions, .. }] => assert_eq!(reactions[0].count, 1),
+        other => panic!("{other:?}"),
+    }
+    match &t.apply(&redact("$d2", "$r2"), &c)[..] {
+        [Change::Reactions { reactions, .. }] => assert!(reactions.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    // Copies are bounded.
+    for i in 0..100 {
+        t.apply(&react(&format!("$c{i}"), BOB, "$1", "🎉"), &c);
+    }
+    assert_eq!(t.entries["$1"].reactions.len(), MAX_REACTION_COPIES);
 }
 
 #[test]
