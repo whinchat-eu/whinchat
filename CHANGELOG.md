@@ -1186,6 +1186,21 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   mention of you.
 - Self-hosted Talk: guests, bridged and federated senders are marked "(guest)", "(bridge)" or
   "(federated)", and their names lose control and direction characters.
+- Mattermost: a channel whose missed posts cannot be read (too large or not understood) no
+  longer stops the resync after a reconnect; the next resync reads it again from where it was
+  behind, so its missed posts still arrive once. A post or unread notice for a channel the
+  account was taken out of no longer drops the connection.
+- Mattermost: post ids from the WebSocket and the resync must have the server's form, and
+  deleted posts no longer grow the list of reported posts without limit.
+- Mattermost: history is read in pages of 50 posts with the same page size throughout, so long
+  posts no longer fail the whole request and the history no longer stops at 200 messages; a page
+  naming posts it does not hold ends the paging.
+- Mattermost: a message keeps at most 100 different reactions, 100 mentions and 100 files.
+- Mattermost: the server's answer to a file upload is read with the usual size limit.
+- Mattermost: a send whose answer was lost is only repeated within 25 seconds of the first try,
+  so a late timeout no longer posts the message twice.
+- Mattermost: names of people, channels and teams no longer carry control characters, line
+  breaks or direction overrides.
 
 ### Security
 
