@@ -1124,6 +1124,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_stand_in_cuts_the_sender_name_and_keeps_mentions_me() {
+        let big = whinchat_protocol::Message {
+            sender: whinchat_protocol::Sender {
+                id: Some(AccountId("a".into())),
+                name: "é".repeat(3 * 1024 * 1024),
+            },
+            mentions_me: true,
+            ..whinchat_protocol::Message::default()
+        };
+        let small = big.stand_in().unwrap();
+        assert!(encoded_size(&small) < 4096);
+        assert!(big.sender.name.starts_with(&small.sender.name));
+        assert_eq!(small.sender.id, big.sender.id);
+        assert!(small.mentions_me);
+    }
+
+    #[test]
     fn a_spaces_answer_is_cut_to_the_bytes_of_one_frame() {
         let long = || ConversationId(format!("!{}", "a".repeat(254)));
         let spaces: Vec<Space> = (0..20)
