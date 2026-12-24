@@ -18,7 +18,6 @@ ColumnLayout {
     spacing: Theme.s3
     function closePopups() {
         wipeAsk.close()
-        wipeDraftsAsk.close()
     }
 
     ConfirmDialog {
@@ -28,15 +27,6 @@ ColumnLayout {
         confirmText: App.tr("lock-wipe-confirm", App.revision)
         danger: true
         onConfirmed: Privacy.setFlag("wipeCacheOnLock", true)
-    }
-    ConfirmDialog {
-        id: wipeDraftsAsk
-        objectName: "wipeDraftsAsk"
-        title: App.tr("lock-wipe-drafts-title", App.revision)
-        message: App.tr("lock-wipe-drafts-text", App.revision)
-        confirmText: App.tr("lock-wipe-confirm", App.revision)
-        danger: true
-        onConfirmed: Privacy.setFlag("wipeDraftsOnLock", true)
     }
 
     Txt {
@@ -214,19 +204,6 @@ ColumnLayout {
                 wipeAsk.open()
             else
                 Privacy.setFlag("wipeCacheOnLock", false)
-        }
-    }
-    SwitchRow {
-        objectName: "wipeDraftsRow"
-        Layout.fillWidth: true
-        label: App.tr("lock-wipe-drafts", App.revision)
-        hint: App.tr("lock-wipe-drafts-hint", App.revision)
-        value: root.view.wipeDraftsOnLock === true
-        onToggledTo: on => {
-            if (on)
-                wipeDraftsAsk.open()
-            else
-                Privacy.setFlag("wipeDraftsOnLock", false)
         }
     }
     SwitchRow {

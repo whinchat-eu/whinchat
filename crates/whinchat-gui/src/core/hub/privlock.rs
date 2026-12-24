@@ -163,9 +163,8 @@ pub(super) fn blank(s: &mut Snapshot) {
     s.current_loading_older = false;
 }
 
-const FLAGS: [&str; 6] = [
+const FLAGS: [&str; 5] = [
     "wipeCacheOnLock",
-    "wipeDraftsOnLock",
     "rotateOnUnlock",
     "disconnectOnLock",
     "stripTracking",
@@ -216,7 +215,6 @@ impl Inner {
                     let mut p = lock(&self.privlock.prefs);
                     match name.as_str() {
                         "wipeCacheOnLock" => p.wipe_cache_on_lock = on,
-                        "wipeDraftsOnLock" => p.wipe_drafts_on_lock = on,
                         "rotateOnUnlock" => p.rotate_on_unlock = on,
                         "disconnectOnLock" => p.disconnect_on_lock = on,
                         "stripTracking" => p.strip_tracking = on,
@@ -282,8 +280,12 @@ impl Inner {
         let inner = self.clone();
         self.rt.spawn_blocking(move || {
             let _phase = lock(&inner.privlock.transition);
-            // An unlock that came first (or a newer lock) makes this part obsolete.
+            // The drafts go at every lock, also when an unlock came first: the file and the key
+            // in the keyring, the texts zeroised first.
+            inner.drafts.destroy();
+            // An unlock that came first (or a newer lock) makes the rest obsolete.
             if inner.privlock.lock_seq.load(Ordering::SeqCst) != seq || !inner.is_locked() {
+                (inner.on_change)();
                 return;
             }
             if let Some(w) = &inner.cache {
@@ -292,10 +294,6 @@ impl Inner {
                 if prefs.wipe_cache_on_lock {
                     w.cache.clear_all();
                 }
-            }
-            if prefs.wipe_drafts_on_lock {
-                // The file and the key in the keyring go; the texts are zeroised first.
-                inner.drafts.destroy();
             }
             inner.drafts.lock_keys();
             let hooks: Vec<LockHook> = lock(&inner.privlock.hooks).clone();
@@ -486,7 +484,6 @@ impl Inner {
             "keyRotationAvailable": lock(&self.privlock.rotator).is_some(),
             "panicShortcut": p.panic_shortcut,
             "wipeCacheOnLock": p.wipe_cache_on_lock,
-            "wipeDraftsOnLock": p.wipe_drafts_on_lock,
             "rotateOnUnlock": p.rotate_on_unlock,
             "disconnectOnLock": p.disconnect_on_lock,
             "stripTracking": p.strip_tracking,

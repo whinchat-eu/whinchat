@@ -170,7 +170,8 @@ Item {
             tryVerify(() => Messaging.draftOf("corp:alpha", "c1") === "")
         }
         // The panic lock: a chat window only hides, so the composer itself lets go of the text.
-        function test_the_lock_empties_the_field_and_the_unlock_brings_the_draft_back() {
+        // It saves nothing at the lock; the core deletes the drafts, so the unlock finds none.
+        function test_the_lock_empties_the_field_and_the_unlock_finds_no_draft() {
             composer.input.text = "half a thought"
             composer.replyInfo = { id: "m1", sender: "Demo Bravo", preview: "the first line" }
             composer.flushPending()
@@ -179,14 +180,8 @@ Item {
             compare(composer.input.text, "")
             compare(composer.replyInfo, null)
             wait(700)
-            verify(Messaging.draftOf("corp:alpha", "c1").indexOf("half a thought") >= 0, "the lock deletes nothing")
-            Privacy.locked = false
-            compare(composer.input.text, "half a thought")
-            compare(composer.replyInfo.id, "m1")
-            compare(composer.replyInfo.sender, "Demo Bravo")
-            // Deleted while locked (the choice "delete the drafts when locking"): it stays gone.
-            Privacy.locked = true
-            Messaging.drafts = ({})
+            verify(Messaging.draftOf("corp:alpha", "c1").indexOf("half a thought") >= 0, "the field saves nothing at the lock")
+            Messaging.drafts = ({}) // what the core does at the lock
             Privacy.locked = false
             compare(composer.input.text, "")
             compare(composer.replyInfo, null)
@@ -198,9 +193,10 @@ Item {
             Privacy.locked = true
             verify(!composer.editing)
             compare(composer.input.text, "")
+            Messaging.drafts = ({})
             Privacy.locked = false
             verify(!composer.editing)
-            compare(composer.input.text, "my draft")
+            compare(composer.input.text, "")
         }
         // An edit started right after typing: the draft stays the typed text, not the edited one.
         function test_an_edit_started_right_after_typing_keeps_the_draft() {

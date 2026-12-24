@@ -14,8 +14,8 @@ pub enum PrivacyCommand {
     Unlock(Password),
     /// Sets (or, with an empty `next`, removes) the passphrase. `current` is asked when one is set.
     SetPassphrase { current: Password, next: Password },
-    /// One yes/no choice by name: `wipeCacheOnLock`, `wipeDraftsOnLock`, `rotateOnUnlock`,
-    /// `disconnectOnLock`, `stripTracking`, `stripDisplay`.
+    /// One yes/no choice by name: `wipeCacheOnLock`, `rotateOnUnlock`, `disconnectOnLock`,
+    /// `stripTracking`, `stripDisplay`.
     SetFlag { name: String, on: bool },
     /// The key combination of the panic lock, `Ctrl+Alt+L`.
     SetShortcut(String),

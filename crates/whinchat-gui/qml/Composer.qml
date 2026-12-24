@@ -179,7 +179,7 @@ Rectangle {
         }
     }
     // The panic lock: the field forgets the text, the quote and an edit under way, also in a chat
-    // window, which is only hidden. Nothing is saved: the core keeps the draft as it was.
+    // window, which is only hidden. Nothing is saved: the core deletes the drafts at the lock.
     function lockClear() {
         loading = true
         editId = ""

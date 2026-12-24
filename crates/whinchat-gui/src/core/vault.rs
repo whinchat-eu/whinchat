@@ -1027,7 +1027,7 @@ mod tests {
         assert!(!a.has("a|c1"));
     }
 
-    /// The panic lock with "delete the drafts": destroyed, then locked; the unlock finds nothing,
+    /// The panic lock: destroyed, then locked; the unlock finds nothing,
     /// and a new draft gets a new key and a new file.
     #[test]
     fn destroyed_at_the_lock_comes_back_empty_and_works_again() {

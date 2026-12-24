@@ -13,21 +13,24 @@ entry "Lock" locks Whinchat at once:
    link previews are emptied (in the core and in the QML models). The pictures of the viewer
    and the voice clips are dropped, a sound that plays stops, and a microphone that is open
    closes with the recording discarded (`docs/media.md`).
-3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
-   the encrypted drafts. Every message field is emptied, also the one of a chat window of its
-   own (which is only hidden): the draft text, the quote and an edit under way. The unlock
-   loads the drafts again; a text typed in the last 0.6 seconds before the lock is not saved.
-   The answer field of the thread panel is emptied too; it keeps no draft, so its text does
-   not come back. The in-memory full-text index is scrubbed (texts overwritten with
-   zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.
+3. The key of the message cache is dropped from memory and zeroised. The drafts are deleted,
+   always and with no choice to keep them: the unsent drafts of all conversations, the file
+   `drafts.bin` and its key in the keyring (the texts in memory are overwritten with zeros
+   first). The file is removed, not overwritten; a copy that stays on the disk cannot be opened
+   without the key. Sent messages, the cache and the accounts are not touched by this. Every
+   message field is emptied without saving, also the one of a chat window of its own (which is
+   only hidden) and the answer field of the thread panel: the draft text, the quote and an edit
+   under way. Nothing of it comes back after the unlock; the next draft gets a new key. The
+   in-memory full-text index is scrubbed (texts overwritten with zeros) and replaced by an
+   empty one. Nothing of the cache can be read until unlock.
 4. Notifications show no content while locked (neither a name nor a text), and the ones that
    are still on the screen are withdrawn.
 5. Commands from the interface are refused while locked, except what the lock screen needs
    (unlock, window active, show window, pause notifications).
 
 Locking is fast and never waits for the network. The slow part (writing the cache, dropping
-the keys) runs on a worker thread; the screen is covered before it starts. A message that is
-being sent finishes; its result is not shown.
+the keys, deleting the drafts) runs on a worker thread; the screen is covered before it
+starts. A message that is being sent finishes; its result is not shown.
 
 ### Options (all off by default)
 
@@ -41,12 +44,6 @@ being sent finishes; its result is not shown.
 - **Delete the message cache when locking.** Asks for confirmation when switched on. Deletes
   the cache files of all accounts (overwritten with zeros, then removed; see the limits below).
   It does not touch accounts, tokens or the keyring entries of accounts.
-- **Delete the drafts when locking.** Asks for confirmation when switched on. Deletes the
-  unsent drafts of all conversations: the file `drafts.bin` and its key in the keyring (the
-  texts in memory are overwritten with zeros first). The file is removed, not overwritten; a
-  copy that stays on the disk cannot be opened without the key. Sent messages, the cache and
-  the accounts are not touched. The choice is stored in `privacy.json`; a file of an older
-  version without it keeps the drafts.
 - **Disconnect the accounts while locked.** The accounts go offline at lock and reconnect at
   unlock. Without it, accounts stay connected, but incoming messages are not stored in the
   cache while locked and are not shown.
@@ -62,7 +59,7 @@ being sent finishes; its result is not shown.
 - Someone who sits down at the unlocked computer while Whinchat is open: they see a lock screen
   and no content, and cannot read the cache through the window.
 - Someone who takes a memory snapshot of Whinchat after the lock has finished: the cache key,
-  the draft key and the index texts are gone from the process. The conversation list (names,
+  the drafts with their key and the index texts are gone from the process. The conversation list (names,
   last-message previews) stays in the process memory, hidden from the interface, as do the
   account tokens, which the accounts need.
 

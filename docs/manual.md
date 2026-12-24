@@ -80,8 +80,7 @@ lists every host.
   one itself only when you press "Preview"; tracking parameters are cut from links.
 - **Panic lock:** Ctrl+Alt+L (you can change the key) covers the window and empties the views; the
   tray menu has "Lock now" too (`docs/privacy-features.md`). The microphone and the camera stop at
-  once. Drafts are kept over the lock unless you switch on "Delete the drafts when locking"
-  (**Settings > Security**).
+  once. The lock also deletes all drafts.
 - **Encrypted cache** of messages, with a retention you choose, and drafts that are sealed too.
 - **Backup:** Settings > Backup exports the settings into a file locked with a passphrase. A file
   from elsewhere that needs much more memory to open than Whinchat's own files asks first, and one

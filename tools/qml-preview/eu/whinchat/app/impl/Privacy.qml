@@ -10,7 +10,7 @@ QtObject {
     property int revision: 0
     property var view: ({ hasPassphrase: false, retryInMs: 0, unlockError: "", passphraseResult: "",
                           rotationResult: "", keyRotationAvailable: false, panicShortcut: "Ctrl+Alt+L",
-                          wipeCacheOnLock: false, wipeDraftsOnLock: false, rotateOnUnlock: false, disconnectOnLock: false,
+                          wipeCacheOnLock: false, rotateOnUnlock: false, disconnectOnLock: false,
                           stripTracking: true, stripDisplay: false,
                           trackerParams: ["utm_*", "fbclid", "gclid"], trackerIsDefault: true })
     readonly property string viewJson: JSON.stringify(view)

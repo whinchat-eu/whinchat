@@ -579,7 +579,7 @@ async fn locking_can_delete_the_cache_and_disconnect_the_accounts() {
 }
 
 #[tokio::test]
-async fn locking_keeps_the_drafts_unless_asked_to_delete_them() {
+async fn the_panic_lock_always_deletes_the_drafts_and_their_key() {
     let r = rig("priv-drafts").await;
     let path = r.h.dir.join("drafts.bin");
     let save = |conv: &str, text: &str| {
@@ -597,51 +597,38 @@ async fn locking_keeps_the_drafts_unless_asked_to_delete_them() {
         cmd(&r, PrivacyCommand::Unlock(pw("")));
         until_ok("unlocked", || !r.h.core.privacy_view().locked).await;
     };
-    // By default the drafts outlive the lock; the list shows no marks while it lasts.
-    save("c1", "kept over the lock");
-    until_ok("written", || path.exists()).await;
-    assert_eq!(view(&r)["wipeDraftsOnLock"], false);
-    r.h.core.panic_lock();
-    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
-    keys_dropped(&r).await;
-    assert_eq!(draft("c1"), "", "nothing in memory while locked");
-    assert!(path.exists());
-    unlocked().await;
-    assert!(draft("c1").contains("kept over the lock"));
-    assert!(
-        r.h.core
-            .messaging_view()
-            .draft_keys_json
-            .contains("corp:p1|c1")
-    );
-    // With the choice, the file and the key in the keyring go at the lock.
+    // There is no choice to keep them: the removed flag is not taken and not shown.
     cmd(
         &r,
         PrivacyCommand::SetFlag {
             name: "wipeDraftsOnLock".into(),
-            on: true,
+            on: false,
         },
     );
-    until_ok("flag", || view(&r)["wipeDraftsOnLock"] == true).await;
+    assert!(view(&r).get("wipeDraftsOnLock").is_none());
+    save("c1", "gone at the lock");
+    until_ok("written", || path.exists()).await;
     assert!(r.keys.counter("drafts-v1").is_some());
+    r.h.core.panic_lock();
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    keys_dropped(&r).await;
+    assert!(!path.exists());
+    assert_eq!(r.keys.counter("drafts-v1"), None);
+    assert_eq!(draft("c1"), "");
+    unlocked().await;
+    assert_eq!(draft("c1"), "");
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    // A new draft gets a new key and a new file, and the next lock deletes them again.
+    save("c2", "after the lock");
+    until_ok("written again", || path.exists()).await;
+    assert!(r.keys.counter("drafts-v1").is_some());
+    assert!(draft("c2").contains("after the lock"));
     r.h.core.panic_lock();
     keys_dropped(&r).await;
     assert!(!path.exists());
     assert_eq!(r.keys.counter("drafts-v1"), None);
     unlocked().await;
-    assert_eq!(draft("c1"), "");
-    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
-    // A new draft gets a new key and a new file.
-    save("c2", "after the wipe");
-    until_ok("written again", || path.exists()).await;
-    assert!(r.keys.counter("drafts-v1").is_some());
-    assert!(draft("c2").contains("after the wipe"));
-    assert!(
-        r.h.core
-            .privacy_view()
-            .json
-            .contains("\"wipeDraftsOnLock\":true")
-    );
+    assert_eq!(draft("c2"), "");
 }
 
 #[tokio::test]

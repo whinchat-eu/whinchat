@@ -85,8 +85,7 @@ de données liste chaque serveur.
   paramètres de pistage sont retirés des liens.
 - **Verrou de panique :** Ctrl+Alt+L (tu peux changer la touche) couvre la fenêtre et vide les vues ;
   le menu de la zone de notification a aussi « Verrouiller maintenant ». Le micro et la caméra
-  s'arrêtent aussitôt. Les brouillons sont gardés pendant le verrouillage, sauf si tu actives
-  « Supprimer les brouillons au verrouillage » (**Paramètres > Sécurité**).
+  s'arrêtent aussitôt. Le verrouillage supprime aussi tous les brouillons.
 - **Cache chiffré** des messages, avec la durée de conservation que tu choisis, et des brouillons
   scellés eux aussi.
 - **Sauvegarde :** Paramètres > Sauvegarde exporte les réglages dans un fichier fermé par une phrase

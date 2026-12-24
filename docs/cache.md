@@ -154,10 +154,10 @@ with the next save; a first-format file put back afterwards is an older copy. Th
 limits are those of the cache: someone who can write the keyring can reset the counter,
 and a deleted file is a deletion, not a rollback.
 
-"Delete all local data" and the panic lock with the choice "Delete the drafts when locking"
-(`wipeDraftsOnLock`, off by default) delete `drafts.bin` and the keyring entry
-`cache:drafts-v1`. The file is removed, not overwritten: what protects a copy that stays on
-the disk is that its key is gone. The next draft gets a new key.
+"Delete all local data" and every panic lock (there is no choice to keep the drafts) delete
+`drafts.bin` and the keyring entry `cache:drafts-v1`. The file is removed, not overwritten:
+what protects a copy that stays on the disk is that its key is gone. The next draft gets a
+new key.
 
 ## Key rotation
 

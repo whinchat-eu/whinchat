@@ -85,8 +85,7 @@ wird; das Datenblatt listet jeden Server.
   Tracking-Parameter werden aus Links entfernt.
 - **Panik-Sperre:** Strg+Alt+L (die Taste kannst du ändern) deckt das Fenster ab und leert die
   Ansichten; das Menü im Infobereich hat auch „Jetzt sperren“. Mikrofon und Kamera gehen dabei
-  sofort aus. Entwürfe bleiben über die Sperre erhalten, außer du schaltest „Entwürfe beim
-  Sperren löschen“ ein (**Einstellungen > Sicherheit**).
+  sofort aus. Die Sperre löscht auch alle Entwürfe.
 - **Verschlüsselter Cache** der Nachrichten, mit einer Aufbewahrungszeit deiner Wahl, und
   Entwürfe, die ebenfalls versiegelt sind.
 - **Sicherung:** Einstellungen > Sicherung exportiert die Einstellungen in eine Datei, die mit einer

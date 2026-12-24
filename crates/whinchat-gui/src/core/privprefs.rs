@@ -23,8 +23,6 @@ pub struct PrivPrefs {
     pub panic_shortcut: String,
     /// Locking also deletes the message cache (not accounts, not tokens). Default off.
     pub wipe_cache_on_lock: bool,
-    /// Locking also deletes the drafts: the file and their key in the keyring. Default off.
-    pub wipe_drafts_on_lock: bool,
     /// The next unlock changes the keys of the local stores. Default off.
     pub rotate_on_unlock: bool,
     /// Locking also disconnects the accounts. Default off.
@@ -44,7 +42,6 @@ impl Default for PrivPrefs {
         Self {
             panic_shortcut: DEFAULT_SHORTCUT.into(),
             wipe_cache_on_lock: false,
-            wipe_drafts_on_lock: false,
             rotate_on_unlock: false,
             disconnect_on_lock: false,
             strip_tracking: true,
@@ -103,7 +100,6 @@ impl PrivPrefs {
                 .filter(|s| valid_shortcut(s))
                 .map_or(d.panic_shortcut, String::from),
             wipe_cache_on_lock: flag("wipeCacheOnLock", d.wipe_cache_on_lock),
-            wipe_drafts_on_lock: flag("wipeDraftsOnLock", d.wipe_drafts_on_lock),
             rotate_on_unlock: flag("rotateOnUnlock", d.rotate_on_unlock),
             disconnect_on_lock: flag("disconnectOnLock", d.disconnect_on_lock),
             strip_tracking: flag("stripTracking", d.strip_tracking),
@@ -124,7 +120,6 @@ impl PrivPrefs {
             "version": 1,
             "panicShortcut": self.panic_shortcut,
             "wipeCacheOnLock": self.wipe_cache_on_lock,
-            "wipeDraftsOnLock": self.wipe_drafts_on_lock,
             "rotateOnUnlock": self.rotate_on_unlock,
             "disconnectOnLock": self.disconnect_on_lock,
             "stripTracking": self.strip_tracking,
@@ -193,7 +188,6 @@ mod tests {
     fn defaults_are_the_careful_ones() {
         let p = PrivPrefs::default();
         assert!(!p.wipe_cache_on_lock && !p.rotate_on_unlock && !p.disconnect_on_lock);
-        assert!(!p.wipe_drafts_on_lock);
         assert!(p.strip_tracking && !p.strip_display && p.tracker_params.is_none());
         assert_eq!(p.panic_shortcut, "Ctrl+Alt+L");
         assert!(p.passphrase.is_none());
@@ -207,7 +201,6 @@ mod tests {
         let p = PrivPrefs {
             panic_shortcut: "Ctrl+Shift+F9".into(),
             wipe_cache_on_lock: true,
-            wipe_drafts_on_lock: true,
             rotate_on_unlock: true,
             disconnect_on_lock: true,
             strip_tracking: false,
@@ -233,25 +226,25 @@ mod tests {
         assert_eq!(PrivPrefs::load(&path), PrivPrefs::default());
     }
 
-    /// A file of an older version has no `wipeDraftsOnLock`: it loads as before, with the drafts
-    /// kept at lock.
+    /// A file of an earlier F4 build may still hold the removed choice `wipeDraftsOnLock` (the
+    /// panic lock now always deletes the drafts): it loads with the rest kept, and the next save
+    /// drops the key.
     #[test]
-    fn a_file_without_the_drafts_choice_keeps_the_drafts() {
+    fn a_file_with_the_removed_drafts_choice_still_loads() {
         let dir = super::super::settings::temp_dir("privprefs-old");
         let path = dir.join("privacy.json");
         std::fs::write(
             &path,
-            r#"{"version":1,"panicShortcut":"Ctrl+Alt+K","wipeCacheOnLock":true,"rotateOnUnlock":false,"disconnectOnLock":true,"stripTracking":true,"stripDisplay":false,"trackerParams":null,"passphrase":null}"#,
+            r#"{"version":1,"panicShortcut":"Ctrl+Alt+K","wipeCacheOnLock":true,"wipeDraftsOnLock":true,"rotateOnUnlock":false,"disconnectOnLock":true,"stripTracking":true,"stripDisplay":false,"trackerParams":null,"passphrase":null}"#,
         )
         .unwrap();
         let p = PrivPrefs::load(&path);
-        assert!(!p.wipe_drafts_on_lock);
+        assert_ne!(p, PrivPrefs::default());
         assert!(p.wipe_cache_on_lock && p.disconnect_on_lock);
         assert_eq!(p.panic_shortcut, "Ctrl+Alt+K");
-        // Saved again, the new key is written and the rest stays.
         p.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"wipeDraftsOnLock\": false"), "{text}");
+        assert!(!text.contains("wipeDraftsOnLock"), "{text}");
         assert_eq!(PrivPrefs::load(&path), p);
     }
 }
