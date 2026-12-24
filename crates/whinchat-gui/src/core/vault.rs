@@ -170,8 +170,9 @@ fn recover_rotation(path: &std::path::Path, keys: &dyn KeyStore) {
         if keys.store(KEY_NAME, &next).is_ok() {
             let _ = keys.delete(NEXT_KEY_NAME);
         }
-    } else if !path.exists() {
-        // The rotation of an empty set of drafts, or a file that is gone: nothing to move.
+    } else if !path.exists() && crate::core::profilecheck::asides_of(path).is_empty() {
+        // The rotation of an empty set of drafts, or a file that is gone: nothing to move. A
+        // set-aside copy keeps the old key: it may still open it.
         if keys.store(KEY_NAME, &next).is_ok() {
             let _ = keys.delete(NEXT_KEY_NAME);
         }
@@ -193,6 +194,9 @@ struct Inner {
     /// A file is there that was not read because the keyring did not answer: nothing is written
     /// over it; the next save reads it first.
     blocked: bool,
+    /// A file was set aside this run because its key did not open it: no new key is made under
+    /// the same name (it would replace the old one, which may only be out of sight).
+    set_aside: bool,
 }
 
 /// The drafts of all conversations, by conversation key.
@@ -228,6 +232,7 @@ impl Drafts {
             counter: 0,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         if let (Some(p), Some(keys)) = (path, keys) {
             recover_rotation(p, keys);
@@ -259,6 +264,7 @@ impl Drafts {
                         // sight (another keyring database open) and come back.
                         None => {
                             inner.status = Status::Unreadable;
+                            inner.set_aside = true;
                             crate::core::profilecheck::move_aside(p);
                         }
                     }
@@ -296,7 +302,7 @@ impl Drafts {
         };
         let mut inner = lock(&self.inner);
         // A file that was not read (or a lock) must not be sealed over with what is in memory.
-        if inner.locked || inner.blocked {
+        if inner.locked || inner.blocked || inner.set_aside {
             return Err(RotateError::Failed);
         }
         let fresh = DataKey::generate().ok_or(RotateError::Failed)?;
@@ -430,6 +436,7 @@ impl Drafts {
             if fresh.blocked {
                 return;
             }
+            fresh.set_aside |= inner.set_aside;
             for (k, d) in std::mem::take(&mut inner.drafts) {
                 fresh.drafts.insert(k, d);
             }
@@ -439,6 +446,11 @@ impl Drafts {
         if inner.key.is_none() {
             match keys.load(KEY_NAME) {
                 Ok(Some(r)) => inner.key = Some(r.key),
+                // A new key would replace the set-aside file's key: kept in memory.
+                Ok(None) if inner.set_aside => {
+                    inner.status = Status::Memory;
+                    return;
+                }
                 Ok(None) => {
                     let Some(fresh) = DataKey::generate() else {
                         inner.status = Status::Memory;
@@ -525,6 +537,7 @@ impl Drafts {
         inner.drafts.clear();
         inner.dirty = false;
         inner.key = None;
+        inner.set_aside = false;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
             // A copy set aside while its key was out of sight holds drafts too.
@@ -635,6 +648,39 @@ mod tests {
         let aside = crate::core::profilecheck::asides_of(&path);
         assert_eq!(aside.len(), 1);
         assert_eq!(std::fs::read(&aside[0]).unwrap(), stored);
+        assert!(b.rotate_key().is_err());
+        // No key under the name (it would replace the old one) and no file: kept in memory.
+        assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
+        assert_eq!(b.status(), Status::Memory);
+        assert_eq!(b.get("acct|c2").unwrap().text, "new words");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_cut_off_rotation_does_not_replace_the_key_of_set_aside_drafts() {
+        let d = dir("aside-next");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert!(a.set("acct|c1", draft("old words")));
+        a.flush();
+        drop(a);
+        let old = keys.load(KEY_NAME).unwrap().unwrap();
+        keys.delete(KEY_NAME).unwrap();
+        drop(Drafts::open(Some(path.clone()), Some(keys.clone())));
+        let aside = crate::core::profilecheck::asides_of(&path);
+        assert_eq!(aside.len(), 1);
+        // The old key comes back with the next key of a rotation cut off earlier.
+        keys.store(KEY_NAME, &old).unwrap();
+        let next = KeyRecord {
+            key: DataKey::generate().unwrap(),
+            counter: 1,
+        };
+        keys.store(NEXT_KEY_NAME, &next).unwrap();
+        drop(Drafts::open(Some(path.clone()), Some(keys.clone())));
+        // The set-aside copy still opens under the key the keyring holds.
+        let copy = std::fs::read(&aside[0]).unwrap();
+        assert!(open(&keys.load(KEY_NAME).unwrap().unwrap().key, &copy).is_some());
         let _ = std::fs::remove_dir_all(d);
     }
 

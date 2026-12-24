@@ -162,6 +162,9 @@ struct Inner {
     /// Items sent while locked (a send under way when the lock came): removed at the reload, or
     /// they would come back from the file as sends that may not have arrived.
     removed_while_locked: Vec<String>,
+    /// A file was set aside this run because its key did not open it: no new key is made under
+    /// the same name (it would replace the old one, which may only be out of sight).
+    set_aside: bool,
 }
 
 /// The scheduled messages of all accounts.
@@ -345,7 +348,10 @@ fn recover_rotation(index: &Path, blobs: &Path, keys: &dyn KeyStore) {
         .is_some_and(|(c, plain)| {
             c == next.counter && serde_json::from_slice::<File>(&plain).is_ok()
         });
-    let finished = opens || !index.exists();
+    // A missing index with a set-aside copy is not a finished rotation: the old key may still
+    // open that copy, so it is not replaced.
+    let finished =
+        opens || (!index.exists() && crate::core::profilecheck::asides_of(index).is_empty());
     let names: Vec<PathBuf> = std::fs::read_dir(blobs)
         .into_iter()
         .flatten()
@@ -402,6 +408,7 @@ impl Scheduled {
             blocked: false,
             locked: false,
             removed_while_locked: Vec::new(),
+            set_aside: false,
         };
         let (Some(p), Some(b), Some(keys)) = (index, blobs, keys) else {
             return inner;
@@ -450,6 +457,7 @@ impl Scheduled {
                 None => {
                     inner.status = Status::Unreadable;
                     readable = false;
+                    inner.set_aside = true;
                     crate::core::profilecheck::move_aside(p);
                 }
             }
@@ -478,7 +486,7 @@ impl Scheduled {
         if !inner.blocked {
             return true;
         }
-        let fresh = Self::read_state(
+        let mut fresh = Self::read_state(
             self.index.as_deref(),
             self.blobs.as_deref(),
             self.keys.as_deref(),
@@ -486,18 +494,22 @@ impl Scheduled {
         if fresh.blocked {
             return false;
         }
+        fresh.set_aside |= inner.set_aside;
         *inner = fresh;
         true
     }
 
     /// Reads the items from the file again (after [`Scheduled::forget_memory`]).
     pub fn reload(&self) {
-        let fresh = Self::read_state(
+        let mut fresh = Self::read_state(
             self.index.as_deref(),
             self.blobs.as_deref(),
             self.keys.as_deref(),
         );
-        let removed = std::mem::replace(&mut *lock(&self.inner), fresh).removed_while_locked;
+        let mut inner = lock(&self.inner);
+        fresh.set_aside |= inner.set_aside;
+        let removed = std::mem::replace(&mut *inner, fresh).removed_while_locked;
+        drop(inner);
         for id in removed {
             self.remove(&id);
         }
@@ -525,6 +537,7 @@ impl Scheduled {
         inner.items.clear();
         inner.dirty = false;
         inner.key = None;
+        inner.set_aside = false;
         if let Some(p) = &self.index {
             let _ = std::fs::remove_file(p);
         }
@@ -544,6 +557,11 @@ impl Scheduled {
         if inner.key.is_none() {
             match keys.load(KEY_NAME) {
                 Ok(Some(r)) => inner.key = Some(r.key),
+                // A new key would replace the set-aside index's key: kept in memory.
+                Ok(None) if inner.set_aside => {
+                    inner.status = Status::Memory;
+                    return None;
+                }
                 Ok(None) => {
                     let fresh = DataKey::generate()?;
                     let record = KeyRecord {
@@ -583,7 +601,8 @@ impl Scheduled {
             // No key store: the texts stay in memory (as without a place to store); only an
             // item with files needs the disk, and that one cannot be kept.
             inner.status = Status::Memory;
-            return inner.items.iter().all(|i| i.files.is_empty());
+            // Set aside: nothing on disk holds these items, so the panic lock must keep them.
+            return !inner.set_aside && inner.items.iter().all(|i| i.files.is_empty());
         };
         if inner.items.is_empty() {
             let _ = std::fs::remove_file(path);
@@ -815,7 +834,7 @@ impl Scheduled {
         let mut inner = lock(&self.inner);
         // Locked (the items are not in memory) or not read yet: rotating now would seal an
         // empty list over the real one.
-        if inner.locked || !self.unblocked(&mut inner) {
+        if inner.locked || !self.unblocked(&mut inner) || inner.set_aside {
             return Err(RotateError::Failed);
         }
         let old = self.key_of(&mut inner).ok_or(RotateError::Failed)?;
