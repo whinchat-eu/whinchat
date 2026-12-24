@@ -826,3 +826,25 @@ fn a_rotated_blob_that_cannot_take_its_place_is_placed_at_the_next_start() {
     assert_eq!(restored(&b, &f).unwrap(), plain);
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn while_the_index_is_set_aside_no_new_key_replaces_its_own() {
+    let d = dir("aside-key");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    a.insert(item("old", 9)).unwrap();
+    assert!(a.flush());
+    keys.delete(KEY_NAME).unwrap();
+    let path = d.join(INDEX_NAME);
+    let b = open_in(&d, &keys);
+    assert_eq!(b.status(), Status::Unreadable);
+    assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
+    b.insert(item("new", 1)).unwrap();
+    assert!(b.flush());
+    assert!(b.rotate_key().is_err());
+    // No key under the name (it would replace the old one) and no index: kept in memory.
+    assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
+    assert_eq!(b.status(), Status::Memory);
+    assert_eq!(b.items()[0].text, "new");
+    let _ = std::fs::remove_dir_all(d);
+}

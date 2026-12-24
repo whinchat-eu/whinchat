@@ -49,6 +49,9 @@ struct Inner {
     /// A file exists but the keyring did not answer: it was not read, so nothing is written
     /// over it. Every access tries to read it again.
     blocked: bool,
+    /// A file was set aside this run because its key did not open it: no new key is made under
+    /// the same name (it would replace the old one, which may only be out of sight).
+    set_aside: bool,
 }
 
 pub struct ContactStore {
@@ -88,6 +91,7 @@ impl ContactStore {
             status: Status::Memory,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         if let (Some(p), Some(keys)) = (&path, &keys) {
             Self::load(&mut inner, p, keys.as_ref());
@@ -126,6 +130,7 @@ impl ContactStore {
             } else {
                 // Set aside, not written over: the key may come back.
                 inner.status = Status::Unreadable;
+                inner.set_aside = true;
                 crate::core::profilecheck::move_aside(path);
             }
         } else if std::fs::symlink_metadata(path).is_ok() {
@@ -152,11 +157,13 @@ impl ContactStore {
             status: Status::Memory,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         Self::load(&mut fresh, path, keys.as_ref());
         if fresh.blocked {
             return false;
         }
+        fresh.set_aside |= inner.set_aside;
         *inner = fresh;
         true
     }
@@ -194,8 +201,10 @@ impl ContactStore {
             status: Status::Memory,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         Self::load(&mut fresh, path, keys.as_ref());
+        fresh.set_aside |= inner.set_aside;
         *inner = fresh;
     }
 
@@ -206,7 +215,7 @@ impl ContactStore {
             return false;
         };
         let mut inner = lock(&self.inner);
-        if inner.locked || !self.unblocked(&mut inner) {
+        if inner.locked || !self.unblocked(&mut inner) || inner.set_aside {
             return false;
         }
         let Some(fresh) = DataKey::generate() else {
@@ -279,6 +288,11 @@ impl ContactStore {
         if inner.key.is_none() {
             match keys.load(KEY_NAME) {
                 Ok(Some(r)) => inner.key = Some(r.key),
+                // A new key would replace the set-aside file's key: kept in memory.
+                Ok(None) if inner.set_aside => {
+                    inner.status = Status::Memory;
+                    return;
+                }
                 Ok(None) => {
                     let Some(fresh) = DataKey::generate() else {
                         inner.status = Status::Memory;
@@ -323,6 +337,7 @@ impl ContactStore {
         let mut inner = lock(&self.inner);
         inner.book = Book::default();
         inner.key = None;
+        inner.set_aside = false;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
         }
@@ -529,6 +544,30 @@ mod tests {
         a.destroy();
         assert!(!path.exists() && keys.counter(KEY_NAME).is_none());
         assert_eq!(a.read(|b| b.contacts.len()), 0);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn while_a_file_is_set_aside_no_new_key_replaces_its_own() {
+        let d = dir("aside-key");
+        let path = d.join("contacts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        merged(&a);
+        a.flush();
+        keys.delete(KEY_NAME).unwrap();
+        let b = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.status(), Status::Unreadable);
+        assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
+        merged(&b);
+        b.flush();
+        assert!(!b.rotate_key());
+        // No key under the name (it would replace the old one) and no file: kept in memory.
+        assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
+        assert_eq!(
+            (b.status(), b.read(|b| b.contacts.len())),
+            (Status::Memory, 1)
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 }

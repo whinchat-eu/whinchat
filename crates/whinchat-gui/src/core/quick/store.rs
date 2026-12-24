@@ -102,6 +102,9 @@ struct Inner {
     /// A file exists but the keyring did not answer: it was not read, so nothing is written
     /// over it. Every access tries to read it again.
     blocked: bool,
+    /// A file was set aside this run because its key did not open it: no new key is made under
+    /// the same name (it would replace the old one, which may only be out of sight).
+    set_aside: bool,
 }
 
 pub struct QuickStore {
@@ -125,6 +128,7 @@ impl QuickStore {
             generation: 0,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         if let (Some(p), Some(k)) = (&path, &keys) {
             Self::load(&mut inner, p, k.as_ref());
@@ -178,6 +182,7 @@ impl QuickStore {
             } else {
                 // Set aside, not written over: the key may come back.
                 inner.status = Status::Unreadable;
+                inner.set_aside = true;
                 crate::core::profilecheck::move_aside(path);
             }
         } else if std::fs::symlink_metadata(path).is_ok() {
@@ -209,11 +214,13 @@ impl QuickStore {
             generation: 0,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         Self::load(&mut fresh, path, keys.as_ref());
         if fresh.blocked {
             return false;
         }
+        fresh.set_aside |= inner.set_aside;
         *inner = fresh;
         true
     }
@@ -305,6 +312,11 @@ impl QuickStore {
                 inner.key = Some(r.key);
                 true
             }
+            // A new key would replace the set-aside file's key: kept in memory.
+            Ok(None) if inner.set_aside => {
+                inner.status = Status::Memory;
+                false
+            }
             Ok(None) => {
                 let Some(fresh) = DataKey::generate() else {
                     inner.status = Status::Memory;
@@ -364,8 +376,10 @@ impl QuickStore {
             generation: 0,
             locked: false,
             blocked: false,
+            set_aside: false,
         };
         Self::load(&mut fresh, path, keys.as_ref());
+        fresh.set_aside |= inner.set_aside;
         *inner = fresh;
     }
 
@@ -377,7 +391,7 @@ impl QuickStore {
             return false;
         };
         let mut inner = lock(&self.inner);
-        if inner.locked || !self.unblocked(&mut inner) {
+        if inner.locked || !self.unblocked(&mut inner) || inner.set_aside {
             return false;
         }
         if inner.key.is_none() && !Self::ensure_key(&mut inner, keys.as_ref()) {
@@ -445,6 +459,7 @@ impl QuickStore {
         inner.dirty = false;
         inner.key = None;
         inner.generation = 0;
+        inner.set_aside = false;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
         }
@@ -958,6 +973,30 @@ mod tests {
                 d.later[0].title.chars().count()
             )),
             (1, 0, 200)
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn while_a_file_is_set_aside_no_new_key_replaces_its_own() {
+        let d = dir("aside-key");
+        let path = d.join("quick.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        put(&a, "one");
+        a.flush();
+        keys.delete(KEY_NAME).unwrap();
+        let b = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.status(), Status::Unreadable);
+        assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
+        put(&b, "two");
+        b.flush();
+        assert!(!b.rotate_key());
+        // No key under the name (it would replace the old one) and no file: kept in memory.
+        assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
+        assert_eq!(
+            (b.status(), names(&b)),
+            (Status::Memory, vec!["two".to_string()])
         );
         let _ = std::fs::remove_dir_all(d);
     }
