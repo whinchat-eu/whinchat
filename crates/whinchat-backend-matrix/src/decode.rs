@@ -33,6 +33,8 @@ const MAX_REACTION_KEYS: usize = 100;
 /// The longest reaction key taken in (an emoji or a short text; ours sends at most 64
 /// bytes): with [`MAX_REACTION_KEYS`] a message stays far within a frame.
 const MAX_REACTION_KEY_BYTES: usize = 1024;
+/// The most reactions a message keeps, as many as a poll keeps voters.
+const MAX_REACTIONS: usize = 10_000;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -588,18 +590,30 @@ impl Timeline {
                 if e.msg.conversation.0 != ctx.room {
                     return Vec::new();
                 }
-                if e.reactions.iter().any(|(i, ..)| i == &id) {
+                // A person counts once per key, however many events their server sends.
+                if e.reactions.len() >= MAX_REACTIONS
+                    || e.reactions
+                        .iter()
+                        .any(|(i, s, k)| i == &id || (s == &sender && k == &key))
+                {
                     return Vec::new();
                 }
                 // Anybody in the room picks the keys, and each one is a list element of
                 // every frame that carries the message.
-                if e.msg.reactions.len() >= MAX_REACTION_KEYS
-                    && !e.msg.reactions.iter().any(|r| r.emoji == key)
-                {
-                    return Vec::new();
+                let (mine, keys) = (sender == ctx.own, e.msg.reactions.len());
+                match e.msg.reactions.iter_mut().find(|r| r.emoji == key) {
+                    Some(r) => {
+                        r.count += 1;
+                        r.mine |= mine;
+                    }
+                    None if keys >= MAX_REACTION_KEYS => return Vec::new(),
+                    None => e.msg.reactions.push(Reaction {
+                        emoji: key.clone(),
+                        count: 1,
+                        mine,
+                    }),
                 }
                 e.reactions.push((id.clone(), sender, key));
-                e.msg.reactions = reaction_list(ctx.own, &e.reactions);
                 let change = Change::Reactions {
                     conversation: e.msg.conversation.clone(),
                     message: e.msg.id.clone(),
@@ -624,8 +638,12 @@ impl Timeline {
                 let Some(p) = e.poll.as_mut() else {
                     return Vec::new();
                 };
+                let replaced = p.vote_of(&sender).map(str::to_string);
                 if !p.vote(&sender, at, &id, &selected) {
                     return Vec::new();
+                }
+                if let Some(old) = replaced {
+                    self.vote_target.remove(&old);
                 }
                 let poll = p.poll(ctx.own);
                 e.msg.poll = Some(poll.clone());

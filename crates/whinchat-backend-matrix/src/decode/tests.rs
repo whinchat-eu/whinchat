@@ -806,6 +806,44 @@ fn a_reaction_key_beyond_the_byte_bound_is_ignored() {
     assert_eq!(bytes, MAX_REACTION_KEY_BYTES);
 }
 
+/// A server can send any number of reactions: one person counts once per key, the
+/// reactions of a message are capped, and a replaced vote is forgotten.
+#[test]
+fn reactions_count_each_person_once_and_are_capped() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..1000 {
+        t.apply(&react(&format!("$b{i}"), BOB, "$1", "👍"), &c);
+    }
+    assert_eq!(t.get("$1").unwrap().reactions[0].count, 1);
+    for i in 0..(MAX_REACTIONS + 50) {
+        t.apply(
+            &react(&format!("$u{i}"), &format!("@u{i}:x"), "$1", "🎉"),
+            &c,
+        );
+    }
+    let total: u32 = t.get("$1").unwrap().reactions.iter().map(|r| r.count).sum();
+    assert_eq!(total as usize, MAX_REACTIONS);
+    assert_eq!(t.reaction_target.len(), MAX_REACTIONS);
+    // The counts kept step by step are the counts of all reactions kept.
+    assert_eq!(
+        t.get("$1").unwrap().reactions,
+        reaction_list(ME, &t.entries["$1"].reactions)
+    );
+    t.apply(&poll_start("$p", BOB, 10), &c);
+    for i in 0..100 {
+        t.apply(
+            &poll_vote(&format!("$v{i:03}"), ME, "$p", &["a1"], 11 + i),
+            &c,
+        );
+    }
+    assert_eq!(t.vote_target.len(), 1);
+    // The vote in still counts and is taken back by its redaction.
+    let ch = t.apply(&redact("$d", "$v099"), &c);
+    assert_eq!(poll_of(&ch[0]).options[0].votes, 0);
+}
+
 #[test]
 fn the_different_reaction_keys_of_a_message_are_capped() {
     ctx!(c);
