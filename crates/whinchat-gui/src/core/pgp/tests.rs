@@ -1261,3 +1261,19 @@ fn receiving_and_reading_go_on_while_sending_is_held_up() {
         assert_eq!(r.pgp.plan("a|c"), refused, "{how}");
     }
 }
+
+#[test]
+fn a_key_list_too_large_to_read_back_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys: Arc<dyn crate::core::cache::KeyStore> = Arc::new(MemoryKeyStore::default());
+    let (mut store, mut file, _) = store::Store::open(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(store.save(&mut file), Status::Stored);
+    let stored = std::fs::read(&path).unwrap();
+    file.conv
+        .insert("x".repeat(81 * 1024 * 1024), store::ConvSettings::default());
+    assert_eq!(store.save(&mut file), Status::Memory);
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+    let (_, _, status) = store::Store::open(Some(path), Some(keys));
+    assert_eq!(status, Status::Stored);
+}
