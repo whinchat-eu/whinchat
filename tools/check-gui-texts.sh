@@ -103,6 +103,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family contacts-color- auto blue green orange pink purple teal red gray
   family contacts-why- same-name same-detail similar-id similar-name
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
+  family shared-status-until- 30m 1h 2h 4h tomorrow
   family focus-policy-hint- all alarm none all-dnd
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
   family call-notice- ringing in-progress ended missed
@@ -115,7 +116,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family call-notify- title audio video neutral
   # The command palette's titles, the reminder texts and the refusals are used by the core.
   family cmd-settings- general accounts areas notifications focus alarm rules security privacy cache pgp plugins network policy support snippets crash translation summary backup connections appearance
-  family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords
+  family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords status-shared status-shared-keywords
   family later-notify- title body summary
   family quick-status- memory unreadable rolled-back
   family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long file not-snippets

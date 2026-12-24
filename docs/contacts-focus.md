@@ -73,12 +73,37 @@ not connected yet is retried every few seconds while the profile runs.
 On start the app notes, per account, the status you had set by hand in Whinchat (or "automatic",
 which gives control back to the service). Ending the profile - by hand, by the timer, by its
 schedule or when the app starts and finds one that ran out - puts exactly that back. If you
-change the status by hand while a profile runs, the new status is what is restored. A status
-that was set elsewhere (another device) is not known to Whinchat and is not restored; the service
-decides then.
+change the status of an account by hand while a profile runs, the profile lets go of that
+account: your new status stays, while the profile runs and after its end. A status that was set
+elsewhere (another device) is not known to Whinchat and is not restored; the service decides
+then.
 
-The running profile survives a restart (the state is in the settings file); a profile whose end
-passed while the app was closed is ended at the next start.
+The running profile survives a restart (the state is in the settings file). After the start its
+status is set again on every account it had changed, as each account comes up (a service may
+have reset it meanwhile). A profile whose end passed while the app was closed is ended at the
+next start; an account that is still starting then gets its status back once it is up. An account
+that was signed out in the meantime is skipped.
+
+## Status for several accounts
+
+The status menu at the top of the left bar has "For several accounts…", and the command palette
+(Ctrl+K) has "Set a status for several accounts". The dialog sets one status on the accounts you
+choose until a time: 30 minutes, 1, 2 or 4 hours, or tomorrow 08:00 (local time).
+
+- Every account is listed. All that can show a status are chosen at the start; switch off the
+  ones that should keep theirs. An account that cannot show it is greyed out with the reason,
+  the same as for a profile: "This service has no status" (Telegram), "Status is switched off
+  for this account" (privacy), "Account is blocked".
+- When the time is up, each account gets back what it had before, as for a profile (also after a
+  restart, also when the time passed while the app was closed). The focus menu shows "Status:
+  … until …" with "End the status now", and Ctrl+Shift+F ends it as well.
+- It works like a profile without a name: it mutes nothing and leaves the notifications as they
+  are. It replaces a focus profile that runs (the dialog says so); the accounts it does not cover
+  get their status back at once. While it runs, a scheduled profile does not start.
+- It is not passed on by the status sync: an account that follows another but was not chosen
+  keeps its status.
+- "All accounts" in the status menu (no account selected) skips the accounts that cannot show a
+  status instead of reporting an error for them.
 
 Profiles are stored in `gui.json` (the normal settings file) and are **not** part of the settings
 export or import.
@@ -108,5 +133,6 @@ keywords of 64 characters). Fuzz targets: `gui_alarm_focus` and `contact_book`.
 | --- | --- | --- |
 | Contact book | `contacts.bin`, encrypted | never |
 | Focus profiles, alarm settings | `gui.json` | never (only the chosen status goes out, as when set by hand) |
+| Status for several accounts (status, chosen account ids, end time, what to put back) | `gui.json`, key `focus` | never (only the chosen status goes out, to the chosen accounts) |
 | Suggestions | computed in memory | never |
 | Which chats were in windows of their own, and where (ids and numbers only, `docs/windows.md`) | `gui.json` | never |

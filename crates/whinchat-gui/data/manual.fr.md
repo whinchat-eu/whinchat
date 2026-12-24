@@ -66,6 +66,10 @@ groupes comme Travail et Privé.
 - **Notifications.** Le bureau les affiche. Mets-les en pause avec la cloche de la barre de gauche,
   coupe le son de certaines discussions, fixe des heures calmes ou utilise des profils de
   concentration.
+- **Un statut sur plusieurs comptes.** Dans le menu du statut en haut de la barre de gauche (ou
+  avec Ctrl+K, « Définir un statut pour plusieurs comptes »), choisis un statut, les comptes et sa
+  durée. Une fois le délai écoulé, chaque compte retrouve le statut qu'il avait avant. Un compte
+  dont le service n'a pas de statut, ou dont tu as désactivé le statut, est grisé, avec la raison.
 - **Clavier.** Tout se fait au clavier ; `?` ou Ctrl+/ liste les raccourcis. F6 passe d'une partie
   de la fenêtre à l'autre.
 

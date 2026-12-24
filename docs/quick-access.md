@@ -82,7 +82,8 @@ letters and word starts.
 
 Commands: switch conversation, open each settings page (also Snippets), pause and resume
 notifications, jump to an area or an account, open reply later, bookmarks and snippets, search
-messages, open the calendar, new message to a person, show the shortcuts. Commands that need
+messages, open the calendar, new message to a person, show the shortcuts, set a status for
+several accounts (`docs/contacts-focus.md`). Commands that need
 something (an open conversation, an account, the calendar) are only listed while it is there.
 
 ### Registry for other features

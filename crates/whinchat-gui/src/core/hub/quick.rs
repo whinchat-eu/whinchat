@@ -602,6 +602,14 @@ impl Inner {
             )
             .when(|c| c.paused),
         );
+        r.register(
+            Entry::new(
+                "status.shared",
+                "cmd-status-shared",
+                ui("shared-status", ""),
+            )
+            .when(|c| c.has_accounts),
+        );
         r.register(Entry::new("area.all", "cmd-area-all", ui("area", "")).when(|c| c.has_accounts));
         // Last: with an empty query the list is cut after a few entries, and the daily
         // commands come first.

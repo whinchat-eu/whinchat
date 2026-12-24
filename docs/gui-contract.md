@@ -295,7 +295,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setAllowUnprotected(accountId, allowed)` | QML shows the warning dialog first; then the connection is retried |
 | `setReadReceipts(accountId, on)`, `setTypingIndicator(accountId, on)` | privacy per account |
 | `setCallsPrivatePeers(accountId, on)` | calls: peers in a private network (the switch on the account page, shown with `capCalls`) |
-| `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts |
+| `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts that can show one (`capPresence`, not blocked, status not switched off; the others are skipped without an error) |
 
 ### Background processes and older messages
 
@@ -506,8 +506,9 @@ cannot set a presence (`capPresence` false) or that are blocked are skipped. A
 change that came from the sync is never passed on (so A to B to A cannot
 happen), presence events of the backend for an account whose presence the core
 set less than 10 s ago are ignored as echoes, and a target takes at most 10
-sync writes per minute. A change for all accounts (`setPresence("", ...)`)
-and a status changed outside Whinchat are never shared. A failed sync write is
+sync writes per minute. A change for all accounts (`setPresence("", ...)`),
+a status for several accounts (`Focus.share`) and a status changed outside Whinchat are never
+shared. A failed sync write is
 quiet. Show the switches only for accounts with `capPresence`.
 
 ## Settings export and import
@@ -726,6 +727,16 @@ person, name}], keywords: [{text, wholeWord}]}`), `activeId`, `activeName`, `end
 or unknown `id` makes a new profile), `deleteProfile(id)`, `setAlarmEnabled(on)`,
 `setAlarmSound(on)`, `setAlarmContact(id, on)`, `setAlarmSender(accountId, person, name, on)`,
 `addKeyword(text, wholeWord)`, `removeKeyword(index)`, `testAlarm()`.
+
+Status for several accounts: `share(presence, accountsJson, until)` sets `presence` (one of
+`available busy dnd away brb offline`) on the accounts of `accountsJson` (a JSON array of
+account ids, not empty) until `until` (`30m`, `1h`, `2h`, `4h`, `tomorrow` = 08:00 local time),
+then puts back what was there. It runs like a profile without a name: `activeId` is `:shared`,
+`activeName` is `""`, `activeJson` has `shared: true` (`false` for a profile) and `policy`
+`all`; `end()` ends it; it mutes nothing. Nothing happens when no chosen account can show a
+status. `peersJson` is `[{account, name, state}]` for every account, `state` `ok` or
+`skipped-capability|blocked|privacy` (text `focus-result-<state>`); the dialog greys out the
+others. Texts: `shared-status-*`.
 
 The tray menu has a "Focus" submenu (the profiles, and "End focus" while one runs) when at least
 one profile exists. Neither `Contacts` nor `Focus` is in the settings export or import.
@@ -1115,7 +1126,8 @@ file dialog), `expand(id, accountId, convId)` (the text with the placeholders fi
 The palette is the quick switcher (`QuickSwitcher.qml`): conversations first, then the commands.
 Commands for the interface arrive as `uiActionJson` with `action` one of `settings` (arg: page),
 `area`, `account`, `later`, `later-add`, `bookmarks`, `bookmark-add`, `snippets`, `search`,
-`calendar`, `people`, `shortcuts`.
+`calendar`, `people`, `shortcuts`, `shared-status` (the dialog of the status for several
+accounts).
 
 Texts: the `cmd-*`, `later-*`, `bookmarks-*`, `bookmark-*`, `snippets-*`, `quick-status-*` and
 `quick-error-*` families of `gui.ftl`; a command title `X` has its search words under

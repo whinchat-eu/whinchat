@@ -52,6 +52,7 @@ Switch {
         Txt {
             width: parent.width - 44 - Theme.s3
             text: root.label
+            color: root.enabled ? Theme.text : Theme.muted
         }
         Txt {
             visible: root.hint !== ""

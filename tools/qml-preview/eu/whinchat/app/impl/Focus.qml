@@ -13,9 +13,17 @@ QtObject {
     property string activeId: ""
     property string activeName: ""
     property double endMs: 0
+    // The shared status that is on: {presence, accounts}, or null.
+    property var shared: null
+    property var peers: [
+        { account: "corp:demo", name: "Work", state: "ok" },
+        { account: "selfhosted:demo", name: "Club", state: "ok" },
+        { account: "telegram:demo", name: "Family", state: "skipped-capability" }
+    ]
+    readonly property string peersJson: JSON.stringify(peers)
     property var alarm: ({ version: 1, enabled: false, sound: true, contacts: [], senders: [], keywords: [] })
     readonly property string profilesJson: JSON.stringify(profiles)
-    readonly property string activeJson: activeId === "" ? "null" : JSON.stringify({ id: activeId, name: activeName, presence: "busy", policy: "alarm", startedMs: 0, endMs: endMs, bySchedule: false, ending: false, results: [] })
+    readonly property string activeJson: activeId === "" ? "null" : JSON.stringify({ id: activeId, name: activeName, presence: shared ? shared.presence : "busy", policy: shared ? "all" : "alarm", startedMs: 0, endMs: endMs, bySchedule: false, ending: false, shared: shared !== null, results: [] })
     readonly property string alarmJson: JSON.stringify(alarm)
 
     function note(name, args) {
@@ -30,13 +38,22 @@ QtObject {
         const p = profiles.find(x => x.id === id)
         if (!p)
             return
+        shared = null
         activeId = id
         activeName = p.name
         const m = minutes > 0 ? minutes : p.autoEndMinutes
         endMs = m > 0 ? Date.now() + m * 60000 : 0
     }
+    function share(presence, accountsJson, until) {
+        note("share", [presence, accountsJson, until])
+        shared = { presence: presence, accounts: JSON.parse(accountsJson) }
+        activeId = ":shared"
+        activeName = ""
+        endMs = Date.now() + 3600000
+    }
     function end() {
         note("end", [])
+        shared = null
         activeId = ""
         activeName = ""
         endMs = 0

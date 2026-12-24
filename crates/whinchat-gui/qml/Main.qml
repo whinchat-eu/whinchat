@@ -15,7 +15,7 @@ ApplicationWindow {
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
-        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
+        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible || sharedStatus.visible
         || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
         || sidebar.conversationList.contextMenu.visible || helpDialog.visible || manual.visible || wizard.shown
     readonly property alias keysViewItem: keysView
@@ -25,6 +25,7 @@ ApplicationWindow {
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
+    readonly property alias sharedStatusDialog: sharedStatus
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -258,6 +259,7 @@ ApplicationWindow {
         case "people": openQuickSwitcher("@"); break
         case "shortcuts": openShortcutHelp(); break
         case "calls": openCallList(); break
+        case "shared-status": sharedStatus.start(); break
         }
     }
     Connections {
@@ -404,6 +406,7 @@ ApplicationWindow {
         mentionsView.close()
         callList.close()
         bookmarkEditor.close()
+        sharedStatus.close()
         help.close()
         helpDialog.close()
         manual.close()
@@ -718,6 +721,7 @@ ApplicationWindow {
                     onLaterRequested: (accountId, convId, title) => win.markReplyLater(accountId, convId, "", title)
                     onAccountsRequested: id => win.openSettings("accounts", id)
                     onFocusSettingsRequested: win.openSettings("focus")
+                    onSharedStatusRequested: sharedStatus.start()
                     onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                     onSpaceRoomsRequested: (accountId, spaceId, name, invited) => spaceRooms.show(accountId, spaceId, name, invited)
                 }
@@ -885,6 +889,9 @@ ApplicationWindow {
     }
     ReplyLaterEditor {
         id: laterEditor
+    }
+    SharedStatusDialog {
+        id: sharedStatus
     }
     BookmarksView {
         id: bookmarksView

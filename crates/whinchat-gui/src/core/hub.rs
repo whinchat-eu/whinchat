@@ -49,6 +49,7 @@ mod windows;
 mod wiring;
 
 use super::backup::{self, Backup};
+use super::focus;
 use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
@@ -1201,11 +1202,14 @@ impl Inner {
             },
             None => None,
         };
+        // For every account at once: only those that can show a presence; the others would
+        // only answer that they cannot.
         let keys = if account.is_empty() {
-            self.read(State::keys)
+            focus::plan_any(&self.read(State::focus_peers)).0
         } else {
             vec![account.to_string()]
         };
+        self.focus_note_manual(&keys, name);
         // For every account at once there is nothing left to share.
         let share = !account.is_empty();
         let inner = self.clone();
@@ -2387,10 +2391,7 @@ impl Inner {
                     self.push_privacy(&key);
                 }
             }
-            Command::SetPresence { account, name } => {
-                self.focus_note_manual(&account, name.as_deref());
-                self.set_presence(&account, name.as_deref());
-            }
+            Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
             Command::SetSyncOut(key, on) => {
                 let c = self.update(|s| s.set_sync_out(&key, on));
                 stored(self, c);

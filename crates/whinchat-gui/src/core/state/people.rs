@@ -111,6 +111,12 @@ impl State {
             .collect()
     }
 
+    /// The account is one of the person's (running, starting or stored); `false` once it is
+    /// signed out.
+    pub fn account_listed(&self, key: &str) -> bool {
+        self.order.iter().any(|o| o == key)
+    }
+
     /// The account is up, so a presence can be written now.
     pub fn account_connected(&self, key: &str) -> bool {
         self.slot(key)

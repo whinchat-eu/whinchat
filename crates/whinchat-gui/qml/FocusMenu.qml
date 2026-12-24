@@ -9,7 +9,12 @@ Button {
     property bool night: false
     readonly property var profiles: Util.parse(Focus.profilesJson)
     readonly property bool running: Focus.activeId !== ""
-    readonly property string label: running
+    readonly property var active: Util.parseObject(Focus.activeJson)
+    // A status for several accounts runs (no named profile).
+    readonly property bool shared: running && active !== null && active.shared === true
+    readonly property string label: shared
+        ? App.trArgs("shared-status-active-until", JSON.stringify({ presence: App.tr("presence-" + active.presence, App.revision), time: Util.clockTime(Focus.endMs) }), App.revision)
+        : running
         ? (Focus.endMs > 0
             ? App.trArgs("focus-active-until", JSON.stringify({ name: Focus.activeName, time: Util.clockTime(Focus.endMs) }), App.revision)
             : App.trArgs("focus-active", JSON.stringify({ name: Focus.activeName }), App.revision))
@@ -91,7 +96,7 @@ Button {
         MenuItem {
             visible: root.running
             height: visible ? implicitHeight : 0
-            text: App.tr("focus-end", App.revision)
+            text: App.tr(root.shared ? "shared-status-end" : "focus-end", App.revision)
             onTriggered: Focus.end()
         }
         MenuItem {
