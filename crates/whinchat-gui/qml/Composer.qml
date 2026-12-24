@@ -118,6 +118,8 @@ Rectangle {
         focusInput()
     }
     function startEdit(id, text, people) {
+        // A save still waiting would otherwise fire during the edit and keep the edited text as the draft.
+        flushPending()
         if (!editing)
             stashedText = input.text
         replyInfo = null

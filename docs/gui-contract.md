@@ -1036,7 +1036,8 @@ its last write; so it does when a composer goes away (a chat window closes). The
 conversation list shows a pencil on rows with a draft (`draftKeysJson`), except on the open
 conversation, whose draft is in the composer. The panic lock empties every
 composer, also the one of a hidden chat window (text, quote, picked people, an edit under way),
-without saving; the unlock loads the draft from the core again. With the lock choice
+without saving; the unlock loads the draft from the core again. The answer field of the
+thread panel (`threadInput`) keeps no draft; the lock empties it for good. With the lock choice
 `wipeDraftsOnLock` (off by default, QML asks first) the lock deletes the file and the key in
 the keyring as "Delete all local data" does, so nothing of the drafts comes back.
 

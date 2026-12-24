@@ -202,6 +202,17 @@ Item {
             verify(!composer.editing)
             compare(composer.input.text, "my draft")
         }
+        // An edit started right after typing: the draft stays the typed text, not the edited one.
+        function test_an_edit_started_right_after_typing_keeps_the_draft() {
+            composer.input.forceActiveFocus()
+            type("mine")
+            composer.startEdit("m9", "old text", [])
+            compare(Util.parseObject(Messaging.draftOf("corp:alpha", "c1")).text, "mine")
+            wait(700)
+            compare(Util.parseObject(Messaging.draftOf("corp:alpha", "c1")).text, "mine", "the edit is not the draft")
+            composer.cancelEdit()
+            compare(composer.input.text, "mine")
+        }
         // Quitting: what was typed in the last moment goes to the core before its last write.
         function test_the_last_key_presses_are_saved_when_the_program_ends() {
             composer.input.forceActiveFocus()

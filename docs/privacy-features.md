@@ -16,7 +16,9 @@ entry "Lock" locks Whinchat at once:
 3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
    the encrypted drafts. Every message field is emptied, also the one of a chat window of its
    own (which is only hidden): the draft text, the quote and an edit under way. The unlock
-   loads the drafts again; a text typed in the last 0.6 seconds before the lock is not saved. The in-memory full-text index is scrubbed (texts overwritten with
+   loads the drafts again; a text typed in the last 0.6 seconds before the lock is not saved.
+   The answer field of the thread panel is emptied too; it keeps no draft, so its text does
+   not come back. The in-memory full-text index is scrubbed (texts overwritten with
    zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.
 4. Notifications show no content while locked (neither a name nor a text), and the ones that
    are still on the screen are withdrawn.
