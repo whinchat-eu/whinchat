@@ -15,9 +15,14 @@ entry "Lock" locks Whinchat at once:
    closes with the recording discarded (`docs/media.md`).
 3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
    the encrypted drafts. The in-memory full-text index is scrubbed (texts overwritten with
-   zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.
+   zeros) and replaced by an empty one. Nothing of the cache can be read until unlock. The
+   lists of `quick.bin` (reply later, bookmarks, snippets) are written and leave the memory
+   with their key too; a reminder that falls due while locked waits for the unlock. Without a
+   keyring (or when the file cannot be written) they stay in memory, because they exist
+   nowhere else.
 4. Notifications show no content while locked (neither a name nor a text), and the ones that
-   are still on the screen are withdrawn.
+   are still on the screen are withdrawn at once, before the lists leave the memory. This
+   holds for the reminders of "reply later" too.
 5. Commands from the interface are refused while locked, except what the lock screen needs
    (unlock, window active, show window, pause notifications).
 
@@ -52,9 +57,9 @@ being sent finishes; its result is not shown.
 - Someone who sits down at the unlocked computer while Whinchat is open: they see a lock screen
   and no content, and cannot read the cache through the window.
 - Someone who takes a memory snapshot of Whinchat after the lock has finished: the cache key,
-  the draft key and the index texts are gone from the process. The conversation list (names,
-  last-message previews) stays in the process memory, hidden from the interface, as do the
-  account tokens, which the accounts need.
+  the draft key, the index texts and the quick-access lists with their key are gone from the
+  process. The conversation list (names, last-message previews) stays in the process memory,
+  hidden from the interface, as do the account tokens, which the accounts need.
 
 ### Limits worth knowing
 

@@ -130,7 +130,8 @@ impl Inner {
         &self,
         incoming: &Incoming,
     ) -> Result<bool, crate::core::notify::Skip> {
-        let hide = self.read(|s| s.notification_hide_content);
+        // Locked: the title of a conversation is content too.
+        let hide = self.is_locked() || self.read(|s| s.notification_hide_content);
         let (now, offset) = self.notify_clock();
         let mut n = lock(&self.notify.notifier);
         n.hide_content = hide;

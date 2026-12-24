@@ -145,7 +145,8 @@ Not protected:
 ### A stolen disk or a copy of the files
 
 Protected:
-- Message cache, drafts, scheduled messages, contacts and the OpenPGP key list are sealed
+- Message cache, drafts, scheduled messages, contacts, the quick-access lists (reply later,
+  bookmarks, snippets in `quick.bin`) and the OpenPGP key list are sealed
   (XChaCha20-Poly1305) with keys from the keyring; tokens are in the keyring; the Matrix store and
   TDLib's database are encrypted with keys from the keyring (`docs/cache.md`,
   `docs/data-layout.md`).

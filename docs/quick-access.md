@@ -38,13 +38,17 @@ Mark a conversation (or a message of it) that you want to answer later:
 - the reminder is a notification at the due time. It follows the rules of the notifications:
   the pause, quiet hours, the area switched off, the account's presence. If the pause holds it
   back, it is tried again every few seconds until it can be shown. If you are looking at the
-  conversation, nothing is shown; the mark stays. With "hide content" the notice does not
-  name the conversation. A reminder never contains message text. More than three at once
-  become one notice. A click on a notice opens the conversation;
+  conversation, nothing is shown; the mark stays. With "hide content" or while the panic lock
+  is on, the notice does not name the conversation; a reminder that is still on the screen is
+  withdrawn at the lock. With a keyring the lists leave the memory at the lock, and a reminder
+  that falls due meanwhile comes after the unlock (`docs/privacy-features.md`). A reminder
+  never contains message text. More than three at once become one notice. A click on a notice
+  opens the conversation;
 - a marked conversation shows a clock in the list (filled when it is due), and a bar above
   the messages with "Snooze" and "Done";
 - the list (rail button with the number of due marks, or the palette) is sorted by due time:
-  open, jump to the message, snooze, done;
+  open, jump to the message, snooze, done. Tab and Shift+Tab go through all rows in order and
+  scroll the row with the focus into sight;
 - the mark goes away when you send a message in that conversation or press "Done". A message
   you send from another device does not clear it (the core does not see it).
 
