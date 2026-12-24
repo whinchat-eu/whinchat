@@ -1632,8 +1632,9 @@ fn first_page(back: Option<&str>) -> serde_json::Value {
     let live =
         json!({"status": "Active", "expiration": future, "conversationId": "call-list-0531"});
     let mut page = json!({"conversations": [
-        // A one-on-one, muted, unread, its last message someone else's.
-        {"id": one_on_one_id(),
+        // A one-on-one, muted, unread, its last message someone else's;
+        // the topic its other person set doesn't name it.
+        {"id": one_on_one_id(), "threadProperties": {"topic": "The Boss"},
          "properties": {"alerts": "false", "consumptionhorizon": "1;2;3", "isemptyconversation": "false"},
          "lastMessage": {"id": "1794000000000", "imdisplayname": "Someone Else", "content": "<p>Hello &amp; welcome to a message that goes on and on for quite a bit longer than eighty characters</p>",
             "messagetype": "RichText/Html", "originalarrivaltime": "2026-11-20T10:00:00.000Z",

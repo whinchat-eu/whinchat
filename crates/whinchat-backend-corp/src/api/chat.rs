@@ -671,13 +671,26 @@ pub fn strip_html(html: &str) -> String {
     crate::html_safe::text(html)
 }
 
+/// A chat's own name, its thread's topic. A 1:1 chat has none: anyone in
+/// it can set a topic, the other person too, so it would name the chat as
+/// whoever they like; it's named after the other person instead.
+fn topic(conv: &Conversation) -> Option<&str> {
+    let props = conv.thread_properties.as_ref()?;
+    let one_on_one = conv
+        .id
+        .as_deref()
+        .is_some_and(|id| id.ends_with("@unq.gbl.spaces"))
+        || is_one_on_one_thread(&props.extra);
+    props
+        .topic
+        .as_deref()
+        .filter(|t| !t.is_empty() && !one_on_one)
+}
+
 /// Display name for a conversation.
 fn conversation_name(conv: &Conversation) -> String {
-    if let Some(ref props) = conv.thread_properties
-        && let Some(ref topic) = props.topic
-        && !topic.is_empty()
-    {
-        return topic.clone();
+    if let Some(topic) = topic(conv) {
+        return topic.to_string();
     }
     // Fall back to last message sender or the thread ID
     if let Some(ref msg) = conv.last_message
@@ -690,10 +703,7 @@ fn conversation_name(conv: &Conversation) -> String {
 }
 
 fn has_topic(conv: &Conversation) -> bool {
-    conv.thread_properties
-        .as_ref()
-        .and_then(|p| p.topic.as_deref())
-        .is_some_and(|t| !t.is_empty())
+    topic(conv).is_some()
 }
 
 /// Someone in a chat, as a group chat's generated name needs them (their
@@ -1453,7 +1463,7 @@ fn sender_name_if(conv: &serde_json::Value, mri: &str) -> Option<String> {
 }
 
 /// A person's name from the chat names' profiles, if read lately.
-fn known_person_name(mri: &str) -> Option<String> {
+pub(crate) fn known_person_name(mri: &str) -> Option<String> {
     TITLE_PROFILES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

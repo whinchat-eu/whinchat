@@ -36,9 +36,14 @@ fn xml_text(content: &str, tag: &str) -> Option<String> {
         .map(|t| t.trim().to_string())
 }
 
-fn clean_name(name: &str) -> String {
+/// A name as someone's client sent it, safe to show: no control characters,
+/// none that reorder or hide text, at most [`MAX_NAME_CHARS`].
+pub(crate) fn clean_name(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
         .take(MAX_NAME_CHARS)
         .collect::<String>()
         .trim()

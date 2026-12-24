@@ -327,10 +327,16 @@ pub(crate) fn is_me(mri: &str, me: Option<&str>) -> bool {
     !mri.is_empty() && me.is_some_and(|m| m.eq_ignore_ascii_case(mri))
 }
 
+/// Who sent something. `name` (a message's `imdisplayname`) is what the
+/// sender's client put there, so a person's name from the directory wins;
+/// bots keep theirs (one bot speaks as several apps).
 pub(crate) fn sender_of(name: &str, mri: &str) -> Sender {
+    let known = (!mri.is_empty() && !mri.starts_with("28:"))
+        .then(|| chat::known_person_name(mri).or_else(|| crate::api::messages::cached_name(mri)))
+        .flatten();
     Sender {
         id: (!mri.is_empty()).then(|| AccountId(mri.to_string())),
-        name: name.to_string(),
+        name: crate::call_hint::clean_name(known.as_deref().unwrap_or(name)),
     }
 }
 

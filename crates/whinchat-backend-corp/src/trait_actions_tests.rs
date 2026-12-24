@@ -922,6 +922,33 @@ fn a_pushed_message_carries_its_quote_and_mentions() {
     assert_eq!(m.mentions[0].account_or_user_id.0, ANN);
 }
 
+/// A message's `imdisplayname` is the sending client's to set: the name
+/// known for its sender wins, and a sent name is shown without the
+/// characters that reorder or hide text.
+#[test]
+fn a_pushed_message_is_named_after_its_sender_not_the_name_sent() {
+    let sender = |from: &str, sent: &str| {
+        let mut r = raw("1795000000009", from, "<p>pay this</p>");
+        r["imdisplayname"] = sent.into();
+        r["conversationLink"] = format!("{CHAT}/v1/users/ME/conversations/{CONV}").into();
+        let json = json!({ "eventMessages": [{ "resourceType": "NewMessage", "resource": r }] });
+        let raw = crate::event_hub::Event {
+            kind: crate::event_hub::EventKind::Chat,
+            json: json.to_string(),
+        };
+        let got = crate::corp_backend::events_from(&raw, Some(&me_mri()), false);
+        let [Event::Message(m)] = got.as_slice() else {
+            panic!("{got:?}");
+        };
+        m.sender.name.clone()
+    };
+    let mallory = "8:orgid:aaaaaaaa-0000-0000-0000-00000000c0de";
+    crate::api::messages::remember_name(mallory, "Mallory Mole");
+    assert_eq!(sender(mallory, "The Boss"), "Mallory Mole");
+    let unknown = "8:orgid:aaaaaaaa-0000-0000-0000-00000000c0df";
+    assert_eq!(sender(unknown, "Ev\u{202E}il\u{7} One"), "Evil One");
+}
+
 #[test]
 fn a_pushed_message_says_whether_it_mentions_the_account() {
     let at = |mri: &str, text: &str| {
