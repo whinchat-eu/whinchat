@@ -854,6 +854,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Catch up quickly: a line "New" above the first unread message, Shift+Page Up or a button to
   jump to it, and "Mark all as read" for an account, an area (also "All") or a Matrix space,
   after a question; read receipts follow each account's switch (docs/comfort.md).
+- Reply later: the panic lock withdraws reminders that are on the screen; a reminder that falls
+  due while locked does not name the conversation (with a keyring it waits for the unlock); Tab
+  and Shift+Tab reach every row of the reply-later list in order.
 
 ### Changed
 
