@@ -125,6 +125,31 @@ fn a_file_with_a_caption_keeps_the_caption() {
     assert!(!m.attachment_info[0].thumbnail_available);
 }
 
+/// The sender picks the file name: it is cleaned as in every backend (no reversed
+/// extension, no line break, bounded), and is still no caption.
+#[test]
+fn a_file_name_is_cleaned() {
+    ctx!(c);
+    for raw in [
+        "a\u{202e}gpj.exe".to_string(),
+        "two\nlines.txt".to_string(),
+        "x".repeat(60_000),
+    ] {
+        let ev = json!({"type": "m.room.message", "event_id": "$f", "sender": BOB,
+            "content": {"msgtype": "m.file", "body": raw, "filename": raw,
+                "url": "mxc://example.invalid/r"}});
+        let m = message(decode(&ev, &c));
+        let name = &m.attachment_info[0].name;
+        assert_eq!(name, &whinchat_protocol::sanitize_filename(&raw));
+        assert!(name.len() <= whinchat_protocol::MAX_FILENAME_BYTES);
+        assert!(!name.contains(['\u{202e}', '\n']), "{name}");
+        assert_eq!(
+            (m.attachments[0].as_str(), m.text.as_str()),
+            (name.as_str(), "")
+        );
+    }
+}
+
 #[test]
 fn an_encrypted_event_the_sdk_could_not_open_has_a_placeholder() {
     ctx!(c);

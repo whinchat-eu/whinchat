@@ -214,16 +214,18 @@ fn is_html(c: &Value) -> bool {
     s(c, "format") == Some(crate::rich::HTML_FORMAT) && s(c, "formatted_body").is_some()
 }
 
+/// The file name of a media event as the sender wrote it.
+fn raw_file_name(c: &Value) -> &str {
+    s(c, "filename").or_else(|| s(c, "body")).unwrap_or("file")
+}
+
 fn media_of(c: &Value, msgtype: &str, event_id: &str) -> Option<Attachment> {
     if !matches!(msgtype, "m.image" | "m.file" | "m.audio" | "m.video") {
         return None;
     }
     let info = c.get("info").unwrap_or(&Value::Null);
     let mime = s(info, "mimetype").unwrap_or_default().to_string();
-    let name = s(c, "filename")
-        .or_else(|| s(c, "body"))
-        .unwrap_or("file")
-        .to_string();
+    let name = whinchat_protocol::sanitize_filename(raw_file_name(c));
     Some(Attachment {
         id: AttachmentId(event_id.to_string()),
         name,
@@ -345,7 +347,10 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             // A media message's body is its file name unless a caption is
             // given as well (`filename` differs from `body`).
             let text = match &media {
-                Some(m) if s(content, "filename").is_none_or(|f| f == body) && m.name == body => {
+                Some(_)
+                    if s(content, "filename").is_none_or(|f| f == body)
+                        && raw_file_name(content) == body =>
+                {
                     String::new()
                 }
                 _ => body,
