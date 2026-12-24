@@ -11,6 +11,10 @@ use whinchat_protocol::{
     Message, MessageId, Presence, Reaction, ReplyRef, Result, Sender,
 };
 
+/// The most mentions, files and reactions read from one message (the limit the other backends
+/// use), so the lists of a message stay far below what one frame of a history may hold.
+pub(crate) const MAX_PER_MESSAGE: usize = 100;
+
 /// `{"ocs":{"meta":{..},"data":T}}`.
 #[derive(Deserialize)]
 struct Ocs<T> {
@@ -208,7 +212,9 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
                     // (A name from the server is data: safe for display and
                     // for a file system alike.)
                     let name = whinchat_protocol::sanitize_filename(name);
-                    attachments.push(name.clone());
+                    if attachments.len() < MAX_PER_MESSAGE {
+                        attachments.push(name.clone());
+                    }
                     out.push(&name);
                 }
                 _ if key.starts_with("mention") => {
@@ -220,7 +226,7 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
                         Some("user" | "guest")
                     );
                     let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
-                    if person && !id.is_empty() {
+                    if person && !id.is_empty() && mentions.len() < MAX_PER_MESSAGE {
                         mentions.push(Mention {
                             start,
                             len: out.length - start,
@@ -264,6 +270,7 @@ pub fn reactions_of(m: &ChatMessage) -> Vec<Reaction> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .take(MAX_PER_MESSAGE)
         .collect();
     let mut out: Vec<Reaction> = m
         .reactions
@@ -280,6 +287,7 @@ pub fn reactions_of(m: &ChatMessage) -> Vec<Reaction> {
         })
         .collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.emoji.cmp(&b.emoji)));
+    out.truncate(MAX_PER_MESSAGE);
     out
 }
 
@@ -532,6 +540,33 @@ mod tests {
         assert_eq!(render(&m).0, "Message deleted");
         assert!(msg(json!({"id": 1, "systemMessage": "reaction"})).is_noise());
         assert!(!msg(json!({"id": 1, "systemMessage": "user_added"})).is_noise());
+    }
+
+    #[test]
+    fn the_lists_of_a_message_are_bounded() {
+        let reactions: serde_json::Map<String, Value> =
+            (0..25_000).map(|i| (format!("r{i}"), json!(1))).collect();
+        let mine: Vec<String> = (0..100_000).map(|i| format!("m{i}")).collect();
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "{mention-user1} {file} ".repeat(5000),
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice"},
+                "file": {"type": "file", "id": "12", "name": "a.png", "path": "a.png", "mimetype": "image/png"}
+            },
+            "reactions": reactions, "reactionsSelf": mine
+        }));
+        let started = std::time::Instant::now();
+        let out = message_from(&m, "t", "alice");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(out.mentions_me);
+        for n in [
+            out.mentions.len(),
+            out.attachments.len(),
+            out.attachment_info.len(),
+            out.reactions.len(),
+        ] {
+            assert_eq!(n, MAX_PER_MESSAGE);
+        }
     }
 
     #[test]
