@@ -15,6 +15,7 @@ use matrix_sdk::attachment::{
     AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
 };
 use matrix_sdk::config::SyncSettings;
+use matrix_sdk::deserialized_responses::{VerificationLevel, VerificationState};
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
@@ -81,6 +82,21 @@ pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option
     serde_json::from_str(ev.raw().json().get()).ok()
 }
 
+/// Whether the event came encrypted by a device of its sender: a Megolm
+/// session of another account (the server put another sender on the event)
+/// vouches for nothing, as if the event were plain.
+pub fn sealed(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
+    ev.encryption_info()
+        .is_some_and(|i| vouches(&i.verification_state))
+}
+
+fn vouches(state: &VerificationState) -> bool {
+    !matches!(
+        state,
+        VerificationState::Unverified(VerificationLevel::MismatchedSender)
+    )
+}
+
 /// Whether an event of `kind` is shown as a message or changes one (an
 /// edit, a reaction, a poll).
 fn message_like(kind: &str) -> bool {
@@ -135,7 +151,7 @@ pub fn trusted_json_of(
 ) -> Option<Value> {
     let v = json_of(ev)?;
     let room_encrypted = room.encryption_state().is_encrypted();
-    (!plain_in_encrypted(&v, ev.encryption_info().is_some(), room_encrypted)).then_some(v)
+    (!plain_in_encrypted(&v, sealed(ev), room_encrypted)).then_some(v)
 }
 
 /// A page of `room` (newest first, as the server sends it) as JSON, oldest
@@ -147,7 +163,7 @@ fn page_json(
     let events = chunk
         .iter()
         .rev()
-        .filter_map(|ev| Some((json_of(ev)?, ev.encryption_info().is_some())))
+        .filter_map(|ev| Some((json_of(ev)?, sealed(ev))))
         .collect();
     shown_events(events, room.encryption_state().is_encrypted(), true)
         .into_iter()
@@ -1470,6 +1486,26 @@ mod tests {
         );
         // A page without the encryption event is all after it.
         assert_eq!(ids(shown_events(page[2..].to_vec(), true, true)), ["$e2e"]);
+    }
+
+    /// An encrypted event whose Megolm session belongs to another account than its sender
+    /// (the server changed the sender) counts as plain; an unverified sender does not.
+    #[test]
+    fn a_session_of_another_account_vouches_for_nothing() {
+        use matrix_sdk::deserialized_responses::DeviceLinkProblem;
+        assert!(!vouches(&VerificationState::Unverified(
+            VerificationLevel::MismatchedSender
+        )));
+        for ok in [
+            VerificationState::Verified,
+            VerificationState::Unverified(VerificationLevel::UnverifiedIdentity),
+            VerificationState::Unverified(VerificationLevel::UnsignedDevice),
+            VerificationState::Unverified(VerificationLevel::None(
+                DeviceLinkProblem::MissingDevice,
+            )),
+        ] {
+            assert!(vouches(&ok), "{ok:?}");
+        }
     }
 }
 

@@ -21,7 +21,7 @@ use whinchat_protocol::{
 
 use crate::client::{Inner, lock, map_err};
 use crate::decode::{Change, local_part, preview_of};
-use crate::ops::{json_of, shown_events, unread_of};
+use crate::ops::{json_of, sealed, shown_events, unread_of};
 use crate::verify::incoming_requests;
 
 /// The events one change of a timeline stands for.
@@ -112,7 +112,7 @@ impl Inner {
                 .timeline
                 .events
                 .iter()
-                .filter_map(|ev| Some((json_of(ev)?, ev.encryption_info().is_some())))
+                .filter_map(|ev| Some((json_of(ev)?, sealed(ev))))
                 .collect();
             let room_encrypted = room.encryption_state().is_encrypted();
             for (v, encrypted) in shown_events(events, room_encrypted, false) {
