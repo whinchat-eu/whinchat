@@ -104,7 +104,10 @@ impl<T: Clone> TokenCache<T> {
                 left_s = left.as_secs(),
                 "token reused"
             );
-            return Ok((e.value.clone(), Some(left.as_secs())));
+            // (the lesser of both clocks': after a suspend the monotonic one
+            // has more left than the service counts)
+            let left = left.as_secs().min(e.wall.secs_left().unwrap_or(u64::MAX));
+            return Ok((e.value.clone(), Some(left)));
         }
         let generation = self.generation.load(Ordering::SeqCst);
         let asked = Instant::now();
@@ -261,6 +264,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(t, "kept");
+        // What's left is the wall clock's when that is less.
+        let sooner = super::super::StoredToken::new(String::new(), Some(1000))
+            .expires_at
+            .unwrap();
+        *cache.slot("k").lock().await = Some(kept(sooner));
+        let (t, left) = cache
+            .get("k", false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        assert_eq!(t, "kept");
+        assert!(left.is_some_and(|l| l <= 1000), "{left:?}");
     }
 
     #[tokio::test]

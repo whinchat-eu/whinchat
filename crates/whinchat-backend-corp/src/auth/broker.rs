@@ -283,8 +283,11 @@ fn kept(key: &str) -> Option<(String, String, u64)> {
     let c = CACHE.lock().ok()?;
     let e = c.as_ref()?.get(key)?;
     let left = e.until.checked_duration_since(Instant::now())?;
+    // (what's left is the lesser of both clocks': after a suspend the
+    // monotonic one has more left than the service counts)
+    let secs = left.as_secs().min(e.wall.secs_left().unwrap_or(u64::MAX));
     (left > RENEW_BEFORE && !e.wall.is_expired())
-        .then(|| (e.access_token.clone(), e.id_token.clone(), left.as_secs()))
+        .then(|| (e.access_token.clone(), e.id_token.clone(), secs))
 }
 
 static CACHE: Scoped<Mutex<Option<HashMap<String, Cached>>>> = Scoped::new(|| Mutex::new(None));
@@ -680,6 +683,12 @@ mod tests {
             .unwrap();
         put("wall-fresh", later);
         assert!(kept("wall-fresh").is_some());
+        // What's left is the wall clock's when that is less.
+        let sooner = super::super::StoredToken::new(String::new(), Some(1000))
+            .expires_at
+            .unwrap();
+        put("wall-sooner", sooner);
+        assert!(kept("wall-sooner").is_some_and(|(_, _, left)| left <= 1000));
     }
 
     #[test]
