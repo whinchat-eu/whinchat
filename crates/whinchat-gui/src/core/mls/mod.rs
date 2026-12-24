@@ -549,21 +549,32 @@ impl Mls {
         self.changed();
     }
 
+    /// The keyring did not answer at the start (locked): the file is read once it does, as long
+    /// as nothing was begun in memory instead (`act` refuses to begin while it is blocked).
+    /// `true` when the state was read.
+    fn reread_blocked(&self) -> bool {
+        let mut g = self.lock();
+        if !g.store.is_blocked() || g.status != Status::Unreadable {
+            return false;
+        }
+        let (path, keys) = g.store.place();
+        let fresh = read(path, keys);
+        if fresh.store.is_blocked() {
+            return false;
+        }
+        let rule = g.rule;
+        *g = fresh;
+        g.rule = rule;
+        true
+    }
+
     /// What a send in `conv` must do. While a session exists (or this side waits for one), the
     /// text is encrypted or not sent at all.
     pub fn plan(&self, conv: &str) -> Plan {
-        let mut g = self.lock();
-        // The keyring did not answer at the start (locked): the file is read once it does, as
-        // long as nothing was begun in memory instead.
-        if g.store.is_blocked() && g.status == Status::Unreadable {
-            let (path, keys) = g.store.place();
-            let fresh = read(path, keys);
-            if !fresh.store.is_blocked() {
-                let rule = g.rule;
-                *g = fresh;
-                g.rule = rule;
-            }
+        if self.reread_blocked() {
+            self.changed();
         }
+        let mut g = self.lock();
         // A keyring that did not answer at the start may tell of a lost state now.
         if g.store.recheck() {
             g.status = Status::Unreadable;
@@ -740,6 +751,13 @@ impl Mls {
             let ending = value == "s:own-end" && g.convs.get(conv).is_some_and(|c| c.s.protects());
             if !g.on() && !ending {
                 return Err("error-mls-off");
+            }
+            // The file is read once the keyring answers: a session begun now would be lost then.
+            if g.status == Status::Unreadable
+                && g.store.is_blocked()
+                && matches!(value.as_str(), "s:own-invite" | "s:own-accept")
+            {
+                return Err("error-mls-unreadable");
             }
             let id = g.identity().map(|i| Identity::from_bytes(&i.to_bytes()));
             let Some(Some(id)) = id else {

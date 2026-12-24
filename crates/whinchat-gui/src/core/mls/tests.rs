@@ -496,13 +496,26 @@ fn a_lost_state_never_opens_plain_text() {
     let keys = Arc::new(MemoryKeyStore::default());
     active(&path, &keys);
     keys.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    let a = raw(&path, &keys);
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = told.clone();
+    let a = Mls::new(
+        Some(path.clone()),
+        Some(keys.clone() as Arc<dyn KeyStore>),
+        Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+    );
     assert_eq!(a.status(), Status::Unreadable);
     assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
-    // Once it answers, the next send reads the file.
+    // Nothing is begun that the file read later would replace.
+    assert_eq!(a.start(other), Err("error-mls-unreadable"));
+    assert_eq!(a.accept(CONV), Err("error-mls-unreadable"));
+    // Once it answers, the next send reads the file, and the interface is told.
     keys.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    let before = told.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(a.plan(CONV), Plan::Encrypt);
     assert_eq!(a.status(), Status::Stored);
+    assert!(told.load(std::sync::atomic::Ordering::SeqCst) > before);
     // The seal opens but the content is not a state this version reads.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mls-state.bin");
