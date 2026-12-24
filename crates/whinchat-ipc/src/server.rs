@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use whinchat_protocol::{
     Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, Error, ErrorKind, Event,
-    Result, SignInOutcome,
+    Result, SignInOutcome, Space,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -286,6 +286,39 @@ fn lim(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX).min(MAX_LIST_ITEMS)
 }
 
+/// Cuts a spaces answer to one frame: at most `MAX_NESTED_ITEMS` list elements and
+/// `MAX_FRAME_BYTES`. The spaces come first, then their parents and children as far as
+/// they fit.
+fn fit_spaces(mut v: Vec<Space>) -> Vec<Space> {
+    v.truncate(MAX_NESTED_ITEMS);
+    let links: Vec<_> = v
+        .iter_mut()
+        .map(|s| {
+            (
+                std::mem::take(&mut s.parents),
+                std::mem::take(&mut s.children),
+            )
+        })
+        .collect();
+    let mut left = MAX_NESTED_ITEMS - v.len();
+    let mut bytes = encoded_size(&v) + 64;
+    for (s, (parents, children)) in v.iter_mut().zip(links) {
+        for (into, from) in [(&mut s.parents, parents), (&mut s.children, children)] {
+            for id in from {
+                // One byte more per link: the length prefix of the list may grow.
+                let size = encoded_size(&id) + 1;
+                if left == 0 || bytes + size > MAX_FRAME_BYTES {
+                    break;
+                }
+                left -= 1;
+                bytes += size;
+                into.push(id);
+            }
+        }
+    }
+    v
+}
+
 fn answer<T>(r: Result<T>, f: impl FnOnce(T) -> Response) -> Response {
     r.map_or_else(Response::Err, f)
 }
@@ -418,18 +451,8 @@ impl Ctx {
                 b.begin_sso_sign_in(provider.as_deref(), &redirect).await,
                 Response::SignInPrompt,
             ),
-            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
-                // One frame holds MAX_NESTED_ITEMS list elements: the spaces first, then
-                // their parents and children as far as they fit.
-                v.truncate(MAX_NESTED_ITEMS);
-                let mut left = MAX_NESTED_ITEMS - v.len();
-                for s in &mut v {
-                    s.parents.truncate(left);
-                    left -= s.parents.len();
-                    s.children.truncate(left);
-                    left -= s.children.len();
-                }
-                Response::Spaces(v)
+            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |v| {
+                Response::Spaces(fit_spaces(v))
             }),
             Request::SpaceHierarchy {
                 account,
@@ -1007,4 +1030,32 @@ fn active(accounts: &[Account]) -> Option<&AccountId> {
         .find(|a| a.active)
         .or(accounts.first())
         .map(|a| &a.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whinchat_protocol::ConversationId;
+
+    #[test]
+    fn a_spaces_answer_is_cut_to_the_bytes_of_one_frame() {
+        let long = || ConversationId(format!("!{}", "a".repeat(254)));
+        let spaces: Vec<Space> = (0..20)
+            .map(|i| Space {
+                id: ConversationId(format!("!s{i}")),
+                name: "s".into(),
+                parents: vec![long(); 2],
+                children: vec![long(); 1000],
+                invited: false,
+            })
+            .collect();
+        let v = fit_spaces(spaces);
+        assert_eq!(v.len(), 20);
+        assert!(v[0].children.len() == 1000 && v[19].children.len() < 1000);
+        let frame = Frame::Response {
+            id: u64::MAX,
+            response: Response::Spaces(v),
+        };
+        assert!(encode_checked(&frame).is_ok());
+    }
 }
