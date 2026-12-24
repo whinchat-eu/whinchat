@@ -1352,6 +1352,11 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   instance of a series.
 - Mattermost: team names, the channels of a team's directory and their purpose lose control and
   direction characters like other names.
+- A conversation list page with one conversation too large for a frame, or with many large ones,
+  no longer fails as a whole ("An item is too large to transfer"); oversized conversations come
+  as short stand-ins and the account's list loads.
+- A message whose sender name is too large for a frame now comes as its stand-in instead of
+  being dropped silently, and the stand-in keeps the mark that the message mentions you.
 
 ### Security
 
