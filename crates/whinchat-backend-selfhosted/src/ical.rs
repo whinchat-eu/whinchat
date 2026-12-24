@@ -1076,7 +1076,10 @@ pub fn events_in_range(root: &Component, range: TimeRange) -> Vec<Instance> {
     let events: Vec<(Vevent<'_>, String)> = comps
         .into_iter()
         .filter_map(|c| {
-            let uid = c.prop("UID").map_or_default(|p| p.value.trim().to_string());
+            // Copied into every instance: cut like the texts, or one long line made many.
+            let uid = c
+                .prop("UID")
+                .map_or_default(|p| p.value.trim().chars().take(MAX_TITLE).collect());
             vevent(c, &vtz).map(|v| (v, uid))
         })
         .collect();
