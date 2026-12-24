@@ -34,6 +34,7 @@ Rectangle {
         focusMenu.openMenu()
     }
     signal focusSettingsRequested
+    signal sharedStatusRequested
     signal contactRequested(string accountId, string name)
     function closePopups() {
         presenceMenu.closeMenu()
@@ -67,6 +68,7 @@ Rectangle {
             id: presenceMenu
             night: true
             visible: App.currentKey === "" || App.currentCapPresence
+            onSharedRequested: root.sharedStatusRequested()
         }
         FocusMenu {
             id: focusMenu

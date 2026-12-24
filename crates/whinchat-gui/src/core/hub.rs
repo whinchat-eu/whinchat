@@ -49,6 +49,7 @@ mod windows;
 mod wiring;
 
 use super::backup::{self, Backup};
+use super::focus;
 use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
@@ -466,8 +467,16 @@ impl Inner {
 
     // ---- accounts: start, connect ----
 
-    /// Brings up the instance of a stored profile.
+    /// Brings up the instance of a stored profile. While it runs the account counts as
+    /// starting, so the end of a focus run waits for it.
     async fn restore(self: &Arc<Self>, backend: String, profile: String) {
+        let id = store::account_id(&backend, &profile);
+        self.update(|s| s.set_starting(&id, true));
+        self.restore_instance(backend, profile).await;
+        self.update(|s| s.set_starting(&id, false));
+    }
+
+    async fn restore_instance(self: &Arc<Self>, backend: String, profile: String) {
         let Some(factory) = self.factory(&backend) else {
             return;
         };
@@ -1201,19 +1210,29 @@ impl Inner {
             },
             None => None,
         };
+        // For every account at once: only those that can show a presence; the others would
+        // only answer that they cannot.
         let keys = if account.is_empty() {
-            self.read(State::keys)
+            focus::plan_any(&self.read(State::focus_peers)).0
         } else {
             vec![account.to_string()]
         };
         // For every account at once there is nothing left to share.
         let share = !account.is_empty();
+        let name = name.map(str::to_string);
         let inner = self.clone();
         let busy = Busy::new(self);
         self.spawn(async move {
             let _busy = busy;
+            // After a write of a focus run under way, so that none comes after this one; the run
+            // lets go of an account only once its status is set.
+            let _one = inner.focus.work.lock().await;
             for key in keys {
-                match inner.write_presence(&key, wanted, Origin::User).await {
+                let written = inner.write_presence(&key, wanted, Origin::User).await;
+                if written.is_ok() {
+                    inner.focus_note_manual(std::slice::from_ref(&key), name.as_deref());
+                }
+                match written {
                     Ok(()) if share => inner.propagate_presence(&key, wanted).await,
                     Ok(()) => {}
                     Err(ErrorKind::NotSignedIn) => {}
@@ -2387,10 +2406,7 @@ impl Inner {
                     self.push_privacy(&key);
                 }
             }
-            Command::SetPresence { account, name } => {
-                self.focus_note_manual(&account, name.as_deref());
-                self.set_presence(&account, name.as_deref());
-            }
+            Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
             Command::SetSyncOut(key, on) => {
                 let c = self.update(|s| s.set_sync_out(&key, on));
                 stored(self, c);

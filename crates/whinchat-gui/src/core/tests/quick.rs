@@ -579,6 +579,18 @@ async fn the_palette_lists_and_runs_commands() {
     .await;
     let a = json(&r.h.core.quick_view().ui_action_json);
     assert_eq!(a["n"], 1);
+    // The status for several accounts opens its dialog.
+    assert!(titles("several").contains(&"status.shared".to_string()));
+    r.h.send(Command::Quick(QuickCommand::RunCommand(
+        "status.shared".into(),
+    )));
+    until_ok("shared status dialog", || {
+        r.h.core
+            .quick_view()
+            .ui_action_json
+            .contains("\"shared-status\"")
+    })
+    .await;
     // A command for the core: the pause.
     r.h.send(Command::Quick(QuickCommand::RunCommand(
         "notifications.pause".into(),

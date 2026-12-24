@@ -31,17 +31,19 @@ SettingsPage {
             anchors.fill: parent
             anchors.margins: Theme.s3
             Txt {
-                text: root.active
-                    ? (root.active.ending
-                        ? App.trArgs("focus-ending", JSON.stringify({ name: root.active.name }), App.revision)
-                        : App.trArgs("focus-active", JSON.stringify({ name: root.active.name }), App.revision))
-                    : ""
+                // A status for several accounts has no name of its own (SharedStatusDialog).
+                readonly property string name: root.active && root.active.shared ? App.tr("shared-status-title", App.revision)
+                    : root.active ? root.active.name : ""
+                text: !root.active ? ""
+                    : root.active.ending ? App.trArgs("focus-ending", JSON.stringify({ name: name }), App.revision)
+                    : root.active.shared ? App.trArgs("shared-status-active-until", JSON.stringify({ presence: App.tr("presence-" + root.active.presence, App.revision), time: Util.clockTime(root.active.endMs) }), App.revision)
+                    : App.trArgs("focus-active", JSON.stringify({ name: name }), App.revision)
                 font.bold: true
                 Layout.fillWidth: true
             }
             AppButton {
                 visible: root.active !== null && !root.active.ending
-                text: App.tr("focus-end", App.revision)
+                text: App.tr(root.active && root.active.shared ? "shared-status-end" : "focus-end", App.revision)
                 onClicked: Focus.end()
             }
         }

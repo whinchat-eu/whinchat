@@ -16,7 +16,13 @@ struct Rig {
 }
 
 async fn rig(name: &str, profiles: &[&str]) -> Rig {
+    rig_with(name, profiles, |_| {}).await
+}
+
+/// A rig whose fakes are prepared by `setup` before they start.
+async fn rig_with(name: &str, profiles: &[&str], setup: impl Fn(&Fake) + Send + 'static) -> Rig {
     let factory = FakeFactory::new(profiles);
+    *factory.setup.lock().unwrap() = Some(Box::new(setup));
     let sink = Arc::new(RecordingSink::default());
     let clock = TestClock::new();
     let (s, c) = (sink.clone(), clock.clone());
@@ -465,4 +471,348 @@ async fn focus_and_alarm_survive_a_restart_and_are_not_exported() {
         !export.contains("fire") && !export.contains("Persisted"),
         "{export}"
     );
+}
+
+// ---- the shared status ----
+
+fn share(r: &Rig, presence: &str, accounts: &[&str], until: &str) {
+    focus(
+        r,
+        FocusCommand::Share {
+            presence: presence.into(),
+            accounts: accounts.iter().map(|a| format!("corp:{a}")).collect(),
+            until: until.into(),
+        },
+    );
+}
+
+fn shared_on(r: &Rig) -> bool {
+    r.h.core.focus_view().active_id == crate::core::focus::SHARED_ID
+}
+
+/// The service of `p4` has no status (like Telegram).
+fn no_status_on_p4(f: &Fake) {
+    if f.profile == "p4" {
+        f.caps.lock().unwrap().presence = false;
+    }
+}
+
+#[tokio::test]
+async fn a_shared_status_reaches_the_chosen_accounts_that_can_show_it_and_ends_on_time() {
+    let r = rig_with("shared-status", &["p1", "p2", "p3", "p4"], no_status_on_p4).await;
+    let peers = r.h.core.focus_view().peers_json;
+    assert!(
+        peers.contains(r#""account":"corp:p4","name":"#)
+            && peers.contains(r#""state":"skipped-capability""#),
+        "{peers}"
+    );
+    assert_eq!(peers.matches(r#""state":"ok""#).count(), 3, "{peers}");
+    r.h.send(Command::SetPresence {
+        account: "corp:p1".into(),
+        name: Some("away".into()),
+    });
+    until_ok("away", || calls(&r, "p1").len() == 1).await;
+    // p3 is not chosen; p4 is chosen but cannot show a status.
+    share(&r, "dnd", &["p1", "p2", "p4"], "1h");
+    until_ok("on", || shared_on(&r)).await;
+    until_ok("p1 and p2 set", || {
+        calls(&r, "p1").last().map(String::as_str) == Some("set_presence Some(DoNotDisturb)")
+            && calls(&r, "p2") == ["set_presence Some(DoNotDisturb)"]
+    })
+    .await;
+    r.h.idle().await;
+    assert!(calls(&r, "p3").is_empty() && calls(&r, "p4").is_empty());
+    let view = r.h.core.focus_view();
+    assert!(
+        view.active_json.contains(r#""shared":true"#),
+        "{}",
+        view.active_json
+    );
+    assert!(
+        view.active_json.contains("skipped-capability"),
+        "{}",
+        view.active_json
+    );
+    assert!(view.end_ms > 0);
+    assert_eq!(r.h.core.snapshot().error_text, "");
+    // The notifications are not touched: no profile rules while it runs.
+    assert!(view.active_name.is_empty());
+    r.clock.advance(59 * 60_000);
+    r.h.core.focus_tick();
+    assert!(shared_on(&r));
+    r.clock.advance(2 * 60_000);
+    r.h.core.focus_tick();
+    until_ok("ended by its time", || {
+        r.h.core.focus_view().active_json == "null"
+    })
+    .await;
+    until_ok("p1 back", || {
+        calls(&r, "p1").last().map(String::as_str) == Some("set_presence Some(Away)")
+    })
+    .await;
+    until_ok("p2 auto", || {
+        calls(&r, "p2").last().map(String::as_str) == Some("set_presence None")
+    })
+    .await;
+    assert!(calls(&r, "p3").is_empty() && calls(&r, "p4").is_empty());
+}
+
+#[tokio::test]
+async fn a_shared_status_without_an_account_that_can_show_it_changes_nothing() {
+    let r = rig_with("shared-none", &["p1", "p4"], no_status_on_p4).await;
+    let w = make(&r, "Work", "busy", "all", "").await;
+    start(&r, &w);
+    until_ok("on", || active_id(&r) == w).await;
+    share(&r, "dnd", &["p4"], "1h");
+    share(&r, "dnd", &[], "1h");
+    share(&r, "auto", &["p1"], "1h");
+    share(&r, "dnd", &["p1"], "forever");
+    r.h.idle().await;
+    assert_eq!(active_id(&r), w, "the profile that is on stays");
+    assert!(calls(&r, "p4").is_empty());
+    // A real one replaces the profile; the end comes tomorrow at 08:00 (the clock says
+    // Monday 12:00 UTC, the zone is UTC).
+    share(&r, "dnd", &["p1"], "tomorrow");
+    until_ok("replaced", || shared_on(&r)).await;
+    assert_eq!(
+        r.h.core.focus_view().end_ms,
+        r.clock.now_ms() + 20 * 3_600_000
+    );
+}
+
+#[tokio::test]
+async fn a_status_set_by_hand_while_a_shared_status_runs_stays_after_its_end() {
+    let r = rig("shared-manual", &["p1", "p2"]).await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        r.h.core.accounts_rows().iter().all(|a| a.presence == "dnd")
+    })
+    .await;
+    r.h.send(Command::SetPresence {
+        account: "corp:p1".into(),
+        name: Some("away".into()),
+    });
+    until_ok("away", || r.h.core.accounts_rows()[0].presence == "away").await;
+    let before = calls(&r, "p1").len();
+    r.clock.advance(31 * 60_000);
+    r.h.core.focus_tick();
+    until_ok("ended", || r.h.core.focus_view().active_json == "null").await;
+    until_ok("p2 auto", || {
+        calls(&r, "p2").last().map(String::as_str) == Some("set_presence None")
+    })
+    .await;
+    r.h.idle().await;
+    assert_eq!(calls(&r, "p1").len(), before, "{:?}", calls(&r, "p1"));
+    assert_eq!(r.h.core.accounts_rows()[0].presence, "away");
+}
+
+#[tokio::test]
+async fn a_shared_status_does_not_reach_an_account_that_follows_but_was_not_chosen() {
+    let r = rig("shared-sync", &["p1", "p2"]).await;
+    r.h.send(Command::SetSyncOut("corp:p1".into(), true));
+    r.h.send(Command::SetSyncIn("corp:p2".into(), true));
+    r.h.idle().await;
+    share(&r, "busy", &["p1"], "1h");
+    until_ok("p1 set", || !calls(&r, "p1").is_empty()).await;
+    r.h.idle().await;
+    assert!(calls(&r, "p2").is_empty(), "{:?}", calls(&r, "p2"));
+}
+
+#[tokio::test]
+async fn a_status_for_all_accounts_skips_those_that_cannot_show_one() {
+    let r = rig_with("presence-all-skips", &["p1", "p4"], no_status_on_p4).await;
+    r.h.send(Command::SetPresence {
+        account: String::new(),
+        name: Some("busy".into()),
+    });
+    until_ok("p1 set", || !calls(&r, "p1").is_empty()).await;
+    r.h.idle().await;
+    assert!(calls(&r, "p4").is_empty());
+    assert_eq!(r.h.core.snapshot().error_text, "");
+}
+
+/// Starts the program again on the files of `r`, `advance` later, with the instance of `p1`
+/// held before it comes up. Returns the new harness, its factory and the key that lets `p1` go.
+async fn restart_holding_p1(
+    r: &Rig,
+    advance: i64,
+) -> (Harness, Arc<FakeFactory>, tokio::sync::oneshot::Sender<()>) {
+    r.h.core.shutdown();
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let open = Arc::new(Mutex::new(None));
+    let slot = open.clone();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+        if f.profile == "p1" {
+            *slot.lock().unwrap() = Some(Fake::hold(&f.accounts_gate));
+        }
+    }));
+    let clock = TestClock::new();
+    clock.advance(advance);
+    let keys = Arc::new(MemoryKeyStore::default());
+    let again = start_in(r.h.dir.clone(), &factory, move |config, _| {
+        config.clock = Some(clock as Arc<dyn Clock>);
+        config.key_store = Some(keys);
+    });
+    again.ready(&["p2"]).await;
+    until_ok("p1 held", || open.lock().unwrap().is_some()).await;
+    let key = open.lock().unwrap().take().unwrap();
+    (again, factory, key)
+}
+
+fn presence_calls(f: &FakeFactory, p: &str) -> Vec<String> {
+    f.fake(p)
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("set_presence"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_shared_status_that_ran_out_while_closed_is_put_back_on_an_account_that_comes_up_late() {
+    let r = rig("shared-restart-over", &["p1", "p2"]).await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        calls(&r, "p1").len() == 1 && calls(&r, "p2").len() == 1
+    })
+    .await;
+    until_ok("stored", || {
+        std::fs::read_to_string(r.h.dir.join("gui.json")).is_ok_and(|t| t.contains("\"adhoc\""))
+    })
+    .await;
+    let (again, factory, key) = restart_holding_p1(&r, 45 * 60_000).await;
+    again.core.focus_tick();
+    until_ok("p2 auto", || {
+        presence_calls(&factory, "p2") == ["set_presence None"]
+    })
+    .await;
+    // p1 is still starting (its instance is held, so the program stays busy): it is not
+    // forgotten, the end waits for it.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        again
+            .core
+            .focus_view()
+            .active_json
+            .contains(r#""ending":true"#)
+    );
+    key.send(()).unwrap();
+    again.ready(&["p1"]).await;
+    again.core.focus_tick();
+    until_ok("p1 auto", || {
+        presence_calls(&factory, "p1") == ["set_presence None"]
+    })
+    .await;
+    until_ok("cleared", || again.core.focus_view().active_json == "null").await;
+}
+
+#[tokio::test]
+async fn a_shared_status_that_still_runs_after_a_restart_is_set_again_as_the_accounts_come_up() {
+    let r = rig("shared-restart-on", &["p1", "p2"]).await;
+    share(&r, "dnd", &["p1", "p2"], "1h");
+    until_ok("both set", || {
+        calls(&r, "p1").len() == 1 && calls(&r, "p2").len() == 1
+    })
+    .await;
+    until_ok("stored", || {
+        std::fs::read_to_string(r.h.dir.join("gui.json"))
+            .is_ok_and(|t| t.contains("\"adhoc\"") && t.contains("\"pending\": []"))
+    })
+    .await;
+    let (again, factory, key) = restart_holding_p1(&r, 10 * 60_000).await;
+    assert_eq!(
+        again.core.focus_view().active_id,
+        crate::core::focus::SHARED_ID
+    );
+    again.core.focus_tick();
+    until_ok("p2 again", || {
+        presence_calls(&factory, "p2") == ["set_presence Some(DoNotDisturb)"]
+    })
+    .await;
+    key.send(()).unwrap();
+    again.ready(&["p1"]).await;
+    again.core.focus_tick();
+    until_ok("p1 again", || {
+        presence_calls(&factory, "p1") == ["set_presence Some(DoNotDisturb)"]
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_that_ran_out_while_closed_does_not_wait_for_an_account_that_is_signed_out_now() {
+    let r = rig("shared-restart-parked", &["p1", "p2"]).await;
+    // The test clock starts Monday 12:00 UTC.
+    let s = make(
+        &r,
+        "Afternoon",
+        "busy",
+        "all",
+        r#","schedule":[{"days":[1],"start":"13:00","end":"14:00"}]"#,
+    )
+    .await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        calls(&r, "p1").len() == 1 && calls(&r, "p2").len() == 1
+    })
+    .await;
+    until_ok("stored", || {
+        std::fs::read_to_string(r.h.dir.join("gui.json")).is_ok_and(|t| t.contains("\"adhoc\""))
+    })
+    .await;
+    // The sign-in of p1 ran out while the program was closed: it is parked at the start.
+    r.h.core.shutdown();
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {
+        if f.profile == "p1" {
+            *f.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
+        }
+    }));
+    let clock = TestClock::new();
+    clock.advance(45 * 60_000);
+    let (c, keys) = (clock.clone(), Arc::new(MemoryKeyStore::default()));
+    let again = start_in(r.h.dir.clone(), &factory, move |config, _| {
+        config.clock = Some(c as Arc<dyn Clock>);
+        config.key_store = Some(keys);
+    });
+    again.ready(&["p2"]).await;
+    until_ok("cleared", || {
+        again.core.focus_tick();
+        again.core.focus_view().active_json == "null"
+    })
+    .await;
+    assert_eq!(presence_calls(&factory, "p2"), ["set_presence None"]);
+    assert!(presence_calls(&factory, "p1").is_empty());
+    // Nothing holds the schedule back.
+    clock.advance(30 * 60_000);
+    until_ok("scheduled", || {
+        again.core.focus_tick();
+        again.core.focus_view().active_id == s
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_status_set_by_hand_that_does_not_reach_the_service_is_put_back_at_the_end() {
+    let r = rig("shared-manual-failed", &["p1", "p2"]).await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        r.h.core.accounts_rows().iter().all(|a| a.presence == "dnd")
+    })
+    .await;
+    let f = r.factory.fake("p1");
+    *f.presence_error.lock().unwrap() = Some(ErrorKind::NotSignedIn);
+    r.h.send(Command::SetPresence {
+        account: "corp:p1".into(),
+        name: Some("away".into()),
+    });
+    until_ok("tried", || calls(&r, "p1").len() == 2).await;
+    r.h.idle().await;
+    *f.presence_error.lock().unwrap() = None;
+    r.clock.advance(31 * 60_000);
+    r.h.core.focus_tick();
+    until_ok("ended", || r.h.core.focus_view().active_json == "null").await;
+    assert_eq!(
+        calls(&r, "p1").last().map(String::as_str),
+        Some("set_presence None")
+    );
+    assert_eq!(r.h.core.snapshot().error_text, "");
 }

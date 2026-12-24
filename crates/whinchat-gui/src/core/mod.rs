@@ -771,6 +771,14 @@ pub enum FocusCommand {
     },
     /// Ends the profile that is on and puts the presences back.
     End,
+    /// Sets one presence on the chosen accounts until a time (`30m`, `1h`, `2h`, `4h` or
+    /// `tomorrow`, 08:00 local time), then puts back what was there. Replaces the profile
+    /// that is on; accounts that cannot show it are skipped.
+    Share {
+        presence: String,
+        accounts: Vec<String>,
+        until: String,
+    },
     /// Saves a profile (JSON); an empty or unknown `id` makes a new one.
     Save(String),
     Delete(String),
@@ -800,8 +808,12 @@ pub enum FocusCommand {
 pub struct FocusView {
     /// `[{"id","name","presence","accounts",...}]`, see `docs/gui-contract.md`.
     pub profiles_json: String,
-    /// `null` or `{"id","name","startedMs","endMs","bySchedule","ending","policy","presence","results"}`.
+    /// `null` or `{"id","name","startedMs","endMs","bySchedule","ending","policy","presence",
+    /// "shared","results"}`.
     pub active_json: String,
+    /// Whether each account can show a shared status: `[{"account","name","state"}]` with the
+    /// state `ok` or `skipped-capability|blocked|privacy`.
+    pub peers_json: String,
     /// The alarm settings, as in `gui.json`.
     pub alarm_json: String,
     pub active_id: String,

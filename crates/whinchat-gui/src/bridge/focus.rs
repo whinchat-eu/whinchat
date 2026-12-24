@@ -18,6 +18,7 @@ pub mod qobject {
         #[qproperty(QString, profiles_json, cxx_name = "profilesJson")]
         #[qproperty(QString, active_json, cxx_name = "activeJson")]
         #[qproperty(QString, alarm_json, cxx_name = "alarmJson")]
+        #[qproperty(QString, peers_json, cxx_name = "peersJson")]
         #[qproperty(QString, active_id, cxx_name = "activeId")]
         #[qproperty(QString, active_name, cxx_name = "activeName")]
         #[qproperty(f64, end_ms, cxx_name = "endMs")]
@@ -31,6 +32,10 @@ pub mod qobject {
         /// Ends the profile that is on and puts the presences back.
         #[qinvokable]
         fn end(self: &Focus);
+        /// Sets one presence on the accounts of `accounts_json` (a JSON array of ids) until
+        /// `until` (`30m`, `1h`, `2h`, `4h`, `tomorrow`).
+        #[qinvokable]
+        fn share(self: &Focus, presence: &QString, accounts_json: &QString, until: &QString);
         /// Saves a profile (JSON); an unknown or empty `id` makes a new one.
         #[qinvokable]
         #[cxx_name = "saveProfile"]
@@ -82,6 +87,7 @@ pub struct FocusRust {
     profiles_json: QString,
     active_json: QString,
     alarm_json: QString,
+    peers_json: QString,
     active_id: QString,
     active_name: QString,
     end_ms: f64,
@@ -109,6 +115,7 @@ impl qobject::Focus {
         self.as_mut().set_profiles_json(q(&v.profiles_json));
         self.as_mut().set_active_json(q(&v.active_json));
         self.as_mut().set_alarm_json(q(&v.alarm_json));
+        self.as_mut().set_peers_json(q(&v.peers_json));
         self.as_mut().set_active_id(q(&v.active_id));
         self.as_mut().set_active_name(q(&v.active_name));
         #[allow(clippy::cast_precision_loss)] // milliseconds since 1970 fit a double exactly
@@ -124,6 +131,16 @@ impl qobject::Focus {
 
     pub fn end(&self) {
         send(FocusCommand::End);
+    }
+
+    pub fn share(&self, presence: &QString, accounts_json: &QString, until: &QString) {
+        let accounts: Vec<String> =
+            serde_json::from_str(&accounts_json.to_string()).unwrap_or_default();
+        send(FocusCommand::Share {
+            presence: presence.to_string(),
+            accounts,
+            until: until.to_string(),
+        });
     }
 
     pub fn save_profile(&self, json: &QString) {

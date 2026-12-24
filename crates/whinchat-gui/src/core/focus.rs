@@ -9,6 +9,9 @@
 //! This file is the pure part: the stored settings, the decision whether a schedule or a timer
 //! starts or ends a profile (the time is passed in, so tests never sleep), the plan of which
 //! accounts a presence reaches, and the rules the notifier applies. The hub does the writing.
+//!
+//! A shared status is a run without a named profile: one presence on chosen accounts until a
+//! time. It is stored in the run itself (`Active::adhoc`) and mutes nothing.
 
 use serde_json::{Value, json};
 
@@ -26,6 +29,8 @@ pub const MAX_MINUTES: u32 = 7 * 24 * 60;
 const MAX_ID_CHARS: usize = 256;
 /// The presences a profile can publish, by the names of the contract.
 pub const PRESENCES: &[&str] = &["available", "busy", "dnd", "away", "brb", "offline"];
+/// The id of the shared status run. Not a valid profile id, so it never meets a named profile.
+pub const SHARED_ID: &str = ":shared";
 
 /// What still notifies while a profile is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,6 +104,8 @@ pub struct Active {
     pub previous: Vec<Prev>,
     /// The profile is over: nothing is muted any more, the presences are being put back.
     pub ending: bool,
+    /// A shared status: the run has no named profile, this is its presence and its accounts.
+    pub adhoc: Option<Profile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -200,6 +207,15 @@ pub fn plan(profile: &Profile, peers: &[Peer]) -> (Vec<String>, Vec<(String, Ski
     (go, skip)
 }
 
+/// Which accounts can show a presence at all, whatever it is, and why the others cannot.
+pub fn plan_any(peers: &[Peer]) -> (Vec<String>, Vec<(String, Skip)>) {
+    let any = Profile {
+        presence: Some(String::new()),
+        ..Profile::default()
+    };
+    plan(&any, peers)
+}
+
 fn clean(text: &str, max: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control())
@@ -273,6 +289,21 @@ impl Profile {
         })
     }
 
+    /// The profile of a shared status: a presence on chosen accounts, nothing else. `None`
+    /// without a presence or without accounts (an empty list would mean all).
+    pub fn shared(presence: &str, accounts: Vec<String>) -> Option<Self> {
+        (PRESENCES.contains(&presence) && !accounts.is_empty()).then(|| Self {
+            id: SHARED_ID.into(),
+            presence: Some(presence.into()),
+            accounts,
+            ..Self::default()
+        })
+    }
+
+    fn shared_from_value(v: &Value) -> Option<Self> {
+        Self::shared(v.get("presence")?.as_str()?, strings(v.get("accounts")))
+    }
+
     pub fn to_value(&self) -> Value {
         json!({
             "id": self.id, "name": self.name, "presence": self.presence,
@@ -286,11 +317,15 @@ impl Profile {
 
 impl Active {
     fn from_value(v: &Value) -> Option<Self> {
-        let profile = v
-            .get("profile")?
-            .as_str()
-            .filter(|p| valid_id(p))?
-            .to_string();
+        let adhoc = v.get("adhoc").and_then(Profile::shared_from_value);
+        let profile = if adhoc.is_some() {
+            SHARED_ID.to_string()
+        } else {
+            v.get("profile")?
+                .as_str()
+                .filter(|p| valid_id(p))?
+                .to_string()
+        };
         let num = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0).max(0);
         let previous = v
             .get("previous")
@@ -316,17 +351,23 @@ impl Active {
             pending: strings(v.get("pending")),
             previous,
             ending: v.get("ending").and_then(Value::as_bool) == Some(true),
+            adhoc,
         })
     }
 
     fn to_value(&self) -> Value {
-        json!({
+        let mut v = json!({
             "profile": self.profile, "startedMs": self.started_ms, "endMs": self.end_ms,
             "bySchedule": self.by_schedule, "pending": self.pending, "ending": self.ending,
             "previous": self.previous.iter()
                 .map(|p| json!({"account": p.account, "presence": p.presence}))
                 .collect::<Vec<_>>(),
-        })
+        });
+        // Only a shared status has the key: the stored form of a profile run stays as it was.
+        if let Some(a) = &self.adhoc {
+            v["adhoc"] = json!({"presence": a.presence, "accounts": a.accounts});
+        }
+        v
     }
 }
 
@@ -353,7 +394,7 @@ impl FocusPrefs {
         p.active = v
             .get("active")
             .and_then(Active::from_value)
-            .filter(|a| p.profile(&a.profile).is_some());
+            .filter(|a| a.adhoc.is_some() || p.profile(&a.profile).is_some());
         p.suppressed = v
             .get("suppressed")
             .and_then(Value::as_str)
@@ -406,15 +447,23 @@ impl FocusPrefs {
         }
     }
 
-    /// The profile that is on, as long as it is not being ended.
-    pub fn running(&self) -> Option<(&Active, &Profile)> {
-        let a = self.active.as_ref().filter(|a| !a.ending)?;
-        Some((a, self.profile(&a.profile)?))
+    /// The run and its profile (the shared status has its own), also while it is being ended.
+    pub fn active_profile(&self) -> Option<(&Active, &Profile)> {
+        let a = self.active.as_ref()?;
+        Some((a, a.adhoc.as_ref().or_else(|| self.profile(&a.profile))?))
     }
 
-    /// What the notifier applies; `None` when no profile is on.
+    /// The profile that is on, as long as it is not being ended.
+    pub fn running(&self) -> Option<(&Active, &Profile)> {
+        self.active_profile().filter(|(a, _)| !a.ending)
+    }
+
+    /// What the notifier applies; `None` when no profile is on. A shared status mutes nothing.
     pub fn rules(&self) -> Option<Rules> {
-        let (_, p) = self.running()?;
+        let (a, p) = self.running()?;
+        if a.adhoc.is_some() {
+            return None;
+        }
         Some(Rules {
             policy: p.policy,
             accounts: p.mute_accounts.clone(),
@@ -434,7 +483,7 @@ impl FocusPrefs {
             if a.ending {
                 return Due::Nothing;
             }
-            let Some(p) = self.profile(&a.profile) else {
+            let Some((_, p)) = self.active_profile() else {
                 return Due::End;
             };
             if a.end_ms > 0 && now_ms >= a.end_ms {
@@ -659,6 +708,65 @@ mod tests {
         // An active profile that does not exist is dropped.
         let q = FocusPrefs::from_value(&json!({"version": 1, "active": {"profile": "nope"}}));
         assert!(q.active.is_none());
+    }
+
+    #[test]
+    fn a_shared_status_ends_on_its_time_mutes_nothing_and_round_trips() {
+        assert!(
+            Profile::shared("dnd", vec![]).is_none(),
+            "no accounts is not all"
+        );
+        assert!(Profile::shared("auto", vec!["a".into()]).is_none());
+        let mut prefs = scheduled();
+        let shared = Profile::shared("busy", vec!["corp:a".into(), "corp:b".into()]).unwrap();
+        prefs.active = Some(Active {
+            profile: SHARED_ID.into(),
+            end_ms: at(1, 13, 0),
+            previous: vec![Prev {
+                account: "corp:a".into(),
+                presence: None,
+            }],
+            adhoc: Some(shared.clone()),
+            ..Active::default()
+        });
+        assert!(prefs.rules().is_none(), "a shared status mutes nothing");
+        assert_eq!(prefs.running().map(|(_, p)| p), Some(&shared));
+        // A schedule does not start while it runs; its time ends it.
+        assert_eq!(prefs.due(at(1, 12, 59), 0), Due::Nothing);
+        assert_eq!(prefs.due(at(1, 13, 0), 0), Due::End);
+        let v = prefs.to_value();
+        assert_eq!(v["active"]["adhoc"]["presence"], "busy");
+        assert_eq!(FocusPrefs::from_value(&v), prefs);
+        // It never takes the place of a named profile, whatever its stored id says.
+        let mut odd = v.clone();
+        odd["active"]["profile"] = json!("work");
+        assert_eq!(FocusPrefs::from_value(&odd), prefs);
+        // A broken shared status is dropped, not read as a profile run.
+        let mut broken = v;
+        broken["active"]["adhoc"]["accounts"] = json!([]);
+        assert!(FocusPrefs::from_value(&broken).active.is_none());
+    }
+
+    #[test]
+    fn a_stored_run_of_an_older_version_loads_unchanged() {
+        // Written before the shared status existed: no `adhoc` key anywhere.
+        let old = json!({
+            "version": 1,
+            "profiles": [{"id": "work", "name": "Work", "presence": "dnd", "accounts": [],
+                          "muteAccounts": [], "muteAreas": [], "muteConversations": [],
+                          "policy": "alarm", "autoEndMinutes": 30, "schedule": []}],
+            "active": {"profile": "work", "startedMs": 1, "endMs": 2, "bySchedule": false,
+                       "pending": ["corp:a"], "ending": false,
+                       "previous": [{"account": "corp:a", "presence": "away"}]},
+            "suppressed": "",
+        });
+        let prefs = FocusPrefs::from_value(&old);
+        let a = prefs.active.as_ref().unwrap();
+        assert!(a.adhoc.is_none());
+        assert_eq!((a.profile.as_str(), a.end_ms), ("work", 2));
+        assert_eq!(prefs.rules().unwrap().policy, Policy::Alarm);
+        // Written back, the run has exactly the keys it had.
+        assert_eq!(prefs.to_value(), old);
     }
 
     #[test]

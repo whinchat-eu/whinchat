@@ -9,6 +9,9 @@ Button {
     property bool night: false
     readonly property var choices: ["available", "busy", "dnd", "away", "brb", "offline", "auto"]
     readonly property color fg: night ? Theme.sidebarText : Theme.text
+    // "For several accounts…": the dialog of the status with an end (SharedStatusDialog).
+    signal sharedRequested
+    readonly property alias menu: menu
 
     function label(name) {
         return App.tr(name === "auto" ? "presence-auto" : "presence-" + name, App.revision)
@@ -121,6 +124,13 @@ Button {
                     border.color: Theme.focus
                 }
             }
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "sharedStatusItem"
+            implicitHeight: Theme.control
+            text: App.tr("shared-status-menu", App.revision)
+            onTriggered: root.sharedRequested()
         }
     }
 }

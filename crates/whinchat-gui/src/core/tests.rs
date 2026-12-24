@@ -955,6 +955,8 @@ struct Fake {
     privacy_error: Mutex<Option<ErrorKind>>,
     /// What `set_muted` fails with instead of success.
     muted_error: Mutex<Option<ErrorKind>>,
+    /// What `set_presence` fails with instead of success.
+    presence_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
     calls: Mutex<Vec<String>>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
@@ -1056,6 +1058,7 @@ impl Fake {
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
             muted_error: Mutex::new(None),
+            presence_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
             calls: Mutex::new(Vec::new()),
             events_tx: Mutex::new(None),
@@ -1953,6 +1956,9 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("set_presence {presence:?}"));
+            if let Some(k) = *self.presence_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             *self.presence.lock().unwrap() = presence.unwrap_or(Presence::Available);
             Ok(())
         })

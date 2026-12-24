@@ -12,7 +12,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | / | In an empty composer: a list of your text snippets. Type an abbreviation or a part of the name, Up and Down choose; a preview shows the text with its placeholders filled in, Enter puts exactly that into the composer (it is never sent from there), Esc closes |
 | Ctrl+F | Search conversations and saved messages: type three or more characters to search the saved messages of all accounts (Down moves to the results, Enter opens the message); fewer filter the conversation list |
 | Ctrl+Shift+C | Open the contacts of all accounts |
-| Ctrl+Shift+F | End the running focus profile, or open the focus profile menu |
+| Ctrl+Shift+F | End the running focus profile (or the status for several accounts), or open the focus profile menu |
 | Ctrl+, | Open the settings |
 | Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
 | F1 | Open the help (offline: first steps, what the padlocks mean, what is new). It rests under a dialog like the other keys. F1 cannot be the panic key or the push-to-talk key |

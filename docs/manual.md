@@ -71,6 +71,10 @@ bar on the left) sort accounts into groups such as Work and Private.
   chat (Ctrl+Alt+Right).
 - **Notifications.** The desktop shows them. Pause them from the bell in the left bar, mute single
   chats, set quiet hours, or use focus profiles (`docs/contacts-focus.md`).
+- **One status on several accounts.** In the status menu at the top of the left bar (or Ctrl+K,
+  "Set a status for several accounts") choose a status, the accounts and how long it lasts. When
+  the time is up, each account gets back the status it had before. An account whose service has
+  no status, or whose status you switched off, is greyed out with the reason.
 - **Keyboard.** Everything can be done with the keyboard; `?` or Ctrl+/ lists the shortcuts
   (`docs/shortcuts.md`). F6 moves between the parts of the window.
 

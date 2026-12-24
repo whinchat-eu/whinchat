@@ -77,6 +77,11 @@ wie Arbeit und Privat.
   neben einem anderen Chat (Strg+Alt+Rechts) öffnen.
 - **Benachrichtigungen.** Der Desktop zeigt sie. Pausiere sie über die Glocke in der linken Leiste,
   schalte einzelne Chats stumm, setze Ruhezeiten oder nutze Fokusprofile.
+- **Ein Status auf mehreren Konten.** Im Statusmenü oben in der linken Leiste (oder mit Strg+K,
+  „Status für mehrere Konten setzen“) wählst du einen Status, die Konten und wie lange er gilt.
+  Wenn die Zeit um ist, bekommt jedes Konto den Status zurück, den es vorher hatte. Ein Konto,
+  dessen Dienst keinen Status kennt oder bei dem du den Status ausgeschaltet hast, ist ausgegraut,
+  mit dem Grund daneben.
 - **Tastatur.** Alles geht mit der Tastatur; `?` oder Strg+/ listet die Kurzbefehle. F6 wechselt
   zwischen den Teilen des Fensters.
 
