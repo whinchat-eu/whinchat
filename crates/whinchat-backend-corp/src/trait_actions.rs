@@ -190,7 +190,12 @@ fn message_of(
         sender: sender_of(&view.sender, &view.sender_mri),
         text: crate::rich_out::display_text(&view.html, &view.text),
         sent_at_ms: iso_to_ms(&view.time),
-        attachments: view.files.iter().map(|f| f.name.clone()).collect(),
+        attachments: view
+            .files
+            .iter()
+            .map(|f| whinchat_protocol::sanitize_filename(&f.name))
+            .collect(),
+        attachment_info: crate::attachments::infos(&view.files),
         reactions: state.reactions,
         edited: state.edited,
         deleted: view.deleted,

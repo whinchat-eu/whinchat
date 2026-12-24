@@ -438,6 +438,8 @@ pub struct PushedMessage {
     pub quote: Option<crate::api::messages::Quote>,
     /// The mentions in its text, as the HTML shows them, with their ids.
     pub mention_marks: Vec<crate::teams_mentions::Mark>,
+    /// The files it shares (`properties.files`).
+    pub files: Vec<crate::api::files::FileAttachment>,
 }
 
 /// The MRIs a message mentions, from `properties.mentions` (a JSON array,
@@ -543,6 +545,9 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
                 time,
                 quote,
                 mention_marks,
+                files: r
+                    .pointer("/properties/files")
+                    .map_or_default(crate::api::files::parse_files),
             })
         })
         .collect()

@@ -949,6 +949,50 @@ fn a_pushed_message_is_named_after_its_sender_not_the_name_sent() {
     assert_eq!(sender(unknown, "Ev\u{202E}il\u{7} One"), "Evil One");
 }
 
+/// A pushed message, new or edited, keeps the files it shares, with safe
+/// names, so its download chips don't go missing until the next reload.
+#[test]
+fn pushed_and_edited_messages_keep_their_files() {
+    let files = json!([{"fileName": "a\u{202E}b.txt", "fileType": "txt",
+        "objectUrl": "https://contoso.sharepoint.com/sites/x/a.txt"}])
+    .to_string();
+    let chat = |json: String| crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let fresh = push(
+        "NewMessage",
+        "1795000000010",
+        json!({ "properties": { "files": files } }),
+    );
+    let got = crate::corp_backend::events_from(&chat(fresh), Some(&me_mri()), false);
+    let [Event::Message(m)] = got.as_slice() else {
+        panic!("{got:?}");
+    };
+    assert_eq!(m.attachment_info.len(), 1);
+    assert_eq!(m.attachments, [m.attachment_info[0].name.clone()]);
+    assert!(
+        !m.attachments[0].contains('\u{202E}'),
+        "{:?}",
+        m.attachments
+    );
+    let edit = push(
+        "MessageUpdate",
+        "1795000000010",
+        json!({ "properties": { "files": files, "edittime": "1800000000000" } }),
+    );
+    let got = crate::corp_backend::events_from(&chat(edit), Some(&me_mri()), false);
+    let [Event::MessageEdited(m)] = got.as_slice() else {
+        panic!("{got:?}");
+    };
+    assert_eq!(m.attachment_info.len(), 1);
+    assert!(
+        !m.attachments[0].contains('\u{202E}'),
+        "{:?}",
+        m.attachments
+    );
+}
+
 #[test]
 fn a_pushed_message_says_whether_it_mentions_the_account() {
     let at = |mri: &str, text: &str| {
