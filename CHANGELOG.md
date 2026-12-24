@@ -1299,6 +1299,24 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Telegram: an answer to a message of another chat shows no wrong quote.
 - Telegram: a mention that formatting would hide keeps the text plain, so the mention is not
   lost.
+- A keyring that starts after Whinchat or misses the first request is used once it answers; a
+  failed open is tried again after a minute instead of staying off for the whole run.
+- A secret request that times out while an unlock prompt is open no longer breaks the host's
+  secret channel for the rest of its run.
+- An OpenPGP key list too large to read back is no longer written, so the last readable list,
+  own secret keys included, is kept.
+- Drafts, contacts, quick lists and scheduled messages whose key is out of sight in the keyring
+  are set aside instead of being written over, and scheduled files are kept while such a copy
+  exists.
+- MLS conversations read their state again once a locked keyring answers, instead of refusing to
+  send for the whole run; until then no session can be started or accepted.
+- A message cache key rotation whose commit fails keeps the cache closed until the journal is
+  finished, so no key is replaced in between.
+- A scheduled-message file that cannot take its place during a key rotation is placed at the
+  next start instead of being lost.
+- A keyring value too large for a frame is refused instead of closing the host's secret channel.
+- A contact whose identity key is too long or holds control characters no longer turns into a
+  ghost identity after a restart.
 
 ### Security
 
