@@ -45,8 +45,9 @@ pub const MAX_CALENDARS: usize = 64;
 pub const MAX_EVENTS: usize = 20_000;
 /// The widest range one call reads: ten years.
 const MAX_RANGE_MS: i64 = 10 * 366 * 86_400_000;
-const MAX_TITLE: usize = 2_000;
-const MAX_NAME: usize = 200;
+const MAX_TITLE: usize = ical::MAX_TITLE;
+/// The longest calendar id or resource name (what Nextcloud stores).
+const MAX_NAME: usize = 255;
 const ICS: &str = "text/calendar; charset=utf-8";
 
 fn now_ms() -> i64 {

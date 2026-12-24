@@ -33,8 +33,12 @@ pub const MAX_LINES: usize = 60_000;
 pub const MAX_LINE: usize = 128 << 10;
 /// The deepest nesting of components.
 pub const MAX_DEPTH: usize = 6;
-/// The most events one series gives for one query.
+/// The most events one resource gives for one query (all its series and
+/// overrides together).
 pub const MAX_INSTANCES: usize = 2_000;
+/// The longest title, place and organizer name read: what an event may carry
+/// when it is written back.
+pub const MAX_TITLE: usize = 2_000;
 /// The most candidate dates one series examines for one query.
 const MAX_STEPS: usize = 120_000;
 /// The property that marks an event this program made for a sync.
@@ -42,6 +46,8 @@ pub const ORIGIN_PROPERTY: &str = "X-WHINCHAT-ORIGIN";
 
 const DAY_S: i64 = 86_400;
 const DAY_MS: i64 = DAY_S * 1000;
+/// The longest event read: ten thousand years.
+const MAX_LEN_MS: i64 = 10_000 * 366 * DAY_MS;
 
 /// Why a text is not an iCalendar object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -925,13 +931,14 @@ fn vevent<'a>(c: &'a Component, vtimezones: &[&Component]) -> Option<Vevent<'a>>
     } else {
         0
     };
-    // An end before the start is a malformed event: it keeps no length.
+    // An end before the start is a malformed event: it keeps no length. A
+    // length beyond any calendar is cut, so start plus length cannot overflow.
     let len_ms = if len_ms < 0 {
         0
     } else if start.all_day && len_ms == 0 {
         DAY_MS
     } else {
-        len_ms
+        len_ms.min(MAX_LEN_MS)
     };
     let status = c
         .prop("STATUS")
@@ -1013,16 +1020,40 @@ pub struct Instance {
     pub event: CalendarEvent,
 }
 
+/// A text of an event for display: empty is none, long is cut at [`MAX_TITLE`].
+fn shown(t: String) -> Option<String> {
+    (!t.is_empty()).then(|| t.chars().take(MAX_TITLE).collect())
+}
+
+/// The times of the parts of a list property (`EXDATE`, `RDATE`), each read
+/// with the parameters of its line.
+fn list_times<'a>(
+    c: &'a Component,
+    name: &'a str,
+    vtz: &'a [&Component],
+) -> impl Iterator<Item = i64> + 'a {
+    c.all(name).flat_map(move |p| {
+        p.value.split(',').filter_map(move |part| {
+            let q = Prop {
+                name: p.name.clone(),
+                params: p.params.clone(),
+                value: part.to_string(),
+            };
+            time_of(&q, vtz).and_then(|t| t.ms())
+        })
+    })
+}
+
 fn to_event(v: &Vevent<'_>, start_ms: i64, end_ms: i64, all_day: bool) -> CalendarEvent {
     let c = v.c;
     CalendarEvent {
-        title: c.prop("SUMMARY").map(Prop::text).filter(|t| !t.is_empty()),
+        title: c.prop("SUMMARY").map(Prop::text).and_then(shown),
         start_ms,
         end_ms,
         all_day,
         busy_status: busy_status(c),
-        organizer: organizer_of(c),
-        location: c.prop("LOCATION").map(Prop::text).filter(|t| !t.is_empty()),
+        organizer: organizer_of(c).and_then(shown),
+        location: c.prop("LOCATION").map(Prop::text).and_then(shown),
         online_meeting_url: meeting_url(c),
         origin_marker: c
             .prop(ORIGIN_PROPERTY)
@@ -1051,6 +1082,9 @@ pub fn events_in_range(root: &Component, range: TimeRange) -> Vec<Instance> {
         .collect();
     let mut out = Vec::new();
     for (v, uid) in &events {
+        if out.len() >= MAX_INSTANCES {
+            break;
+        }
         let is_override = v.c.prop("RECURRENCE-ID").is_some();
         if is_override {
             continue; // handled with its series (and on its own below)
@@ -1067,26 +1101,15 @@ pub fn events_in_range(root: &Component, range: TimeRange) -> Vec<Instance> {
             }
             continue;
         }
-        // Overrides of this series, by the start they replace, and excluded
-        // starts.
-        let overrides: Vec<(i64, &Vevent<'_>)> = events
+        // The starts that overrides of this series replace, and excluded
+        // starts (sorted, for a binary search).
+        let mut excluded: Vec<i64> = events
             .iter()
             .filter(|(o, ouid)| ouid == uid && o.c.prop("RECURRENCE-ID").is_some())
-            .filter_map(|(o, _)| {
-                let rid = time_of(o.c.prop("RECURRENCE-ID")?, &vtz)?;
-                Some((rid.ms()?, o))
-            })
+            .filter_map(|(o, _)| time_of(o.c.prop("RECURRENCE-ID")?, &vtz)?.ms())
+            .chain(list_times(v.c, "EXDATE", &vtz))
             .collect();
-        let mut excluded: Vec<i64> = Vec::new();
-        for p in v.c.all("EXDATE") {
-            for part in p.value.split(',') {
-                let mut q = p.clone();
-                q.value = part.to_string();
-                if let Some(ms) = time_of(&q, &vtz).and_then(|t| t.ms()) {
-                    excluded.push(ms);
-                }
-            }
-        }
+        excluded.sort_unstable();
         let mut starts: Vec<i64> = Vec::new();
         match &rule {
             Some(r) => {
@@ -1114,38 +1137,39 @@ pub fn events_in_range(root: &Component, range: TimeRange) -> Vec<Instance> {
             }
             None => starts.push(v.start_ms),
         }
-        for p in v.c.all("RDATE") {
-            for part in p.value.split(',') {
-                let mut q = p.clone();
-                q.value = part.to_string();
-                if let Some(ms) = time_of(&q, &vtz).and_then(|t| t.ms()) {
-                    starts.push(ms);
-                }
-            }
-        }
+        starts.extend(
+            list_times(v.c, "RDATE", &vtz).filter(|ms| overlaps(*ms, ms + v.len_ms, range)),
+        );
         starts.sort_unstable();
         starts.dedup();
-        let mut taken = 0usize;
+        if v.cancelled {
+            continue;
+        }
+        // (The texts are read once for the whole series.)
+        let base = to_event(v, 0, 0, v.start.all_day);
         for ms in starts {
-            if excluded.contains(&ms) || overrides.iter().any(|(rid, _)| *rid == ms) {
+            if excluded.binary_search(&ms).is_ok() || !overlaps(ms, ms + v.len_ms, range) {
                 continue;
             }
-            if v.cancelled || !overlaps(ms, ms + v.len_ms, range) {
-                continue;
-            }
-            taken += 1;
-            if taken > MAX_INSTANCES {
+            if out.len() >= MAX_INSTANCES {
                 break;
             }
             out.push(Instance {
                 uid: uid.clone(),
                 recurrence_ms: Some(ms),
-                event: to_event(v, ms, ms + v.len_ms, v.start.all_day),
+                event: CalendarEvent {
+                    start_ms: ms,
+                    end_ms: ms + v.len_ms,
+                    ..base.clone()
+                },
             });
         }
     }
     // Overrides stand on their own: they replace an instance with their own time.
     for (o, uid) in &events {
+        if out.len() >= MAX_INSTANCES {
+            break;
+        }
         let Some(rid) =
             o.c.prop("RECURRENCE-ID")
                 .and_then(|p| time_of(p, &vtz))

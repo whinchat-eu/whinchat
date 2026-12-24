@@ -321,6 +321,28 @@ async fn events_are_read_expanded_and_ordered() {
 }
 
 #[tokio::test]
+async fn a_resource_with_a_long_name_is_read() {
+    let mock = Mock::http();
+    script_discovery(&mock);
+    let name = format!("{}.ics", "n".repeat(226));
+    let data = ics(
+        "long",
+        "DTSTART:20261216T090000Z\r\nDTEND:20261216T100000Z\r\nSUMMARY:Long\r\n",
+    );
+    mock.on(
+        "REPORT",
+        PERSONAL,
+        vec![xml(&report_entry(&format!("personal/{name}"), "e", &data))],
+    );
+    mock.on("REPORT", &format!("{HOME}work/"), vec![xml("")]);
+    mock.on("REPORT", &format!("{HOME}holidays/"), vec![xml("")]);
+    let (b, me, _) = signed_in(&mock);
+    let events = b.list_events(&me, week()).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].id.0, name);
+}
+
+#[tokio::test]
 async fn one_failing_calendar_fails_the_whole_call() {
     let mock = Mock::http();
     script_discovery(&mock);

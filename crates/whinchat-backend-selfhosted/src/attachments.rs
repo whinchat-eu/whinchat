@@ -273,6 +273,7 @@ pub fn infos(m: &ChatMessage) -> Vec<Attachment> {
                 mime,
             })
         })
+        .take(crate::talk::MAX_PER_MESSAGE)
         .collect()
 }
 

@@ -53,6 +53,11 @@ pub const GROUP_CALLS: bool = true;
 const MAX_PEERS: usize = 24;
 /// How long the connect, the hello and the room join may take together.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// The most sessions and in-call flags a call keeps, so a signaling server that announces ever
+/// new sessions without letting any leave cannot grow the tables without end.
+pub(crate) const MAX_SESSIONS: usize = 4 * callwire::MAX_ROSTER;
+/// The most roster frames held back while the room join is under way.
+const MAX_PRE: usize = 64;
 
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
@@ -110,28 +115,6 @@ pub(crate) fn reachable(
         .collect()
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (
-                (b[i + 1] as char).to_digit(16),
-                (b[i + 2] as char).to_digit(16),
-            )
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// A tunnel to `host:port` through an `http://` proxy (`CONNECT`); the TLS handshake of the
 /// signaling server runs end to end over it.
 pub(crate) async fn connect_via(
@@ -158,11 +141,9 @@ pub(crate) async fn connect_via(
     };
     let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
     if let Some((u, p)) = &proxy.credentials {
-        let b64 = base64::engine::general_purpose::STANDARD.encode(format!(
-            "{}:{}",
-            percent_decode(u),
-            percent_decode(p)
-        ));
+        // (The login comes decoded already: from the secret store, or decoded from the proxy
+        // address of the environment.)
+        let b64 = base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"));
         req.push_str(&format!("Proxy-Authorization: Basic {b64}\r\n"));
     }
     req.push_str("\r\n");
@@ -385,7 +366,11 @@ pub(crate) async fn enter(
                         "The signaling server did not let this session into the conversation",
                     ));
                 }
-                other @ (In::Join(_) | In::Leave(_) | In::Participants { .. }) => pre.push(other),
+                other @ (In::Join(_) | In::Leave(_) | In::Participants { .. })
+                    if pre.len() < MAX_PRE =>
+                {
+                    pre.push(other);
+                }
                 _ => {}
             }
         }
@@ -450,6 +435,42 @@ pub(crate) async fn enter(
     Ok(())
 }
 
+/// The effect of a server message on the sessions of a call and their in-call flags. A new
+/// entry past [`MAX_SESSIONS`] is dropped; one already known is still updated.
+pub(crate) fn track(
+    sessions: &mut BTreeMap<String, Joined>,
+    in_call: &mut HashMap<String, i64>,
+    m: In,
+) {
+    match m {
+        In::Join(list) => {
+            for j in list {
+                if sessions.len() < MAX_SESSIONS || sessions.contains_key(&j.session) {
+                    sessions.insert(j.session.clone(), j);
+                }
+            }
+        }
+        In::Leave(list) => {
+            for s in list {
+                sessions.remove(&s);
+            }
+        }
+        In::Participants { all_left, users } => {
+            if all_left {
+                in_call.clear();
+            }
+            for u in users {
+                if u.flags & flags::IN_CALL == 0 {
+                    in_call.remove(&u.room_session);
+                } else if in_call.len() < MAX_SESSIONS || in_call.contains_key(&u.room_session) {
+                    in_call.insert(u.room_session, u.flags);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 struct Driver {
     inner: Arc<Inner>,
     call: CallId,
@@ -503,31 +524,7 @@ impl Driver {
 
     /// The effect of a server message on the tables (no output).
     fn apply(&mut self, m: In) {
-        match m {
-            In::Join(list) => {
-                for j in list {
-                    self.sessions.insert(j.session.clone(), j);
-                }
-            }
-            In::Leave(list) => {
-                for s in list {
-                    self.sessions.remove(&s);
-                }
-            }
-            In::Participants { all_left, users } => {
-                if all_left {
-                    self.flags.clear();
-                }
-                for u in users {
-                    if u.flags & flags::IN_CALL == 0 {
-                        self.flags.remove(&u.room_session);
-                    } else {
-                        self.flags.insert(u.room_session, u.flags);
-                    }
-                }
-            }
-            _ => {}
-        }
+        track(&mut self.sessions, &mut self.flags, m);
     }
 
     /// The sessions in the call other than this one and other devices of this user, by id.

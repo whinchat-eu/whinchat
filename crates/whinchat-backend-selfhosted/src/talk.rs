@@ -11,6 +11,10 @@ use whinchat_protocol::{
     Message, MessageId, Presence, Reaction, ReplyRef, Result, Sender,
 };
 
+/// The most mentions, files and reactions read from one message (the limit the other backends
+/// use), so the lists of a message stay far below what one frame of a history may hold.
+pub(crate) const MAX_PER_MESSAGE: usize = 100;
+
 /// `{"ocs":{"meta":{..},"data":T}}`.
 #[derive(Deserialize)]
 struct Ocs<T> {
@@ -168,6 +172,9 @@ pub struct Rendered {
     /// Ranges in `text` (counted in Unicode scalar values) of the mentions of
     /// people, with their Talk user id (`guest/<hash>` for a guest).
     pub mentions: Vec<Mention>,
+    /// The ids of people mentioned past the cap of `mentions`, each once: a mention of the own
+    /// account is never lost to the cap.
+    pub more: std::collections::BTreeSet<String>,
 }
 
 /// The text of a message with its placeholders (`{mention-user1}`,
@@ -184,10 +191,12 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
             text: "Message deleted".into(),
             attachments: Vec::new(),
             mentions: Vec::new(),
+            more: Default::default(),
         };
     }
     let mut attachments = Vec::new();
     let mut mentions = Vec::new();
+    let mut more = std::collections::BTreeSet::new();
     let mut out = Text::with_capacity(m.message.len());
     let mut rest = m.message.as_str();
     while let Some(open) = rest.find('{') {
@@ -208,24 +217,35 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
                     // (A name from the server is data: safe for display and
                     // for a file system alike.)
                     let name = whinchat_protocol::sanitize_filename(name);
-                    attachments.push(name.clone());
+                    if attachments.len() < MAX_PER_MESSAGE {
+                        attachments.push(name.clone());
+                    }
                     out.push(&name);
                 }
                 _ if key.starts_with("mention") => {
                     let start = out.length;
                     out.push("@");
                     out.push(name);
+                    // A user of another server (federation) has an id of that server, which
+                    // may well be the id of somebody here: not a person of this account.
                     let person = matches!(
                         p.get("type").and_then(Value::as_str),
                         Some("user" | "guest")
-                    );
+                    ) && p
+                        .get("server")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty);
                     let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
                     if person && !id.is_empty() {
-                        mentions.push(Mention {
-                            start,
-                            len: out.length - start,
-                            account_or_user_id: AccountId(id.to_string()),
-                        });
+                        if mentions.len() < MAX_PER_MESSAGE {
+                            mentions.push(Mention {
+                                start,
+                                len: out.length - start,
+                                account_or_user_id: AccountId(id.to_string()),
+                            });
+                        } else if !more.contains(id) {
+                            more.insert(id.to_string());
+                        }
                     }
                 }
                 _ => out.push(name),
@@ -242,11 +262,13 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
     if !attachments.is_empty() && m.message.trim() == "{file}" {
         text.clear();
         mentions.clear();
+        more.clear();
     }
     Rendered {
         text,
         attachments,
         mentions,
+        more,
     }
 }
 
@@ -264,6 +286,7 @@ pub fn reactions_of(m: &ChatMessage) -> Vec<Reaction> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .take(MAX_PER_MESSAGE)
         .collect();
     let mut out: Vec<Reaction> = m
         .reactions
@@ -280,6 +303,7 @@ pub fn reactions_of(m: &ChatMessage) -> Vec<Reaction> {
         })
         .collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.emoji.cmp(&b.emoji)));
+    out.truncate(MAX_PER_MESSAGE);
     out
 }
 
@@ -293,7 +317,7 @@ fn reply_of(m: &ChatMessage) -> Option<ReplyRef> {
     let (text, attachments) = render(&parent);
     Some(ReplyRef {
         id: MessageId(parent.id.to_string()),
-        sender_name: Some(parent.actor_display_name.clone()).filter(|n| !n.is_empty()),
+        sender_name: Some(sender_name(&parent)).filter(|n| !n.is_empty()),
         preview: if parent.is_deleted() {
             None
         } else {
@@ -302,23 +326,48 @@ fn reply_of(m: &ChatMessage) -> Option<ReplyRef> {
     })
 }
 
+/// The name of whoever wrote `m`, as text: no control or direction characters, at most 64. A
+/// guest, a bridged sender or a user of another server picks the name freely, so it says what it
+/// is and cannot pass for a user of this server.
+fn sender_name(m: &ChatMessage) -> String {
+    let name = m
+        .actor_display_name
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .take(64)
+        .collect::<String>();
+    let name = name.trim();
+    match m.actor_type.as_str() {
+        _ if name.is_empty() => String::new(),
+        "guests" => format!("{name} (guest)"),
+        "bridged" => format!("{name} (bridge)"),
+        "federated_users" => format!("{name} (federated)"),
+        _ => name.to_string(),
+    }
+}
+
 pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
     let Rendered {
         text,
         attachments,
         mentions,
+        more,
     } = render_full(m);
     let deleted = m.is_deleted();
     let is_user = m.actor_type == "users";
     // Talk names the mentioned user in the message parameters: only an id there counts.
-    let mentions_me =
-        !deleted && !me.is_empty() && mentions.iter().any(|x| x.account_or_user_id.0 == me);
+    let mentions_me = !deleted
+        && !me.is_empty()
+        && (mentions.iter().any(|x| x.account_or_user_id.0 == me) || more.contains(me));
     Message {
         id: MessageId(m.id.to_string()),
         conversation: ConversationId(if m.token.is_empty() { token } else { &m.token }.to_string()),
         sender: Sender {
             id: (!m.actor_id.is_empty()).then(|| AccountId(m.actor_id.clone())),
-            name: m.actor_display_name.clone(),
+            name: sender_name(m),
         },
         // A tombstone has no text (the interface says "deleted").
         text: if deleted { String::new() } else { text },
@@ -532,6 +581,99 @@ mod tests {
         assert_eq!(render(&m).0, "Message deleted");
         assert!(msg(json!({"id": 1, "systemMessage": "reaction"})).is_noise());
         assert!(!msg(json!({"id": 1, "systemMessage": "user_added"})).is_noise());
+    }
+
+    #[test]
+    fn guests_and_bridged_senders_cannot_pass_for_a_user() {
+        let from = |actor_type: &str, name: &str| {
+            let m = msg(json!({
+                "id": 9, "actorType": actor_type, "actorId": "x", "actorDisplayName": name,
+                "message": "hi", "parent": {"id": 8, "actorType": actor_type, "actorId": "x", "actorDisplayName": name, "message": "a"}
+            }));
+            let out = message_from(&m, "t", "me");
+            assert_eq!(
+                out.reply_to.and_then(|r| r.sender_name),
+                Some(out.sender.name.clone()).filter(|n| !n.is_empty())
+            );
+            out.sender.name
+        };
+        assert_eq!(from("guests", "Demo Alice\u{202E}"), "Demo Alice (guest)");
+        assert_eq!(
+            from("bridged", " Demo\u{200F} Alice\n"),
+            "Demo Alice (bridge)"
+        );
+        assert_eq!(
+            from("federated_users", "Demo Alice"),
+            "Demo Alice (federated)"
+        );
+        assert_eq!(from("users", "Demo Alice"), "Demo Alice");
+        assert_eq!(from("users", &"x".repeat(100)), "x".repeat(64));
+        assert_eq!(from("guests", "\u{202E}"), "");
+    }
+
+    #[test]
+    fn a_mention_of_me_past_the_cap_still_counts() {
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob",
+            "message": format!("{}{{mention-user1}}", "{mention-user2} ".repeat(MAX_PER_MESSAGE)),
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice"},
+                "mention-user2": {"type": "user", "id": "carol", "name": "Demo Carol"}
+            }
+        }));
+        let out = message_from(&m, "t", "alice");
+        assert_eq!(out.mentions.len(), MAX_PER_MESSAGE);
+        assert!(out.mentions_me);
+        assert!(!message_from(&m, "t", "dave").mentions_me);
+    }
+
+    #[test]
+    fn a_federated_user_with_the_own_id_is_not_a_mention_of_me() {
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "Hi {mention-federated-user1}",
+            "messageParameters": {
+                "mention-federated-user1": {"type": "user", "id": "alice", "name": "Demo Alice", "server": "https://other.example.invalid"}
+            }
+        }));
+        let out = message_from(&m, "t", "alice");
+        assert_eq!(out.text, "Hi @Demo Alice");
+        assert!(!out.mentions_me);
+        assert!(out.mentions.is_empty());
+        // Without a server (or with an empty one) it is a user of this server.
+        let local = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "Hi {mention-user1}",
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice", "server": ""}
+            }
+        }));
+        assert!(message_from(&local, "t", "alice").mentions_me);
+    }
+
+    #[test]
+    fn the_lists_of_a_message_are_bounded() {
+        let reactions: serde_json::Map<String, Value> =
+            (0..25_000).map(|i| (format!("r{i}"), json!(1))).collect();
+        let mine: Vec<String> = (0..100_000).map(|i| format!("m{i}")).collect();
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "{mention-user1} {file} ".repeat(5000),
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice"},
+                "file": {"type": "file", "id": "12", "name": "a.png", "path": "a.png", "mimetype": "image/png"}
+            },
+            "reactions": reactions, "reactionsSelf": mine
+        }));
+        let started = std::time::Instant::now();
+        let out = message_from(&m, "t", "alice");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(out.mentions_me);
+        for n in [
+            out.mentions.len(),
+            out.attachments.len(),
+            out.attachment_info.len(),
+            out.reactions.len(),
+        ] {
+            assert_eq!(n, MAX_PER_MESSAGE);
+        }
     }
 
     #[test]
