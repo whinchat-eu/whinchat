@@ -963,6 +963,44 @@ async fn read_receipts_off_send_no_read_state() {
 }
 
 #[tokio::test]
+async fn an_upload_answer_larger_than_any_answer_is_refused() {
+    let m = Mock::http().await;
+    script(&m);
+    // A valid answer, padded past the largest answer body read.
+    m.on(
+        "POST",
+        "/files",
+        vec![resp(
+            200,
+            &format!(
+                r#"{{"file_infos":[{{"id":"{}","name":"a.txt","size":5}}],"pad":"{}"}}"#,
+                id("f1"),
+                "x".repeat(17 << 20)
+            ),
+        )],
+    );
+    m.on(
+        "POST",
+        "/posts",
+        vec![resp(200, &post_json("pnew", &town(), &me(), "", 5))],
+    );
+    let b = signed_in(&m);
+    let up = AttachmentUpload {
+        name: "a.txt".into(),
+        mime: "text/plain".into(),
+        size: 5,
+        bytes_source: AttachmentSource::Inline(b"hello".to_vec()),
+        voice: None,
+    };
+    let e = b
+        .send_attachment(&account(), &ConversationId(town()), &up)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(m.requests_to("/posts").is_empty());
+}
+
+#[tokio::test]
 async fn a_file_goes_up_raw_and_comes_down_checked() {
     let m = Mock::http().await;
     script(&m);

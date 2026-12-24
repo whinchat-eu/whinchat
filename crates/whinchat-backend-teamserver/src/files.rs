@@ -282,12 +282,13 @@ impl Inner {
             .query("filename", &name)
             .timeout(TRANSFER_TIMEOUT);
         let (req, server, bytes_out) = self.prepare(&r).await?;
-        let sent = req
-            .header("Content-Type", "application/octet-stream")
-            .header("Content-Length", upload.size)
-            .body(body)
-            .send()
-            .await;
+        // (The answer is read as every other one: up to the largest answer body.)
+        let sent = crate::client::read(
+            req.header("Content-Type", "application/octet-stream")
+                .header("Content-Length", upload.size)
+                .body(body),
+        )
+        .await;
         self.record(&server, r.feature, r.category, bytes_out + upload.size, 0);
         let resp = match sent {
             Ok(r) => r,
@@ -296,16 +297,10 @@ impl Inner {
                 if let Some(own) = lock(&failure).take() {
                     return Err(own);
                 }
-                return Err(net_error(e));
+                return Err(e);
             }
         };
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(status_error(status));
-        }
-        let bytes = resp.bytes().await.map_err(net_error)?;
-        let up: Uploaded =
-            serde_json::from_slice(&bytes).map_err(|_| crate::client::unexpected())?;
+        let up: Uploaded = resp.ok()?.parse()?;
         let id = up
             .file_infos
             .first()
