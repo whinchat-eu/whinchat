@@ -105,6 +105,9 @@ pub const MAX_RELAYS: usize = 3;
 /// The most peer addresses of one ICE round (one SDP carries at most 64 candidates). The round
 /// before an ICE restart keeps its own until the next restart.
 pub const MAX_PEERS: usize = 256;
+/// The most ICE rounds of one session (the first SDP of the other side and its restarts): beyond
+/// that new credentials start no new round, so a hostile peer cannot open ever new targets.
+pub const MAX_ICE_ROUNDS: usize = 16;
 /// What the media process may send per call and second: packets, and bytes. Audio is about
 /// 50 packets of 100 bytes; a video at 2.5 Mbit/s with its retransmissions about 300 packets.
 /// The bucket holds one second; beyond that the datagrams are dropped, as a full link would.
@@ -258,6 +261,8 @@ struct Session {
     old_peers: HashSet<SocketAddr>,
     /// The ICE username fragment of the other side's last SDP: a new one is an ICE restart.
     ice_ufrag: Option<String>,
+    /// The ICE rounds so far, at most [`MAX_ICE_ROUNDS`].
+    ice_rounds: usize,
     limit: Arc<Mutex<Limit>>,
     dropped: Dropped,
     relays: Vec<Server>,
@@ -397,6 +402,7 @@ impl Pump {
             peers: HashSet::new(),
             old_peers: HashSet::new(),
             ice_ufrag: None,
+            ice_rounds: 0,
             limit: Arc::new(Mutex::new(Limit::new())),
             dropped: Dropped::default(),
             sockets: HashMap::new(),
@@ -708,6 +714,7 @@ impl Pump {
     /// An SDP of the other side arrived. New ICE credentials (an ICE restart) start a new round
     /// of peers: [`MAX_PEERS`] counts afresh, and the peers of the round before stay until the
     /// next restart. Without that, a few restarts filled the session and no new route came.
+    /// After [`MAX_ICE_ROUNDS`] the peers of the last round stay and the limit counts on.
     pub fn peer_round(&mut self, session: SessionId, sdp: &str) {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
@@ -715,13 +722,14 @@ impl Pump {
         let ufrag = sdp
             .lines()
             .find_map(|l| l.trim_end().strip_prefix("a=ice-ufrag:"));
-        if ufrag.is_none() || s.ice_ufrag.as_deref() == ufrag {
+        if ufrag.is_none() || s.ice_ufrag.as_deref() == ufrag || s.ice_rounds >= MAX_ICE_ROUNDS {
             return;
         }
         if s.ice_ufrag.is_some() {
             s.old_peers = std::mem::take(&mut s.peers);
         }
         s.ice_ufrag = ufrag.map(str::to_string);
+        s.ice_rounds += 1;
     }
 
     /// A datagram arrived for the session. An ICE check (a STUN Binding request) from an address

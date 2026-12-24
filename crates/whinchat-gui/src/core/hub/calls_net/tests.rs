@@ -1400,6 +1400,34 @@ async fn the_peer_limit_starts_again_with_each_ice_restart() {
     }
 }
 
+/// A peer that restarts ICE again and again: after `MAX_ICE_ROUNDS` rounds new credentials start
+/// no new round, the peers stay and count on against `MAX_PEERS`, so the targets end.
+#[tokio::test]
+async fn the_ice_rounds_of_a_session_are_limited() {
+    let (mut p, _rx, _d) = pump_with(direct(), false, true);
+    p.open_session(S, &[], false).unwrap();
+    let round = |p: &mut Pump, n: usize| {
+        p.peer_round(S, &format!("v=0\r\na=ice-ufrag:round{n}\r\n"));
+        (1..=60u16)
+            .filter(|&port| {
+                p.allow_peer(
+                    S,
+                    SocketAddr::new(IpAddr::V4([198, 51, 100, n as u8].into()), port),
+                )
+            })
+            .count()
+    };
+    for n in 0..MAX_ICE_ROUNDS {
+        assert_eq!(round(&mut p, n), 60, "round {n}");
+    }
+    // One more restart: the 60 of the last round still count.
+    let more = round(&mut p, MAX_ICE_ROUNDS);
+    let rest = (1..=MAX_PEERS as u16)
+        .filter(|&port| p.allow_peer(S, SocketAddr::new([203, 0, 113, 1].into(), port)))
+        .count();
+    assert_eq!(more + rest, MAX_PEERS - 60);
+}
+
 /// A peer that sends an ICE check from an address it never announced (behind a NAT that maps
 /// anew per destination) becomes a peer: the answer must go there. Anything else it sends does
 /// not make an address a peer.
