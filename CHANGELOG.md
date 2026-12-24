@@ -1329,6 +1329,19 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   text with its marks visible instead of failing.
 - A member list the Matrix backend cut (too many people, or ids and names too long) is marked as
   cut, and the People dialog says not everyone is shown.
+- Calls: a server-reflexive candidate on the media engine's own host socket is accepted, and one
+  that arrives for a socket an ICE restart has just closed no longer ends the call.
+- Calls: incoming audio is decoded at most at twice real time, invented frames included, so a
+  flood of packets cannot keep the decoder busy.
+- Calls: a jump back of the RTP clock by a second or more resynchronises the audio instead of
+  muting it.
+- Calls: a call whose ICE was restarted several times finds a new route again: the limit of peer
+  addresses counts per ICE round (at most 16 rounds per call) instead of for the whole call, and
+  an offer or answer that reaches the wrong side no longer adds addresses the media may be sent
+  to.
+- Calls: datagrams larger than the media limit are dropped before they reach the media process.
+- Calls: ICE server entries the media process would refuse (not STUN or TURN over UDP) are
+  filtered out instead of failing the call.
 
 ### Security
 
