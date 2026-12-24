@@ -1599,10 +1599,17 @@ impl Actor {
         call: &CallId,
         kind: CallKind,
     ) -> bool {
-        let ice: Vec<IceServer> = match (inner.instance(key), account_of(inner, key)) {
+        let mut ice: Vec<IceServer> = match (inner.instance(key), account_of(inner, key)) {
             (Some(i), Some(a)) => wait(i.call_ice_servers(&a)).await.unwrap_or_default(),
             _ => Vec::new(),
         };
+        // The media process refuses an Open with one address it cannot read, the pump only skips
+        // such an address: the readable ones go on, and the call keeps the other servers.
+        for s in &mut ice {
+            s.urls
+                .retain(|u| whinchat_media::proto::ice_url_is_valid(u));
+        }
+        ice.retain(|s| !s.urls.is_empty());
         let Some(client) = self.client().await else {
             self.step(inner, key, call, CallInput::Failed(CallError::Media), true)
                 .await;
