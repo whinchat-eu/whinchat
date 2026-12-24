@@ -15,6 +15,9 @@ use whinchat_protocol::{
     Mention, Message, MessageId, Presence, Reaction, Sender, sanitize_filename,
 };
 
+/// The most different reactions, mentions and files one message keeps; more are dropped.
+const MAX_ITEMS: usize = 100;
+
 /// `null` is as good as missing.
 fn nn<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -338,33 +341,33 @@ pub fn attachment_from(f: &FileInfo) -> Attachment {
     }
 }
 
-/// The reactions of a post, one entry per emoji in the order they first appear.
+/// The reactions of a post, one entry per emoji in the order they first appear (at most
+/// [`MAX_ITEMS`] emoji).
 pub fn reactions_from(list: &[PostReaction], own: &str) -> Vec<Reaction> {
     let mut out: Vec<Reaction> = Vec::new();
     for r in list {
         let emoji = crate::emoji::glyph(&r.emoji_name);
-        match out.iter_mut().find(|x| x.emoji == emoji) {
-            Some(x) => {
-                x.count += 1;
-                x.mine |= r.user_id == own;
-            }
-            None => out.push(Reaction {
+        if let Some(x) = out.iter_mut().find(|x| x.emoji == emoji) {
+            x.count += 1;
+            x.mine |= r.user_id == own;
+        } else if out.len() < MAX_ITEMS {
+            out.push(Reaction {
                 emoji,
                 count: 1,
                 mine: r.user_id == own,
-            }),
+            });
         }
     }
     out
 }
 
 /// The `@user` mentions of `text` that name a known user (`ids` maps user name to id).
-/// Positions count characters. An address like `a@b.c` is no mention.
+/// Positions count characters. An address like `a@b.c` is no mention. At most [`MAX_ITEMS`].
 pub fn find_mentions(text: &str, ids: &HashMap<String, String>) -> Vec<Mention> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
+    while i < chars.len() && out.len() < MAX_ITEMS {
         let after_word = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
         if chars[i] == '@' && !after_word {
             let mut j = i + 1;
@@ -424,7 +427,7 @@ pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
     let files: Vec<&FileInfo> = p
         .metadata
         .as_ref()
-        .map_or_else(Vec::new, |m| m.files.iter().collect());
+        .map_or_else(Vec::new, |m| m.files.iter().take(MAX_ITEMS).collect());
     let reactions = p
         .metadata
         .as_ref()
@@ -583,6 +586,42 @@ mod tests {
         let m = find_mentions("@Bob and @bob_", &ids);
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].start, m[0].len), (0, 4));
+    }
+
+    #[test]
+    fn a_message_keeps_at_most_a_hundred_reactions_mentions_and_files() {
+        let reactions: Vec<PostReaction> = (0..20_000)
+            .map(|i| PostReaction {
+                user_id: "u2".into(),
+                post_id: String::new(),
+                emoji_name: format!("e{i}"),
+            })
+            .collect();
+        let files = vec![
+            FileInfo {
+                name: "f".into(),
+                ..FileInfo::default()
+            };
+            30_000
+        ];
+        let p = Post {
+            id: "p".into(),
+            message: "@bob ".repeat(1000),
+            metadata: Some(Metadata { files, reactions }),
+            ..Post::default()
+        };
+        let ids = HashMap::from([("bob".to_string(), "u2".to_string())]);
+        let ctx = Ctx {
+            own: "u1",
+            names: &names,
+            usernames: &ids,
+        };
+        let started = std::time::Instant::now();
+        let m = message_from(&p, &ctx, false);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(m.reactions.len(), 100);
+        assert_eq!((m.attachments.len(), m.attachment_info.len()), (100, 100));
+        assert_eq!(m.mentions.len(), 100);
     }
 
     #[test]
