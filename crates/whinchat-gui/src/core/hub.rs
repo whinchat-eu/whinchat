@@ -252,10 +252,16 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     // The copies of a store or settings file that did not read.
     doomed.extend(
-        [&paths.settings, &paths.store]
-            .into_iter()
-            .flatten()
-            .flat_map(|p| super::profilecheck::asides_of(p)),
+        [
+            &paths.settings,
+            &paths.store,
+            &paths.drafts,
+            &paths.contacts,
+            &paths.quick,
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|p| super::profilecheck::asides_of(p)),
     );
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(

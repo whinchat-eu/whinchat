@@ -442,9 +442,11 @@ impl Scheduled {
                     // Sending became uncertain: written at the next flush.
                     inner.dirty = inner.items.iter().any(|i| i.phase == Phase::Uncertain);
                 }
+                // Set aside, not written over: the key may come back.
                 None => {
                     inner.status = Status::Unreadable;
                     readable = false;
+                    crate::core::profilecheck::move_aside(p);
                 }
             }
         } else if std::fs::symlink_metadata(p).is_ok() {
@@ -455,7 +457,8 @@ impl Scheduled {
             inner.blocked = true;
         }
         inner.key = key;
-        if readable {
+        // A set-aside index may still name blobs.
+        if readable && crate::core::profilecheck::asides_of(p).is_empty() {
             sweep(b, &inner.items);
         }
         inner

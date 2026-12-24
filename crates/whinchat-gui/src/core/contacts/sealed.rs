@@ -121,9 +121,12 @@ impl ContactStore {
                 key = Some(next.key);
                 opened = Some(book);
             }
-            match opened {
-                Some(book) => inner.book = book,
-                None => inner.status = Status::Unreadable,
+            if let Some(book) = opened {
+                inner.book = book;
+            } else {
+                // Set aside, not written over: the key may come back.
+                inner.status = Status::Unreadable;
+                crate::core::profilecheck::move_aside(path);
             }
         } else if std::fs::symlink_metadata(path).is_ok() {
             // There but not readable (no permission, too big): never written over; a later

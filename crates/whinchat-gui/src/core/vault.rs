@@ -255,7 +255,12 @@ impl Drafts {
                             inner.counter = counter;
                             inner.drafts = f.drafts.into_iter().take(MAX_DRAFTS).collect();
                         }
-                        None => inner.status = Status::Unreadable,
+                        // Set aside, not written over: the key may only be out of
+                        // sight (another keyring database open) and come back.
+                        None => {
+                            inner.status = Status::Unreadable;
+                            crate::core::profilecheck::move_aside(p);
+                        }
                     }
                 } else if std::fs::symlink_metadata(p).is_ok() {
                     // There but not readable (no permission, too big): never written over;
@@ -593,6 +598,27 @@ mod tests {
         let c = Drafts::open(Some(path), Some(keys));
         assert_eq!(c.get("acct|c1").unwrap().text, "old words");
         assert_eq!(c.get("acct|c2").unwrap().text, "new words");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn drafts_whose_key_is_out_of_sight_are_set_aside_not_written_over() {
+        let d = dir("out-of-sight");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert!(a.set("acct|c1", draft("old words")));
+        a.flush();
+        let stored = std::fs::read(&path).unwrap();
+        drop(a);
+        keys.delete(KEY_NAME).unwrap();
+        let b = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.status(), Status::Unreadable);
+        assert!(b.set("acct|c2", draft("new words")));
+        b.flush();
+        let aside = crate::core::profilecheck::asides_of(&path);
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), stored);
         let _ = std::fs::remove_dir_all(d);
     }
 
