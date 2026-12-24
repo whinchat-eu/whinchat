@@ -1347,6 +1347,11 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   appeared, and removing an account withdraws its reminders on the screen.
 - A scheduled message that was being sent when the panic lock came is no longer offered as a
   send that may not have arrived after the unlock (a second try would have sent it twice).
+- Self-hosted Talk: placeholders in a message can no longer grow its text without limit.
+- Self-hosted calendar: a long UID or an unusable version tag is no longer copied into every
+  instance of a series.
+- Mattermost: team names, the channels of a team's directory and their purpose lose control and
+  direction characters like other names.
 
 ### Security
 
@@ -1587,6 +1592,10 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Teams: a channel post for other channels too, whose link preview was still loading when the
   account signed out and in again, went out under the new sign-in (the cross-post mints its token
   then). The send now stops once the session changed.
+- Matrix: a room's history and pins never show a message of another room with the same event id,
+  so a server can no longer slip an unmarked plain message into an encrypted room.
+- Matrix: verification requests that claim to come from your own account are bounded too.
+- The panic lock also deletes a drafts file that was set aside because its key was out of sight.
 
 ### Packaging
 
