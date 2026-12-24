@@ -33,8 +33,8 @@ pub(super) struct FocusMode {
     manual: Mutex<HashMap<String, Option<String>>>,
     /// How the presence of the profile went, by account, for the interface.
     results: Mutex<BTreeMap<String, String>>,
-    /// Serialises the writes of presences of the profiles.
-    work: tokio::sync::Mutex<()>,
+    /// Serialises the writes of presences of the profiles and of the person.
+    pub(super) work: tokio::sync::Mutex<()>,
 }
 
 impl FocusMode {
@@ -381,12 +381,9 @@ impl Inner {
                     Some(a) if a.ending => a
                         .previous
                         .iter()
-                        // An account that is still starting is listed but not up yet: it waits.
-                        .find(|p| {
-                            self.read(|s| {
-                                !s.account_listed(&p.account) || s.account_connected(&p.account)
-                            })
-                        })
+                        // An account that is still coming up waits; one that is up gets its status
+                        // back, one that is gone or parked (signed out, not allowed) is dropped.
+                        .find(|p| !self.read(|s| s.account_waiting(&p.account)))
                         .cloned(),
                     _ => return,
                 }
@@ -400,7 +397,7 @@ impl Inner {
                 }
                 return;
             };
-            let known = self.read(|s| s.account_listed(&prev.account));
+            let known = self.read(|s| s.account_connected(&prev.account));
             if known {
                 let wanted = prev.presence.as_deref().and_then(presence_from_name);
                 // Another error: it is not tried again for ever; the service keeps what it has.

@@ -74,15 +74,19 @@ On start the app notes, per account, the status you had set by hand in Whinchat 
 which gives control back to the service). Ending the profile - by hand, by the timer, by its
 schedule or when the app starts and finds one that ran out - puts exactly that back. If you
 change the status of an account by hand while a profile runs, the profile lets go of that
-account: your new status stays, while the profile runs and after its end. A status that was set
+account once the service has taken the new status: it stays, while the profile runs and after its
+end. If the service does not take it (the account is offline, for instance), the profile keeps
+the account and puts the old status back at its end. A status that was set
 elsewhere (another device) is not known to Whinchat and is not restored; the service decides
 then.
 
 The running profile survives a restart (the state is in the settings file). After the start its
 status is set again on every account it had changed, as each account comes up (a service may
 have reset it meanwhile). A profile whose end passed while the app was closed is ended at the
-next start; an account that is still starting then gets its status back once it is up. An account
-that was signed out in the meantime is skipped.
+next start; an account that is still starting, or is there but not connected yet, gets its status
+back once it is up. An account that does not start - signed out in the meantime, its sign-in ran
+out, or no longer allowed by the organisation's policy - is skipped and keeps what the service has;
+the profile does not wait for it, so scheduled profiles start again.
 
 ## Status for several accounts
 

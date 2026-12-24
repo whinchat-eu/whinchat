@@ -393,6 +393,8 @@ pub struct State {
     pub slots: Vec<Slot>,
     /// Stored accounts without a running instance (not signed in any more).
     orphans: Vec<AccountMeta>,
+    /// Stored accounts whose start at the beginning of the program is still under way.
+    starting: Vec<String>,
     /// The order of all accounts, by id.
     order: Vec<String>,
     areas: Vec<Area>,
@@ -471,6 +473,7 @@ impl State {
             backends: init.backends,
             slots: Vec::new(),
             orphans: init.store.accounts,
+            starting: Vec::new(),
             order,
             areas: init.store.areas,
             current_area: String::new(),
@@ -646,6 +649,14 @@ impl State {
         }
         if !self.orphans.iter().any(|m| m.id == meta.id) {
             self.orphans.push(meta);
+        }
+    }
+
+    /// The start of a stored account began (`true`) or is over, however it went.
+    pub fn set_starting(&mut self, id: &str, on: bool) {
+        self.starting.retain(|k| k != id);
+        if on {
+            self.starting.push(id.to_string());
         }
     }
 

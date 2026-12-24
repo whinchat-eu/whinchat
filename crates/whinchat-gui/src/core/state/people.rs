@@ -111,10 +111,13 @@ impl State {
             .collect()
     }
 
-    /// The account is one of the person's (running, starting or stored); `false` once it is
-    /// signed out.
-    pub fn account_listed(&self, key: &str) -> bool {
-        self.order.iter().any(|o| o == key)
+    /// The account is still coming up: its start is under way, or it runs but is not connected
+    /// (yet). An account parked after a failed start (signed out, not allowed) is not waited for.
+    pub fn account_waiting(&self, key: &str) -> bool {
+        self.starting.iter().any(|k| k == key)
+            || self
+                .slot(key)
+                .is_some_and(|s| s.state != AccState::Connected)
     }
 
     /// The account is up, so a presence can be written now.

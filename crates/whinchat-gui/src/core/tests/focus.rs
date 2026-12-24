@@ -736,3 +736,83 @@ async fn a_shared_status_that_still_runs_after_a_restart_is_set_again_as_the_acc
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_run_that_ran_out_while_closed_does_not_wait_for_an_account_that_is_signed_out_now() {
+    let r = rig("shared-restart-parked", &["p1", "p2"]).await;
+    // The test clock starts Monday 12:00 UTC.
+    let s = make(
+        &r,
+        "Afternoon",
+        "busy",
+        "all",
+        r#","schedule":[{"days":[1],"start":"13:00","end":"14:00"}]"#,
+    )
+    .await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        calls(&r, "p1").len() == 1 && calls(&r, "p2").len() == 1
+    })
+    .await;
+    until_ok("stored", || {
+        std::fs::read_to_string(r.h.dir.join("gui.json")).is_ok_and(|t| t.contains("\"adhoc\""))
+    })
+    .await;
+    // The sign-in of p1 ran out while the program was closed: it is parked at the start.
+    r.h.core.shutdown();
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {
+        if f.profile == "p1" {
+            *f.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
+        }
+    }));
+    let clock = TestClock::new();
+    clock.advance(45 * 60_000);
+    let (c, keys) = (clock.clone(), Arc::new(MemoryKeyStore::default()));
+    let again = start_in(r.h.dir.clone(), &factory, move |config, _| {
+        config.clock = Some(c as Arc<dyn Clock>);
+        config.key_store = Some(keys);
+    });
+    again.ready(&["p2"]).await;
+    until_ok("cleared", || {
+        again.core.focus_tick();
+        again.core.focus_view().active_json == "null"
+    })
+    .await;
+    assert_eq!(presence_calls(&factory, "p2"), ["set_presence None"]);
+    assert!(presence_calls(&factory, "p1").is_empty());
+    // Nothing holds the schedule back.
+    clock.advance(30 * 60_000);
+    until_ok("scheduled", || {
+        again.core.focus_tick();
+        again.core.focus_view().active_id == s
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_status_set_by_hand_that_does_not_reach_the_service_is_put_back_at_the_end() {
+    let r = rig("shared-manual-failed", &["p1", "p2"]).await;
+    share(&r, "dnd", &["p1", "p2"], "30m");
+    until_ok("both set", || {
+        r.h.core.accounts_rows().iter().all(|a| a.presence == "dnd")
+    })
+    .await;
+    let f = r.factory.fake("p1");
+    *f.presence_error.lock().unwrap() = Some(ErrorKind::NotSignedIn);
+    r.h.send(Command::SetPresence {
+        account: "corp:p1".into(),
+        name: Some("away".into()),
+    });
+    until_ok("tried", || calls(&r, "p1").len() == 2).await;
+    r.h.idle().await;
+    *f.presence_error.lock().unwrap() = None;
+    r.clock.advance(31 * 60_000);
+    r.h.core.focus_tick();
+    until_ok("ended", || r.h.core.focus_view().active_json == "null").await;
+    assert_eq!(
+        calls(&r, "p1").last().map(String::as_str),
+        Some("set_presence None")
+    );
+    assert_eq!(r.h.core.snapshot().error_text, "");
+}
