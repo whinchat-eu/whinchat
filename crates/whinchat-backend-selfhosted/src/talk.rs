@@ -221,10 +221,15 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
                     let start = out.length;
                     out.push("@");
                     out.push(name);
+                    // A user of another server (federation) has an id of that server, which
+                    // may well be the id of somebody here: not a person of this account.
                     let person = matches!(
                         p.get("type").and_then(Value::as_str),
                         Some("user" | "guest")
-                    );
+                    ) && p
+                        .get("server")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty);
                     let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
                     if person && !id.is_empty() && mentions.len() < MAX_PER_MESSAGE {
                         mentions.push(Mention {
@@ -540,6 +545,28 @@ mod tests {
         assert_eq!(render(&m).0, "Message deleted");
         assert!(msg(json!({"id": 1, "systemMessage": "reaction"})).is_noise());
         assert!(!msg(json!({"id": 1, "systemMessage": "user_added"})).is_noise());
+    }
+
+    #[test]
+    fn a_federated_user_with_the_own_id_is_not_a_mention_of_me() {
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "Hi {mention-federated-user1}",
+            "messageParameters": {
+                "mention-federated-user1": {"type": "user", "id": "alice", "name": "Demo Alice", "server": "https://other.example.invalid"}
+            }
+        }));
+        let out = message_from(&m, "t", "alice");
+        assert_eq!(out.text, "Hi @Demo Alice");
+        assert!(!out.mentions_me);
+        assert!(out.mentions.is_empty());
+        // Without a server (or with an empty one) it is a user of this server.
+        let local = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob", "message": "Hi {mention-user1}",
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice", "server": ""}
+            }
+        }));
+        assert!(message_from(&local, "t", "alice").mentions_me);
     }
 
     #[test]
