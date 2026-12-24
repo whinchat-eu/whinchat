@@ -180,13 +180,32 @@ impl Seen {
             .map_or_else(Self::default, |f| f.seen)
     }
 
-    /// Writes the file (private, atomic).
-    pub fn save(&self, path: &Path) {
-        let file = File {
+    /// The file as written: the oldest conversation marks go until it fits what [`Seen::load`]
+    /// reads back, so a long list never makes the whole file unreadable.
+    fn to_bytes(&self) -> Option<Vec<u8>> {
+        let mut file = File {
             v: 1,
             seen: self.clone(),
         };
-        if let Ok(bytes) = serde_json::to_vec(&file)
+        loop {
+            let bytes = serde_json::to_vec(&file).ok()?;
+            let marks = &mut file.seen.conversations;
+            if bytes.len() as u64 <= MAX_FILE || marks.is_empty() {
+                return Some(bytes);
+            }
+            let mut by_age: Vec<(i64, String)> =
+                marks.iter().map(|(k, v)| (*v, k.clone())).collect();
+            by_age.sort();
+            let cut = (by_age.len() / 8).max(1);
+            for (_, k) in by_age.into_iter().take(cut) {
+                marks.remove(&k);
+            }
+        }
+    }
+
+    /// Writes the file (private, atomic).
+    pub fn save(&self, path: &Path) {
+        if let Some(bytes) = self.to_bytes()
             && let Some(dir) = path.parent()
             && crate::core::fsutil::create_private_dir(dir).is_ok()
         {
@@ -391,6 +410,25 @@ mod tests {
         std::fs::write(&path, vec![b' '; (MAX_FILE + 1) as usize]).unwrap();
         assert_eq!(Seen::load(&path), Seen::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seen_file_too_large_to_read_back_keeps_its_newest_marks() {
+        // Long conversation ids of a server, with quotes JSON doubles: far over the read limit.
+        let mut s = Seen::default();
+        for i in 0..MAX_SEEN {
+            s.mark("a", &format!("{i}{}", "\"".repeat(1000)), 100 + i as i64);
+        }
+        s.mark("a", "", 50);
+        let dir = std::env::temp_dir().join(format!("wc-seen-big-{}", std::process::id()));
+        let path = dir.join("mentions-seen.json");
+        s.save(&path);
+        let back = Seen::load(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(back.accounts.get("a"), Some(&50));
+        let newest = format!("{}{}", MAX_SEEN - 1, "\"".repeat(1000));
+        assert!(!back.unseen(&e("a", &newest, "1", 100 + MAX_SEEN as i64 - 1)));
+        assert!(back.unseen(&e("a", &format!("0{}", "\"".repeat(1000)), "1", 101)));
     }
 
     #[test]
