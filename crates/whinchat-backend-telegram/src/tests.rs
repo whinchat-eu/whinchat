@@ -23,7 +23,7 @@ use whinchat_protocol::{
 use crate::backend::{TelegramBackend, TelegramFactory};
 use crate::core::{Env, Timing};
 use crate::fake::{
-    ALICE, CHAT, CODE, Fake, Media, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring,
+    ALICE, CHAT, CODE, Fake, ME, Media, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring,
 };
 use crate::secret::{
     CredentialSource, Credentials, FixedCredentials, MemoryStore, SecretStore as _,
@@ -729,6 +729,47 @@ async fn offline_a_message_is_queued_and_arrives_when_sent() {
 }
 
 #[tokio::test]
+async fn a_queued_message_that_fails_later_shows_as_failed() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    rig.fake.world().knobs.offline = true;
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    b.send_message(&acc, &conv, "later").await.unwrap();
+    // Back online, Telegram refuses it (the person was restricted meanwhile).
+    rig.fake.push(
+        &json!({"@type": "updateMessageSendFailed", "old_message_id": 77,
+        "error": {"code": 403, "message": "CHAT_WRITE_FORBIDDEN"},
+        "message": {"@type": "message", "id": 78, "chat_id": CHAT, "date": 1_700_000_000,
+            "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": ME},
+            "sending_state": {"@type": "messageSendingStateFailed"},
+            "content": {"@type": "messageText", "text": {"@type": "formattedText",
+                "text": "later", "entities": []}}}}),
+    );
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("the failed message")
+    };
+    assert!(m.failed && m.from_me && m.text == "later");
+    assert_eq!(
+        rig.fake.requests_of("sendMessage").len(),
+        1,
+        "never sent again"
+    );
+}
+
+#[tokio::test]
+async fn a_message_that_failed_at_once_is_an_error() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    rig.fake.world().knobs.failed_at_once = true;
+    let conv = ConversationId(CHAT.to_string());
+    assert_eq!(
+        kind(b.send_message(&acc, &conv, "hi").await),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[tokio::test]
 async fn edit_delete_and_react_follow_the_privacy_switches() {
     let rig = Rig::new();
     let (b, acc) = rig.signed_in().await;
@@ -1360,6 +1401,21 @@ async fn an_unreadable_keyring_leaves_the_database_alone() {
         .await
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(db.join("td.binlog").is_file(), "nothing was deleted");
+    assert_eq!(rig.fake.world().clients, 0);
+}
+
+#[tokio::test]
+async fn a_missing_keyring_keeps_a_stored_database() {
+    let rig = Rig::new();
+    crate::profile::write_marker(&rig.dir.0, "acct-1").unwrap();
+    let db = crate::core::profile_data(&rig.dir.0, "acct-1");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("td.binlog"), b"x").unwrap();
+    // No keyring: the database key comes from a memory store.
+    let b = TelegramBackend::with_env("acct-1", rig.env(true, false), SecurityPolicy::default())
+        .unwrap();
+    assert_eq!(b.accounts().await.unwrap_err().kind(), ErrorKind::Service);
     assert!(db.join("td.binlog").is_file(), "nothing was deleted");
     assert_eq!(rig.fake.world().clients, 0);
 }

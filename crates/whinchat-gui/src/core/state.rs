@@ -202,6 +202,7 @@ impl Msg {
             from_me: m.from_me,
             edited: m.edited,
             deleted: m.deleted,
+            failed: m.failed,
             reply: m.reply_to.clone(),
             reactions: m.reactions.clone(),
             attachments: m.attachment_info.clone(),
@@ -2129,13 +2130,23 @@ fn merge_history(current: Vec<Msg>, loaded: &[Message]) -> Vec<Msg> {
         .filter(|m| m.from_me)
         .map(|m| m.text.as_str())
         .collect();
+    // A send that failed here may still be in the service's history, as failed.
+    let failed_texts: HashSet<&str> = loaded
+        .iter()
+        .filter(|m| m.from_me && m.failed)
+        .map(|m| m.text.as_str())
+        .collect();
     // The held messages before the first one the window knows are older than the window.
     let first_known = current.iter().position(|m| window.contains(m.id.as_str()));
     let mut merged: Vec<Msg> = Vec::with_capacity(current.len().max(loaded.len()));
     let mut newer = Vec::new();
     for (i, m) in current.into_iter().enumerate() {
-        let echoed =
-            m.is_local() && !m.pending && !m.failed && echoed_texts.contains(m.text.as_str());
+        let texts = if m.failed {
+            &failed_texts
+        } else {
+            &echoed_texts
+        };
+        let echoed = m.is_local() && !m.pending && texts.contains(m.text.as_str());
         if window.contains(m.id.as_str()) || echoed {
             continue;
         }

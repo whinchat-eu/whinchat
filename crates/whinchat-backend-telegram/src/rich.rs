@@ -39,6 +39,10 @@ pub const TELEGRAM_RICH_TEXT: RichText = RichText {
 const MAX_ENTITIES: usize = 500;
 /// The longest text whose entities are read, in characters.
 const MAX_READ_CHARS: usize = 16 * 1024;
+/// The longest source syntax read back, in bytes. Each run writes its link again, so a
+/// long URL over many runs grows far past the text; above this the text stays plain and
+/// a message keeps well below the frame limit of the IPC.
+const MAX_SOURCE_BYTES: usize = 16 * MAX_READ_CHARS;
 
 fn entity(offset: usize, length: usize, ty: Value) -> Value {
     json!({"@type": "textEntity", "offset": offset, "length": length, "type": ty})
@@ -224,7 +228,8 @@ pub fn source_of(text: &str, entities: &[Value]) -> Option<String> {
         }
         start = end + 1;
     }
-    Some(Document { blocks }.to_source())
+    let source = Document { blocks }.to_source();
+    (source.len() <= MAX_SOURCE_BYTES).then_some(source)
 }
 
 /// A line as inline nodes: neighbouring characters with the same marks are one run.
@@ -456,6 +461,21 @@ mod tests {
         let _ = source_of(&text, &ents);
         let _ = source_of(&text, &[json!(1), json!(null), json!({"offset": -1})]);
         let _ = source_of(&"x".repeat(MAX_READ_CHARS + 1), &ents);
+    }
+
+    #[test]
+    fn a_link_over_many_runs_stays_plain_text() {
+        let text = "a\n".repeat(2048);
+        let url = format!("https://a.example/{}", "(".repeat(700));
+        assert!(safe_link(&url).is_some());
+        let len = u64::try_from(text.encode_utf16().count()).unwrap();
+        let ents = [json!({"@type": "textEntity", "offset": 0, "length": len,
+            "type": {"@type": "textEntityTypeTextUrl", "url": url}})];
+        assert_eq!(source_of(&text, &ents), None);
+        // A short link over the same lines is still read back.
+        let ents = [json!({"@type": "textEntity", "offset": 0, "length": len,
+            "type": {"@type": "textEntityTypeTextUrl", "url": "https://a.example/"}})];
+        assert!(source_of(&text, &ents).unwrap().len() <= MAX_SOURCE_BYTES);
     }
 
     #[test]

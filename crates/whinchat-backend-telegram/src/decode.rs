@@ -32,6 +32,11 @@ const PREVIEW_CHARS: usize = 100;
 
 /// At most this many mentions are read from or sent in one message.
 pub const MAX_MENTIONS: usize = 100;
+/// The most reactions a message keeps, as the Matrix backend keeps; each one is a list
+/// element of every frame that carries the message.
+const MAX_REACTIONS: usize = 100;
+/// The longest reaction emoji kept, in bytes.
+const MAX_EMOJI_BYTES: usize = 64;
 
 /// Where the authorization of the TDLib client stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,12 +267,14 @@ pub fn formatted(v: &Value) -> (String, Vec<Mention>) {
         }
     }
     // With formatting entities the text is shown as source syntax; the mentions are found
-    // again in it.
+    // again in it. A mention that is not found keeps the text plain, so none is lost.
     if let Some(entities) = v["entities"].as_array()
         && let Some(source) = crate::rich::source_of(&text, entities)
     {
-        let mentions = crate::rich::relocate(&source, &text, &mentions);
-        return (source, mentions);
+        let found = crate::rich::relocate(&source, &text, &mentions);
+        if found.len() == mentions.len() {
+            return (source, found);
+        }
     }
     (text, mentions)
 }
@@ -569,9 +576,13 @@ pub fn reactions(info: &Value) -> Vec<Reaction> {
         } else {
             None // custom emoji: no plain text to show
         };
+        let emoji = emoji.filter(|e| e.len() <= MAX_EMOJI_BYTES);
         let (Some(emoji), Some(count)) = (emoji, r["total_count"].as_u64()) else {
             continue;
         };
+        if out.len() >= MAX_REACTIONS {
+            break;
+        }
         out.push(Reaction {
             emoji: emoji.to_string(),
             count: u32::try_from(count).unwrap_or(u32::MAX),
@@ -624,7 +635,8 @@ pub fn message(
     let reply = {
         let r = &m["reply_to"];
         let quoted = if kind(r) == "messageReplyToMessage" {
-            num(&r["message_id"])
+            // An answer to a message of another chat has no quote here.
+            num(&r["message_id"]).filter(|_| num(&r["chat_id"]) == Some(chat))
         } else {
             num(&m["reply_to_message_id"])
         };
@@ -662,6 +674,7 @@ pub fn message(
         mentions,
         mentions_me,
         poll,
+        failed: kind(&m["sending_state"]) == "messageSendingStateFailed",
         ..Message::default()
     })
 }
@@ -828,6 +841,31 @@ mod tests {
     }
 
     #[test]
+    fn a_mention_the_source_escapes_is_kept() {
+        let v = json!({"@type": "formattedText", "text": "x [Bob]", "entities": [
+            {"@type": "textEntity", "offset": 0, "length": 1, "type": {"@type": "textEntityTypeBold"}},
+            {"@type": "textEntity", "offset": 2, "length": 5,
+                "type": {"@type": "textEntityTypeMentionName", "user_id": 1}}
+        ]});
+        let (text, mentions) = formatted(&v);
+        assert_eq!(text, "x [Bob]");
+        assert_eq!((mentions.len(), mentions[0].start), (1, 2));
+    }
+
+    #[test]
+    fn a_message_telegram_refused_is_failed_not_sent() {
+        let mut m = json!({
+            "@type": "message", "id": 1048576, "chat_id": 99, "date": 1_700_000_000,
+            "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 1},
+            "content": {"@type": "messageText", "text": {"@type": "formattedText", "text": "x",
+                "entities": []}}
+        });
+        assert!(!message(&m, Some(1), &names).unwrap().failed);
+        m["sending_state"] = json!({"@type": "messageSendingStateFailed"});
+        assert!(message(&m, Some(1), &names).unwrap().failed);
+    }
+
+    #[test]
     fn a_text_message_is_read() {
         let m = json!({
             "@type": "message", "id": 1048576, "chat_id": 99, "date": 1_700_000_000,
@@ -849,6 +887,14 @@ mod tests {
         assert_eq!(got.sent_at_ms, Some(1_700_000_000_000));
         assert!(got.edited && !got.from_me);
         assert_eq!(got.reply_to.unwrap().id.0, "524288");
+        let mut elsewhere = m.clone();
+        elsewhere["reply_to"]["chat_id"] = json!(42);
+        assert!(
+            message(&elsewhere, Some(1), &names)
+                .unwrap()
+                .reply_to
+                .is_none()
+        );
         assert_eq!(
             got.reactions,
             vec![Reaction {
@@ -1267,5 +1313,18 @@ mod reaction_tests {
         ] {
             assert!(reactions(&odd).is_empty(), "{odd}");
         }
+    }
+
+    #[test]
+    fn reactions_are_bounded_in_number_and_length() {
+        let mut list = vec![
+            json!({"type": {"@type": "reactionTypeEmoji", "emoji": "x".repeat(1 << 20)}, "total_count": 1}),
+        ];
+        list.extend((0..200).map(|i| json!({"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": i.to_string()}, "total_count": 1})));
+        list.extend((0..20_001).map(|i| json!({"type": {"@type": "reactionTypeEmoji", "emoji": format!("e{i}")}, "total_count": 1})));
+        let got = reactions(&json!({"reactions": {"reactions": list}}));
+        assert_eq!(got.len(), MAX_REACTIONS);
+        // The long emoji and the custom ones take no place.
+        assert_eq!(got[0].emoji, "e0");
     }
 }

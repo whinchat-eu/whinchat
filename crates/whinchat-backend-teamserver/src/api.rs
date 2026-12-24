@@ -490,6 +490,7 @@ pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
         mentions_me: mentions_me && !deleted,
         thread_root: (!p.root_id.is_empty()).then(|| MessageId(p.root_id.clone())),
         poll: None,
+        failed: false,
     }
 }
 

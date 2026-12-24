@@ -195,3 +195,40 @@ async fn display_choices_are_saved_and_a_command_line_override_is_not() {
     assert_eq!((s.font_scale, s.split, s.split_ratio), (100, true, 75));
     assert_eq!(s.send_mode, "ctrl-enter");
 }
+
+#[test]
+fn an_own_message_that_failed_later_replaces_its_echo_as_failed() {
+    let (mut s, a, _) = two_accounts();
+    s.select(&a, "c1").unwrap();
+    let sent = s.begin_send(&a, "c1", "queued").unwrap();
+    // Queued by the service: the call returned, the message shows as sent.
+    s.finish_send(&sent.local_id, Ok(()));
+    assert!(!s.message_rows()[0].failed);
+    // The service refuses it later.
+    let failed = Message {
+        failed: true,
+        ..msg("c1", "t1", "queued", true, 10)
+    };
+    s.apply_event(&a, Event::Message(failed));
+    let rows = s.message_rows();
+    assert_eq!(rows.len(), 1, "no second copy");
+    assert!(rows[0].failed);
+}
+
+#[test]
+fn a_failed_echo_and_the_same_failed_message_in_the_history_show_once() {
+    let (mut s, a, _) = two_accounts();
+    let job = s.select(&a, "c1").unwrap();
+    let sent = s.begin_send(&a, "c1", "refused").unwrap();
+    s.finish_send(&sent.local_id, Err(ErrorKind::Network));
+    assert!(s.message_rows()[0].failed);
+    // The service kept the refused message in its history.
+    let failed = Message {
+        failed: true,
+        ..msg("c1", "t1", "refused", true, 10)
+    };
+    s.set_history(&a, &job.conversation, &[failed]);
+    let rows = s.message_rows();
+    assert_eq!(rows.len(), 1, "no second failed copy");
+    assert!(rows[0].failed);
+}

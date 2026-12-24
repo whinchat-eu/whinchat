@@ -131,6 +131,7 @@ mod wire_tests {
             mentions_me: false,
             thread_root: None,
             poll: None,
+            failed: false,
         };
         round_trip(&msg);
         round_trip(&SignInPrompt {
@@ -286,6 +287,7 @@ mod wire_tests {
                 multiple: true,
                 closed: false,
             }),
+            failed: true,
             ..Message::default()
         });
         round_trip(&Person {

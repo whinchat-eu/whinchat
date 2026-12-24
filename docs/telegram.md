@@ -129,7 +129,10 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
   between Whinchat's Unicode scalar values and TDLib's UTF-16 units in both
   directions. The call returns when Telegram confirmed the message. A message
   that stays pending (no network) is not an error: TDLib keeps it and sends it
-  as soon as it can, and it arrives as an event then.
+  as soon as it can, and it arrives as an event then. If Telegram refuses it
+  later, it arrives as an event with `Message::failed` set; a message the
+  history holds as failed is read the same way. It is never sent again by the
+  backend.
 - Edit, delete (for everybody, `revoke`) and emoji reactions on own and other
   messages as far as Telegram allows them. These follow the privacy switches
   `edit` and `reactions`; switched off they are hidden and refused before any
