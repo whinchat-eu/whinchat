@@ -795,7 +795,8 @@ fn an_index_whose_key_is_out_of_sight_is_set_aside_with_its_blobs() {
     let b = open_in(&d, &keys);
     assert_eq!(b.status(), Status::Unreadable);
     b.insert(item("new", 1)).unwrap();
-    assert!(b.flush());
+    // Not written anywhere (set aside): flush reports it, the item stays in memory.
+    assert!(!b.flush());
     drop(b);
     drop(open_in(&d, &keys));
     // The key comes back: the old index and its blob are still there.
@@ -840,11 +841,42 @@ fn while_the_index_is_set_aside_no_new_key_replaces_its_own() {
     assert_eq!(b.status(), Status::Unreadable);
     assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
     b.insert(item("new", 1)).unwrap();
-    assert!(b.flush());
+    // Not written anywhere: the panic lock keeps the item instead of forgetting it.
+    assert!(!b.flush());
+    b.forget_memory();
+    assert_eq!(b.items().len(), 1);
     assert!(b.rotate_key().is_err());
     // No key under the name (it would replace the old one) and no index: kept in memory.
     assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
     assert_eq!(b.status(), Status::Memory);
     assert_eq!(b.items()[0].text, "new");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_cut_off_rotation_does_not_replace_the_key_of_a_set_aside_index() {
+    let d = dir("aside-next");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    a.insert(item("old", 9)).unwrap();
+    assert!(a.flush());
+    let old = keys.load(KEY_NAME).unwrap().unwrap();
+    // The key is out of sight at the start: the index is set aside.
+    keys.delete(KEY_NAME).unwrap();
+    let path = d.join(INDEX_NAME);
+    let b = open_in(&d, &keys);
+    assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
+    // The old key comes back together with the next key of a rotation cut off earlier.
+    keys.store(KEY_NAME, &old).unwrap();
+    let next = KeyRecord {
+        key: DataKey::generate().unwrap(),
+        counter: 1,
+    };
+    keys.store(NEXT_KEY_NAME, &next).unwrap();
+    b.reload();
+    // The set-aside copy still opens under the key the keyring holds.
+    let copy = std::fs::read(&crate::core::profilecheck::asides_of(&path)[0]).unwrap();
+    assert!(open(&keys.load(KEY_NAME).unwrap().unwrap().key, &copy).is_some());
+    assert!(keys.load(NEXT_KEY_NAME).unwrap().is_none());
     let _ = std::fs::remove_dir_all(d);
 }

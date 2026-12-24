@@ -348,7 +348,10 @@ fn recover_rotation(index: &Path, blobs: &Path, keys: &dyn KeyStore) {
         .is_some_and(|(c, plain)| {
             c == next.counter && serde_json::from_slice::<File>(&plain).is_ok()
         });
-    let finished = opens || !index.exists();
+    // A missing index with a set-aside copy is not a finished rotation: the old key may still
+    // open that copy, so it is not replaced.
+    let finished =
+        opens || (!index.exists() && crate::core::profilecheck::asides_of(index).is_empty());
     let names: Vec<PathBuf> = std::fs::read_dir(blobs)
         .into_iter()
         .flatten()
@@ -598,7 +601,8 @@ impl Scheduled {
             // No key store: the texts stay in memory (as without a place to store); only an
             // item with files needs the disk, and that one cannot be kept.
             inner.status = Status::Memory;
-            return inner.items.iter().all(|i| i.files.is_empty());
+            // Set aside: nothing on disk holds these items, so the panic lock must keep them.
+            return !inner.set_aside && inner.items.iter().all(|i| i.files.is_empty());
         };
         if inner.items.is_empty() {
             let _ = std::fs::remove_file(path);

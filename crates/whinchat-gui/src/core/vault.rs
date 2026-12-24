@@ -170,8 +170,9 @@ fn recover_rotation(path: &std::path::Path, keys: &dyn KeyStore) {
         if keys.store(KEY_NAME, &next).is_ok() {
             let _ = keys.delete(NEXT_KEY_NAME);
         }
-    } else if !path.exists() {
-        // The rotation of an empty set of drafts, or a file that is gone: nothing to move.
+    } else if !path.exists() && crate::core::profilecheck::asides_of(path).is_empty() {
+        // The rotation of an empty set of drafts, or a file that is gone: nothing to move. A
+        // set-aside copy keeps the old key: it may still open it.
         if keys.store(KEY_NAME, &next).is_ok() {
             let _ = keys.delete(NEXT_KEY_NAME);
         }
@@ -648,6 +649,34 @@ mod tests {
         assert!(keys.load(KEY_NAME).unwrap().is_none() && !path.exists());
         assert_eq!(b.status(), Status::Memory);
         assert_eq!(b.get("acct|c2").unwrap().text, "new words");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_cut_off_rotation_does_not_replace_the_key_of_set_aside_drafts() {
+        let d = dir("aside-next");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert!(a.set("acct|c1", draft("old words")));
+        a.flush();
+        drop(a);
+        let old = keys.load(KEY_NAME).unwrap().unwrap();
+        keys.delete(KEY_NAME).unwrap();
+        drop(Drafts::open(Some(path.clone()), Some(keys.clone())));
+        let aside = crate::core::profilecheck::asides_of(&path);
+        assert_eq!(aside.len(), 1);
+        // The old key comes back with the next key of a rotation cut off earlier.
+        keys.store(KEY_NAME, &old).unwrap();
+        let next = KeyRecord {
+            key: DataKey::generate().unwrap(),
+            counter: 1,
+        };
+        keys.store(NEXT_KEY_NAME, &next).unwrap();
+        drop(Drafts::open(Some(path.clone()), Some(keys.clone())));
+        // The set-aside copy still opens under the key the keyring holds.
+        let copy = std::fs::read(&aside[0]).unwrap();
+        assert!(open(&keys.load(KEY_NAME).unwrap().unwrap().key, &copy).is_some());
         let _ = std::fs::remove_dir_all(d);
     }
 
