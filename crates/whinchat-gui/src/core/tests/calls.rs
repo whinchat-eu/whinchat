@@ -185,6 +185,29 @@ async fn an_outgoing_call_rings_connects_and_ends_with_a_hangup() {
 }
 
 #[tokio::test]
+async fn a_datagram_larger_than_the_media_process_takes_does_not_end_the_call() {
+    use crate::core::hub::calls_net::NetMsg;
+    use whinchat_media::proto::{MAX_NET_BYTES, SessionId, SocketId};
+    let (h, f) = up("calls-big-datagram", MediaMode::Synthetic, slow()).await;
+    start_call(&h, CallKind::Audio);
+    connect_outgoing(&h, &f, "out-1").await;
+    // Up to 64 KiB arrive at a socket of the pump (IP fragments, a TURN frame).
+    h.core.calls_inject_net(NetMsg::Recv {
+        session: SessionId(1),
+        socket: SocketId(1),
+        from: Some("203.0.113.9:4000".parse().unwrap()),
+        data: vec![0; MAX_NET_BYTES + 8000],
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        state_of(&h),
+        Some(CallState::Active),
+        "{:?}",
+        log_outcomes(&h)
+    );
+}
+
+#[tokio::test]
 async fn an_incoming_call_holds_the_offer_until_it_is_answered() {
     let (h, f) = up("calls-in", MediaMode::Synthetic, slow()).await;
     call_event(&f, CallEvent::Incoming(incoming("in-1", CallKind::Audio)));

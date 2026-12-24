@@ -24,8 +24,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use whinchat_media::client::{self, MediaClient};
 use whinchat_media::proto::{
-    Command as MediaCommand, Event as MediaEvent, FrameData, MediaError, MediaPolicy, MediaState,
-    PathKind, SdpKind, SessionConfig, SessionId, SocketId, Track,
+    Command as MediaCommand, Event as MediaEvent, FrameData, MAX_NET_BYTES, MediaError,
+    MediaPolicy, MediaState, PathKind, SdpKind, SessionConfig, SessionId, SocketId, Track,
 };
 use whinchat_protocol::{
     AccountId, Block, CallDirection, CallError, CallEvent, CallId, CallInput, CallKind, CallSignal,
@@ -148,6 +148,9 @@ enum Work {
     NetSettled {
         token: u64,
     },
+    /// Test hook: a message as the network pump would send it.
+    #[cfg(test)]
+    Net(NetMsg),
 }
 
 /// What the actor loop picked up.
@@ -306,6 +309,12 @@ impl Inner {
         self.calls.send(Work::Media(event, None));
     }
 
+    /// Test hook: a message as the network pump would send it.
+    #[cfg(test)]
+    pub(super) fn calls_inject_net(&self, msg: NetMsg) {
+        self.calls.send(Work::Net(msg));
+    }
+
     /// Ends every call at once: the panic lock and the lock screen call this. The media process
     /// stops here, without waiting for the actor (which may wait for a slow backend); the calls
     /// end and the backends are told through the actor, and it does not wait for their answers.
@@ -456,6 +465,8 @@ impl Actor {
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
             Work::Media(event, _slot) => self.media_event(inner, event).await,
+            #[cfg(test)]
+            Work::Net(msg) => self.net_msg(inner, msg).await,
             Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
             Work::NetChanged(change) => self.net_changed(change),
             Work::NetSettled { token } => {
@@ -1807,6 +1818,11 @@ impl Actor {
                 from,
                 data,
             } => {
+                // A datagram larger than the process takes (up to 64 KiB arrive): the engine
+                // would drop it anyway, and handing it over would end the call.
+                if data.len() > MAX_NET_BYTES {
+                    return;
+                }
                 let private_ok = self
                     .back
                     .get(&session)
