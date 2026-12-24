@@ -1357,6 +1357,12 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   as short stand-ins and the account's list loads.
 - A message whose sender name is too large for a frame now comes as its stand-in instead of
   being dropped silently, and the stand-in keeps the mark that the message mentions you.
+- Drafts, contacts, quick lists and scheduled messages whose file was set aside because its key
+  was out of sight no longer make a new keyring key under the same name, which replaced the old
+  key and left the set-aside copy unreadable for good; changes stay in memory for the rest of
+  the run, and a rotation cut off earlier no longer replaces that key either.
+- An account being restored at start counts as starting right away, so the end of a focus run no
+  longer drops it before its start begins and its earlier status is given back.
 
 ### Security
 
