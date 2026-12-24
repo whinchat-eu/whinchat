@@ -180,13 +180,17 @@ Item {
         // ---- snippets ----
 
         function test_the_picker_filters_and_hands_over_the_expanded_text() {
-            Quick.snippetSave("", "Greeting", "Hello {name}, {date}")
-            Quick.snippetSave("", "Thanks", "Thank you!")
+            Quick.snippetSave("", "Greeting", "", "Hello {name}, {date}")
+            Quick.snippetSave("", "Thanks", "", "Thank you!")
             picker.show("corp:alpha", "c1")
             tryVerify(() => picker.opened)
             compare(picker.results.length, 2)
             type("gree")
             tryVerify(() => picker.results.length === 1)
+            // The text is shown with its placeholders filled in before anything goes in.
+            compare(picker.preview, "Hello Name of c1, 2026-12-21")
+            compare(findChild(picker.contentItem, "snippetPreview").text, picker.preview)
+            compare(picked.count, 0)
             keyClick(Qt.Key_Return)
             compare(picked.count, 1)
             compare(picked.signalArguments[0][0], "Hello Name of c1, 2026-12-21")
@@ -198,6 +202,81 @@ Item {
             compare(picker.results.length, 0)
             keyClick(Qt.Key_Return)
             compare(picked.count, 0)
+        }
+        function test_an_abbreviation_comes_first_and_the_preview_is_what_goes_in() {
+            Quick.snippetSave("", "Agreement", "", "We agree, {me}")
+            Quick.snippetSave("", "Greeting", "g", "Hello {name}")
+            Quick.snippetSave("", "Grand", "gr", "Grand at {time}")
+            picker.show("corp:alpha", "c1")
+            tryVerify(() => picker.opened)
+            type("gr")
+            tryVerify(() => picker.results.length === 3)
+            compare(picker.results.map(r => r.name), ["Grand", "Agreement", "Greeting"])
+            picker.field.clear()
+            type("/g")
+            tryVerify(() => picker.results[0].name === "Greeting")
+            compare(picker.results.map(r => r.name), ["Greeting", "Grand", "Agreement"])
+            compare(picker.preview, "Hello Name of c1")
+            keyClick(Qt.Key_Down)
+            compare(picker.preview, "Grand at 09:05")
+            keyClick(Qt.Key_Return)
+            compare(picked.count, 1)
+            compare(picked.signalArguments[0][0], "Grand at 09:05")
+        }
+        function test_a_click_chooses_and_a_click_on_the_chosen_snippet_inserts() {
+            Quick.snippetSave("", "Alpha", "", "first")
+            Quick.snippetSave("", "Beta", "b", "second for {name}")
+            picker.show("corp:alpha", "c2")
+            tryVerify(() => picker.opened)
+            // (the popup grows by the preview and centres itself again: wait for the layout)
+            tryVerify(() => picker.view.itemAtIndex(1) !== null && picker.view.itemAtIndex(1).width > 100)
+            wait(50)
+            compare(picker.view.currentIndex, 0)
+            mouseClick(picker.view.itemAtIndex(1))
+            compare(picked.count, 0)
+            compare(picker.view.currentIndex, 1)
+            compare(picker.preview, "second for Name of c2")
+            verify(picker.visible)
+            mouseClick(picker.view.itemAtIndex(1))
+            compare(picked.count, 1)
+            compare(picked.signalArguments[0][0], "second for Name of c2")
+            tryVerify(() => !picker.visible)
+        }
+        function test_the_settings_page_keeps_an_abbreviation_and_refuses_a_taken_one() {
+            snippetsPage.startNew()
+            snippetsPage.nameInput.text = "Sig"
+            snippetsPage.abbrInput.text = " /sig"
+            snippetsPage.textInput.text = "Regards, {me}"
+            snippetsPage.save()
+            compare(lastCall("snippetSave").abbr, " /sig")
+            tryVerify(() => !snippetsPage.editing)
+            compare(snippetsPage.snippets[0].abbr, "sig")
+            snippetsPage.startEdit(snippetsPage.snippets[0])
+            compare(snippetsPage.abbrInput.text, "sig")
+            snippetsPage.editing = false
+            snippetsPage.startNew()
+            snippetsPage.nameInput.text = "Other"
+            snippetsPage.abbrInput.text = "SIG"
+            snippetsPage.textInput.text = "x"
+            snippetsPage.save()
+            compare(Quick.snippetList.length, 1)
+            verify(snippetsPage.editing)
+            compare(JSON.parse(Quick.resultJson).key, "quick-error-abbr-taken")
+            snippetsPage.editing = false
+        }
+        function test_tab_and_shift_tab_leave_the_snippet_text() {
+            snippetsPage.startNew()
+            snippetsPage.nameInput.text = "Tabbed"
+            snippetsPage.textInput.forceActiveFocus()
+            type("ab")
+            keyClick(Qt.Key_Tab)
+            verify(snippetsPage.saveButton.activeFocus, "Tab went to Save, not " + Window.activeFocusItem)
+            compare(snippetsPage.textInput.text, "ab")
+            snippetsPage.textInput.forceActiveFocus()
+            keyClick(Qt.Key_Backtab)
+            verify(snippetsPage.abbrInput.activeFocus, "Shift+Tab went to the abbreviation, not " + Window.activeFocusItem)
+            compare(snippetsPage.textInput.text, "ab")
+            snippetsPage.editing = false
         }
         function test_the_settings_page_adds_edits_and_removes() {
             snippetsPage.startNew()

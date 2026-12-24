@@ -615,10 +615,11 @@ pub enum QuickCommand {
     /// Drops the kept copy of a bookmark, the reference stays.
     BookmarkDropCopy(String),
     BookmarkRemove(String),
-    /// Saves a snippet; an empty `id` adds one.
+    /// Saves a snippet; an empty `id` adds one, an empty `abbr` is none.
     SnippetSave {
         id: String,
         name: String,
+        abbr: String,
         text: String,
     },
     SnippetRemove(String),

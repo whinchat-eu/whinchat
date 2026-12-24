@@ -58,6 +58,10 @@ bar on the left) sort accounts into groups such as Work and Private.
   or a command.
 - **Reply later and bookmarks.** Mark a message to come back to it, with a reminder if you like
   (`docs/quick-access.md`).
+- **Text snippets.** Ready-made texts with placeholders such as `{name}` and `{date}`, each with an
+  optional short abbreviation (**Settings > Text snippets**). Type `/` in an empty message field,
+  then the abbreviation or a part of the name: a preview shows the text filled in, and Enter puts it
+  into the field. A click chooses a snippet, a second click inserts it. It is never sent by itself.
 - **Windows and split view.** A chat can open in a window of its own (Ctrl+Shift+N) or beside another
   chat (Ctrl+Alt+Right).
 - **Notifications.** The desktop shows them. Pause them from the bell in the left bar, mute single

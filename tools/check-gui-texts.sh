@@ -118,7 +118,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords
   family later-notify- title body summary
   family quick-status- memory unreadable rolled-back
-  family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long file not-snippets
+  family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long snippet-abbr-bad abbr-taken file not-snippets
   family settings-page- pgp
   family feature- pgp-wkd pgp-keyserver
   family pgp-state- valid expired revoked invalid

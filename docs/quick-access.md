@@ -14,7 +14,7 @@ own in the system key store (entry `cache:quick-v1`). The associated data binds 
 |---|---|---|
 | Reply later | account, conversation, optionally a message id, the title of the conversation, the due time, whether it was announced | 500 |
 | Bookmarks | account, conversation, optionally a message id, title, your note, one tag; **a short excerpt and the sender only when you tick "keep a copy"** (280 characters at most) | 2000 |
-| Snippets | name and text | 200 |
+| Snippets | name, optionally an abbreviation, and text | 200 |
 
 Without a key store the lists live in memory only and are gone when the program ends
 (status `memory`). A file that does not open (damaged, wrong key) is left alone until you
@@ -66,10 +66,23 @@ direction-changing characters, the result is cut to 16 KiB. No nesting, no code,
 
 - Manage them in Settings, "Snippets" (add, edit, remove; import and export as a JSON file
   through a file dialog that you open; nothing is read or written without it).
+- An abbreviation is optional: a short word without spaces, 16 characters at most, unique
+  among your snippets (case folded). A leading `/` is dropped. Save refuses a bad or a taken
+  one; an import keeps the snippet and drops an abbreviation that another snippet already has.
 - Insert one: type `/` in an empty composer, use the snippet button beside the composer, or
-  the palette entry "Insert a text snippet". The text is put into the composer, never sent.
+  the palette entry "Insert a text snippet". In the list, type the abbreviation or a part of
+  the name: an exact abbreviation comes first, then abbreviations that start with what you
+  typed, then names. Below the list the chosen snippet is shown with its placeholders filled
+  in (the preview). Enter, the "Insert" button, a click on the snippet that is already chosen
+  or a double click puts exactly that text into the composer; the first click only chooses.
+  Nothing is ever sent from the list: you send the message yourself.
+- The export file (`"format": "whinchat-snippets"`, `"version": 1`) holds `name`, `text`
+  and `abbr` (only for a snippet that has one). Files without `abbr` still import.
+- Older builds read `quick.bin` and export files with abbreviations, but ignore them: if you go
+  back to an older build, its next save drops the abbreviations, the snippets stay.
 
-The expander and the import reader are pure functions with a fuzz target (`quick_snippet`).
+The expander, the checks and the import reader are pure functions with a fuzz target
+(`quick_snippet`).
 
 ## Command palette (Ctrl+K)
 

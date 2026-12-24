@@ -468,7 +468,7 @@ mod tests {
     fn put(s: &QuickStore, name: &str) {
         s.edit(|d| {
             (
-                d.snippet_save("", &format!("id-{name}"), name, "text")
+                d.snippet_save("", &format!("id-{name}"), name, "", "text")
                     .unwrap(),
                 true,
             )
@@ -791,6 +791,109 @@ mod tests {
         a.edit(|d| (d.snippet_remove("id-x"), true));
         a.flush();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_file_without_abbreviations_opens_unchanged_and_keeps_one_after_a_write() {
+        let d = dir("old-format");
+        let path = d.join("quick.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let key = DataKey::generate().unwrap();
+        keys.store(
+            KEY_NAME,
+            &KeyRecord {
+                key: key.clone(),
+                counter: 3,
+            },
+        )
+        .unwrap();
+        // The file as a build before abbreviations wrote it.
+        let json = r#"{"v":1,"generation":3,"data":{"later":[],"bookmarks":[],"snippets":[{"id":"s1","name":"Sig","text":"Regards, {me}"},{"id":"s2","name":"Bye","text":"Bye"}]}}"#;
+        std::fs::write(&path, seal(&key, json.as_bytes()).unwrap()).unwrap();
+        let a = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(a.status(), Status::Stored);
+        let all = |s: &QuickStore| {
+            s.read(|d| {
+                d.snippets
+                    .iter()
+                    .map(|x| (x.id.clone(), x.name.clone(), x.abbr.clone(), x.text.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            all(&a),
+            [
+                (s("s1"), s("Sig"), s(""), s("Regards, {me}")),
+                (s("s2"), s("Bye"), s(""), s("Bye"))
+            ]
+        );
+        a.edit(|d| {
+            (
+                d.snippet_save("s1", "", "Sig", "sig", "Regards, {me}"),
+                true,
+            )
+        })
+        .unwrap();
+        a.flush();
+        let b = QuickStore::open(Some(path), Some(keys));
+        assert_eq!(b.status(), Status::Stored);
+        assert_eq!(
+            all(&b),
+            [
+                (s("s1"), s("Sig"), s("sig"), s("Regards, {me}")),
+                (s("s2"), s("Bye"), s(""), s("Bye"))
+            ]
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_write_that_stops_halfway_loses_nothing() {
+        let d = dir("halfway");
+        let path = d.join("quick.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        put(&a, "kept");
+        a.flush();
+        let good = std::fs::read(&path).unwrap();
+        // A crash before the rename: half a new file lies beside the old one (of another
+        // process), the old one is untouched.
+        let tmp = d.join("quick.bin.1-0.tmp");
+        std::fs::write(&tmp, &good[..good.len() / 2]).unwrap();
+        let b = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(
+            (b.status(), names(&b)),
+            (Status::Stored, vec!["kept".to_string()])
+        );
+        put(&b, "more");
+        b.flush();
+        assert_eq!(b.status(), Status::Stored);
+        // A crash after the rename but before the keyring learnt the new count: the file is
+        // one generation ahead, which is no rollback, and its data is read.
+        let record = keys.load(KEY_NAME).unwrap().unwrap();
+        keys.store(
+            KEY_NAME,
+            &KeyRecord {
+                key: record.key,
+                counter: record.counter - 1,
+            },
+        )
+        .unwrap();
+        let c = QuickStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(c.status(), Status::Stored);
+        assert_eq!(names(&c), ["kept", "more"]);
+        put(&c, "third");
+        c.flush();
+        assert_eq!(
+            keys.load(KEY_NAME).unwrap().unwrap().counter,
+            record.counter + 1
+        );
+        assert_eq!(
+            names(&QuickStore::open(Some(path), Some(keys))),
+            ["kept", "more", "third"]
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
