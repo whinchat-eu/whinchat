@@ -11,8 +11,8 @@ use whinchat_protocol::{CallKind, CallSecurity};
 
 use crate::engine::{Input, MediaEngine};
 use crate::proto::{
-    Event, FrameData, MediaError, MediaFrame, MediaState, MediaStats, PathKind, SdpKind,
-    SessionConfig, SessionId, Track,
+    EXTERNAL_SOCKET_BASE, Event, FrameData, MediaError, MediaFrame, MediaState, MediaStats,
+    PathKind, SdpKind, SessionConfig, SessionId, Track,
 };
 use crate::sdp::{CandidateType, validate_sdp};
 
@@ -379,11 +379,16 @@ impl MediaEngine for SyntheticEngine {
             }
             // Nothing here opens a socket, so nothing is reported about one.
             Input::Net(_) => Ok(()),
-            Input::AddLocalCandidate { candidate, .. } => {
+            Input::AddLocalCandidate { socket, candidate } => {
                 let s = self
                     .sessions
                     .get(&session)
                     .ok_or(MediaError::UnknownSession)?;
+                // This engine has no sockets of its own: below the base only a reflexive
+                // candidate may name one (the real engine checks that it is the base).
+                if socket.0 < EXTERNAL_SOCKET_BASE && candidate.typ != CandidateType::Srflx {
+                    return Err(MediaError::BadCommand);
+                }
                 if s.config.policy.relay_only && candidate.typ != CandidateType::Relay {
                     return Err(MediaError::PolicyViolation);
                 }

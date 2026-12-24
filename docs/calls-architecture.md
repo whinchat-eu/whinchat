@@ -254,7 +254,8 @@ The pump lives in `crates/whinchat-gui/src/core/hub/calls_net.rs` (with `gate.rs
   lifetime 0).
 - **Destinations.** A datagram of the media process goes, directly or through a relay, only to a
   *peer* of its session: an address of a candidate of the other side that the interface accepted
-  (from the remote SDP or a trickled candidate, see below; at most 256 per session), or an
+  (from the remote SDP or a trickled candidate, see below; at most 256 per ICE round, the round
+  before an ICE restart stays allowed until the next restart, at most 16 rounds per session), or an
   address that sent the session an ICE check (a STUN Binding request; a peer-reflexive candidate,
   RFC 8445 section 7.3.1.3, which a peer behind a NAT that maps per destination needs; from a
   private network only under the rule for private candidates below). A socket

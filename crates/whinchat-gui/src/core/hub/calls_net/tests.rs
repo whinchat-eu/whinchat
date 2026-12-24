@@ -1354,6 +1354,80 @@ async fn a_hostile_media_process_reaches_only_the_peers_of_the_call() {
     assert!(!p.allow_peer(SessionId(99), peer.local_addr().unwrap()));
 }
 
+/// Each ICE restart brings new candidates of the other side. They count against `MAX_PEERS` per
+/// round, so five restarts of 60 candidates still give a new route; the round before stays a peer
+/// until the next restart (the old route carries the call meanwhile), older ones do not.
+#[tokio::test]
+async fn the_peer_limit_starts_again_with_each_ice_restart() {
+    let (mut p, mut rx, _d) = pump_with(direct(), false, true);
+    p.open_session(S, &[], false).unwrap();
+    let _local = open_host(&mut p, &mut rx, 1).await;
+    let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let first_addr = first.local_addr().unwrap();
+    let mut buf = [0u8; 64];
+    for round in 0..5u8 {
+        p.peer_round(S, &format!("v=0\r\na=ice-ufrag:round{round}\r\n"));
+        // A second SDP of the same round (no restart) changes nothing.
+        p.peer_round(S, &format!("v=0\r\na=ice-ufrag:round{round}\r\n"));
+        if round == 0 {
+            assert!(p.allow_peer(S, first_addr));
+        }
+        for port in 1..=60u16 {
+            let addr = SocketAddr::new(IpAddr::V4([198, 51, 100, round].into()), port);
+            assert!(p.allow_peer(S, addr), "round {round}, port {port}");
+        }
+        match round {
+            // The round before the restart still gets its datagrams.
+            1 => {
+                p.net_send(S, SocketId(1), Some(first_addr), b"old".to_vec())
+                    .unwrap();
+                let (n, _) =
+                    tokio::time::timeout(Duration::from_secs(5), first.recv_from(&mut buf))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(&buf[..n], b"old");
+                assert_eq!(p.dropped(S).stranger, 0);
+            }
+            // Two restarts later it is no peer any more.
+            2 => {
+                p.net_send(S, SocketId(1), Some(first_addr), b"gone".to_vec())
+                    .unwrap();
+                assert_eq!(p.dropped(S).stranger, 1);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A peer that restarts ICE again and again: after `MAX_ICE_ROUNDS` rounds new credentials start
+/// no new round, the peers stay and count on against `MAX_PEERS`, so the targets end.
+#[tokio::test]
+async fn the_ice_rounds_of_a_session_are_limited() {
+    let (mut p, _rx, _d) = pump_with(direct(), false, true);
+    p.open_session(S, &[], false).unwrap();
+    let round = |p: &mut Pump, n: usize| {
+        p.peer_round(S, &format!("v=0\r\na=ice-ufrag:round{n}\r\n"));
+        (1..=60u16)
+            .filter(|&port| {
+                p.allow_peer(
+                    S,
+                    SocketAddr::new(IpAddr::V4([198, 51, 100, n as u8].into()), port),
+                )
+            })
+            .count()
+    };
+    for n in 0..MAX_ICE_ROUNDS {
+        assert_eq!(round(&mut p, n), 60, "round {n}");
+    }
+    // One more restart: the 60 of the last round still count.
+    let more = round(&mut p, MAX_ICE_ROUNDS);
+    let rest = (1..=MAX_PEERS as u16)
+        .filter(|&port| p.allow_peer(S, SocketAddr::new([203, 0, 113, 1].into(), port)))
+        .count();
+    assert_eq!(more + rest, MAX_PEERS - 60);
+}
+
 /// A peer that sends an ICE check from an address it never announced (behind a NAT that maps
 /// anew per destination) becomes a peer: the answer must go there. Anything else it sends does
 /// not make an address a peer.

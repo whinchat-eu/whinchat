@@ -3166,6 +3166,12 @@ impl Core {
         self.inner.calls_inject_media(event);
     }
 
+    /// Test hook: a message as the network pump of calls would send it.
+    #[cfg(test)]
+    pub(in crate::core) fn calls_inject_net(&self, msg: calls_net::NetMsg) {
+        self.inner.calls_inject_net(msg);
+    }
+
     /// Fills the call log with a few synthetic lines (the demo's `--view callList`).
     pub fn calls_seed_demo_log(&self) {
         self.inner.calls_seed_demo_log();
