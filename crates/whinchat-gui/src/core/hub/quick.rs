@@ -185,12 +185,13 @@ impl Inner {
     // ---- reminders ----
 
     /// The panic lock: the reminders on screen name their conversation, so they go too
-    /// (they are not messages, the notifier does not know them).
+    /// (they are not messages, the notifier does not know them). Every mark is asked for: one
+    /// snoozed or set again since its notice is no longer marked as announced, but the notice
+    /// is still on the screen; a notice that is not there is not affected.
     pub(super) fn quick_withdraw_notices(&self) {
         let ids: Vec<String> = self.quick.store.read(|d| {
             d.later
                 .iter()
-                .filter(|l| l.notified)
                 .map(|l| format!("later:{}", l.key()))
                 .collect()
         });

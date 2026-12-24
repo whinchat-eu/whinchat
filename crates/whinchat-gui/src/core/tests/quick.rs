@@ -242,6 +242,27 @@ async fn the_panic_lock_withdraws_a_reminder_that_is_on_the_screen() {
 }
 
 #[tokio::test]
+async fn the_panic_lock_withdraws_a_reminder_on_the_screen_that_was_snoozed_since() {
+    let r = rig("quick-withdraw-snoozed").await;
+    r.h.send(later("c2", "1h"));
+    until_ok("listed", || later_list(&r).len() == 1).await;
+    r.clock.advance(HOUR + 1_000);
+    r.h.core.quick_tick();
+    until_ok("announced", || !r.sink.sent().is_empty()).await;
+    // Snoozed in the window: the notice with the name stays on the screen.
+    r.h.send(Command::Quick(QuickCommand::LaterSnooze {
+        account: ACCT.into(),
+        conversation: "c2".into(),
+        when: "1h".into(),
+        at_ms: 0,
+    }));
+    until_ok("moved", || later_list(&r)[0]["due"] == false).await;
+    r.h.core.panic_lock();
+    let gone = r.sink.withdrawn();
+    assert!(gone.iter().any(|id| id == "later:corp:p1|c2"), "{gone:?}");
+}
+
+#[tokio::test]
 async fn a_conversation_that_is_open_is_not_announced() {
     let r = rig("quick-open").await;
     r.h.send(later("c1", "1h"));
