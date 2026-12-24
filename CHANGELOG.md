@@ -1168,6 +1168,24 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - Smaller fixes: paging of tagged contacts, failed app lookups are not kept,
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
+- Self-hosted calendar: a single calendar object with long texts or many recurrence dates can no
+  longer use up memory and CPU; texts are cut at 2000 characters and one object gives at most
+  2000 instances.
+- Self-hosted calendar: an event with an endless DURATION no longer overflows its end time.
+- Self-hosted calendar: calendars and events with names of up to 255 bytes are no longer
+  skipped.
+- Self-hosted calls: a proxy password containing percent signs no longer breaks calls through
+  the signaling server.
+- Self-hosted calls: a signaling session id longer than 512 bytes is ignored instead of causing
+  resyncs and an invisible participant.
+- Self-hosted calls: the session tables a signaling server fills during a call are bounded.
+- Self-hosted Talk: a message gives at most 100 mentions, files and reactions, so a hostile
+  server can no longer make a conversation unloadable; a mention of you past the first 100 still
+  counts.
+- Self-hosted Talk: mentioning a federated user with the same id as yours no longer counts as a
+  mention of you.
+- Self-hosted Talk: guests, bridged and federated senders are marked "(guest)", "(bridge)" or
+  "(federated)", and their names lose control and direction characters.
 
 ### Security
 
