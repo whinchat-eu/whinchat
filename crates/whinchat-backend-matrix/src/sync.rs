@@ -21,7 +21,7 @@ use whinchat_protocol::{
 
 use crate::client::{Inner, lock, map_err};
 use crate::decode::{Change, local_part, preview_of};
-use crate::ops::{json_of, unread_of};
+use crate::ops::{json_of, sealed, shown_events, unread_of};
 use crate::verify::incoming_requests;
 
 /// The events one change of a timeline stands for.
@@ -108,21 +108,21 @@ impl Inner {
                 continue;
             };
             let conv = ConversationId(room_id.to_string());
-            for ev in &update.timeline.events {
-                let Some(v) = json_of(ev) else { continue };
+            let events = update
+                .timeline
+                .events
+                .iter()
+                .filter_map(|ev| Some((json_of(ev)?, sealed(ev))))
+                .collect();
+            let room_encrypted = room.encryption_state().is_encrypted();
+            for (v, encrypted, plain) in shown_events(events, room_encrypted) {
                 if v.get("type")
                     .and_then(Value::as_str)
                     .is_some_and(crate::call::is_call_type)
                 {
                     out.extend(
-                        self.absorb_call_event(
-                            client,
-                            &room,
-                            own,
-                            &v,
-                            ev.encryption_info().is_some(),
-                        )
-                        .await,
+                        self.absorb_call_event(client, &room, own, &v, encrypted)
+                            .await,
                     );
                 }
                 if let Some(pinned) = crate::convo::pins_of_event(&v) {
@@ -131,7 +131,7 @@ impl Inner {
                         pinned: pinned.into_iter().map(MessageId).collect(),
                     });
                 }
-                for change in self.apply_event(&room, own, &v).await {
+                for change in self.apply_event(&room, own, &v, plain).await {
                     if let Change::New(m) = &change
                         && !m.deleted
                     {
@@ -210,8 +210,8 @@ impl Inner {
             .filter_map(|e| serde_json::from_str(e.to_raw().json().get()).ok())
             .collect();
         for (user, flow) in incoming_requests(&to_device, &room_events) {
-            let known = lock(&self.verifications).knows(&flow);
-            if known {
+            let admitted = lock(&self.verifications).admits(&flow, user == own);
+            if !admitted {
                 continue;
             }
             if let Ok(uid) = user.parse::<OwnedUserId>()

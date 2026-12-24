@@ -44,6 +44,7 @@ macro_rules! ctx {
             own: ME,
             room: ROOM,
             names: &$n,
+            plain: false,
         };
     };
 }
@@ -231,6 +232,7 @@ fn mentions_me_comes_from_the_mention_ids_only() {
         own: "",
         room: ROOM,
         names: &n,
+        plain: false,
     };
     assert!(!message(decode(&with("hi", json!({"user_ids": [""]})), &anon)).mentions_me);
 }
@@ -751,6 +753,7 @@ fn an_outgoing_edit_carries_the_html_in_both_copies() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$e", "sender": BOB, "content": c });
     let Decoded::Edit { text, .. } = decode(&ev, &t) else {
@@ -765,6 +768,7 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$m", "sender": BOB, "content": {
         "msgtype": "m.text",
@@ -777,4 +781,70 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
         panic!("not a message");
     };
     assert_eq!(m.text, "*new*");
+}
+
+/// A message first seen as undecryptable (its key came later, or from the key backup) is
+/// replaced by its decrypted form once, with the reactions it has; then nothing changes.
+#[test]
+fn a_placeholder_is_replaced_when_the_message_comes_decrypted() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    let sealed = json!({"type": "m.room.encrypted", "event_id": "$1", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    assert!(matches!(t.apply(&sealed, &c)[..], [Change::New(_)]));
+    t.apply(&react("$r", ME, "$1", "👍"), &c);
+    assert!(t.apply(&sealed, &c).is_empty());
+    let opened = msg("$1", BOB, "hello", 3);
+    match &t.apply(&opened, &c)[..] {
+        [Change::Edited(m)] => {
+            assert_eq!(m.text, "hello");
+            assert_eq!(m.reactions.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    assert!(t.apply(&opened, &c).is_empty());
+    assert!(t.apply(&sealed, &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    // A message that came readable is never replaced by another event with its id.
+    assert!(t.apply(&msg("$1", BOB, "other", 3), &c).is_empty());
+    // Another sender cannot fill a placeholder.
+    let sealed2 = json!({"type": "m.room.encrypted", "event_id": "$2", "sender": BOB,
+        "origin_server_ts": 4, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    t.apply(&sealed2, &c);
+    assert!(t.apply(&msg("$2", ME, "spoof", 4), &c).is_empty());
+    assert_eq!(t.get("$2").unwrap().text, UNDECRYPTABLE);
+}
+
+/// A message, an edit and a poll that came in plain into an encrypted room are marked;
+/// a deleted one stays empty.
+#[test]
+fn a_plain_event_in_an_encrypted_room_is_marked() {
+    let n = names();
+    let c = Ctx {
+        own: ME,
+        room: ROOM,
+        names: &n,
+        plain: true,
+    };
+    let m = message(decode(&msg("$1", BOB, "hi", 1), &c));
+    assert_eq!(m.text, format!("{NOT_ENCRYPTED}hi"));
+    match decode(&edit("$2", BOB, "$1", "two"), &c) {
+        Decoded::Edit { text, .. } => assert_eq!(text, format!("{NOT_ENCRYPTED}two")),
+        other => panic!("{other:?}"),
+    }
+    let p = message(decode(&poll_start("$p", BOB, 2), &c));
+    assert!(p.text.starts_with(NOT_ENCRYPTED), "{}", p.text);
+    let gone = json!({"type": "m.room.message", "event_id": "$3", "sender": BOB,
+        "content": {}, "unsigned": {"redacted_because": {}}});
+    assert_eq!(message(decode(&gone, &c)).text, "");
+}
+
+/// A name shown with the id (two members share it) still finds the bare name in the text.
+#[test]
+fn a_shared_name_shown_with_the_id_is_found_bare_in_the_text() {
+    let n: HashMap<String, String> = [(BOB.to_string(), format!("Robert ({BOB})"))].into();
+    let ms = find_mentions("thanks Robert!", &[BOB], &n);
+    assert_eq!(ms.len(), 1);
+    assert_eq!((ms[0].start, ms[0].len), (7, 6));
 }

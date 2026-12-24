@@ -20,7 +20,6 @@ use whinchat_protocol::{
 
 use crate::call::{Action, Calls, Facts};
 use crate::client::{Inner, lock, map_err, map_http, now_ms};
-use crate::decode::local_part;
 use crate::ops::room_of;
 
 /// How long candidates are collected before they are sent in one event (the homeserver limits
@@ -117,8 +116,7 @@ impl Inner {
             Ok(uid) => match room.get_member_no_sync(&uid).await.ok().flatten() {
                 Some(m) => (
                     *m.membership() == MembershipState::Join,
-                    m.display_name()
-                        .map_or_else(|| local_part(sender), str::to_string),
+                    crate::ops::member_name(&m),
                 ),
                 None => (false, String::new()),
             },
@@ -178,9 +176,7 @@ impl Inner {
         if peer.user_id().as_str() == own {
             return Err(Error::new(ErrorKind::InvalidInput, "No one to call"));
         }
-        let name = peer
-            .display_name()
-            .map_or_else(|| local_part(peer.user_id().as_str()), str::to_string);
+        let name = crate::ops::member_name(peer);
         let (info, actions) = {
             let mut calls = lock(&self.call.calls);
             let info = calls.start(
