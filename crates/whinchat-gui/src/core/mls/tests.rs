@@ -499,6 +499,10 @@ fn a_lost_state_never_opens_plain_text() {
     let a = raw(&path, &keys);
     assert_eq!(a.status(), Status::Unreadable);
     assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    // Once it answers, the next send reads the file.
+    keys.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(a.plan(CONV), Plan::Encrypt);
+    assert_eq!(a.status(), Status::Stored);
     // The seal opens but the content is not a state this version reads.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mls-state.bin");
