@@ -1401,6 +1401,12 @@ pub fn roundtrip(event: &CalendarEvent) -> Result<(), String> {
     if !(0..LIMIT).contains(&event.start_ms) || !(0..LIMIT).contains(&event.end_ms) {
         return Ok(());
     }
+    // The CalDAV writer refuses a longer title or place (calendar_caldav), and the reader cuts
+    // one at MAX_TITLE: such an event is never written.
+    let long = |t: &Option<String>| t.as_deref().is_some_and(|t| t.chars().count() > MAX_TITLE);
+    if long(&event.title) || long(&event.location) {
+        return Ok(());
+    }
     if event.end_ms < event.start_ms
         || event.all_day
             && (event.start_ms % DAY_MS != 0

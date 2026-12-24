@@ -766,3 +766,21 @@ fn an_endless_duration_does_not_overflow() {
         assert!(v.iter().all(|i| i.event.end_ms >= i.event.start_ms));
     }
 }
+
+#[test]
+fn the_round_trip_leaves_out_a_title_the_writer_refuses() {
+    // Found by the fuzzer: the reader cuts a title at MAX_TITLE, and the CalDAV writer refuses
+    // a longer one, so the property holds only up to that length.
+    let mut ev = CalendarEvent {
+        start_ms: 1_700_000_000_000,
+        end_ms: 1_700_003_600_000,
+        title: Some("\u{fffd}".repeat(MAX_TITLE)),
+        ..CalendarEvent::default()
+    };
+    assert_eq!(roundtrip(&ev), Ok(()));
+    ev.title = Some("\u{fffd}".repeat(MAX_TITLE + 1));
+    assert_eq!(roundtrip(&ev), Ok(()));
+    ev.title = None;
+    ev.location = Some("x".repeat(MAX_TITLE + 1));
+    assert_eq!(roundtrip(&ev), Ok(()));
+}
