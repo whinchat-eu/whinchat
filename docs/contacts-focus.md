@@ -92,8 +92,7 @@ the profile does not wait for it, so scheduled profiles start again.
 
 The status menu at the top of the left bar has "For several accounts…", and the command palette
 (Ctrl+K) has "Set a status for several accounts". The dialog sets one status on the accounts you
-choose until a time: 30 minutes, 1, 2 or 4 hours, or tomorrow 08:00 (local time; as for "reply
-later", chosen between midnight and 08:00 it is 08:00 of the next day, not of the same day).
+choose until a time: 30 minutes, 1, 2 or 4 hours, or tomorrow 08:00 (local time).
 
 - Every account is listed. All that can show a status are chosen at the start; switch off the
   ones that should keep theirs. An account that cannot show it is greyed out with the reason,

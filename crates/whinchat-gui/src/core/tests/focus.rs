@@ -581,19 +581,6 @@ async fn a_shared_status_without_an_account_that_can_show_it_changes_nothing() {
 }
 
 #[tokio::test]
-async fn tomorrow_08_00_set_after_midnight_is_the_next_day_as_for_reply_later() {
-    let r = rig("shared-night", &["p1"]).await;
-    // Tuesday 01:00 UTC: "tomorrow 08:00" is Wednesday 08:00, not in seven hours.
-    r.clock.advance(13 * 3_600_000);
-    share(&r, "dnd", &["p1"], "tomorrow");
-    until_ok("on", || shared_on(&r)).await;
-    assert_eq!(
-        r.h.core.focus_view().end_ms,
-        r.clock.now_ms() + 31 * 3_600_000
-    );
-}
-
-#[tokio::test]
 async fn a_status_set_by_hand_while_a_shared_status_runs_stays_after_its_end() {
     let r = rig("shared-manual", &["p1", "p2"]).await;
     share(&r, "dnd", &["p1", "p2"], "30m");

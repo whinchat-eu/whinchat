@@ -20,8 +20,7 @@ use super::{Inner, lock};
 use crate::core::alarm::{AlarmPrefs, Probe};
 use crate::core::contacts::book::person_keys;
 use crate::core::focus::{self, Active, Due, FocusPrefs, Prev, Profile};
-use crate::core::notify::{Incoming, Notification};
-use crate::core::quick::when;
+use crate::core::notify::{Incoming, Notification, next_morning};
 use crate::core::settings::Settings;
 use crate::core::state::{State, presence_from_name};
 use crate::core::statussync::Origin;
@@ -153,8 +152,7 @@ impl Inner {
             "1h" => now + 60 * 60_000,
             "2h" => now + 2 * 60 * 60_000,
             "4h" => now + 4 * 60 * 60_000,
-            // As for "reply later": after midnight, tomorrow is still the next day.
-            "tomorrow" => when::preset(until, now, offset).unwrap_or(now),
+            "tomorrow" => next_morning(now, offset),
             _ => return,
         };
         let Some(p) = Profile::shared(presence, accounts) else {
