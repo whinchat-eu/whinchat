@@ -1234,6 +1234,23 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   line breaks or overlong names).
 - Matrix: a message time far in the future, live or read at start, no longer keeps a room on top
   of the list with a frozen preview.
+- Work accounts: service answers are read up to 16 MiB, so a misbehaving endpoint or proxy can
+  no longer make the app buffer gigabytes; file downloads keep their own larger limits.
+- Work accounts: a sender is named from the directory instead of the name their client sent;
+  names that messages came with are shown only when no lookup knows the person and never stand
+  in for a looked-up name. A 1:1 chat is no longer named after a topic or a sender name the
+  other person picked ("Unknown" until the profile is known), and sender names in the chat list
+  and chat requests are cleaned of control and bidi characters.
+- Work accounts: a shared file with an unusual ending (such as `.code-workspace` or `.c++`)
+  downloads instead of being listed but never loading.
+- Work accounts: messages that arrive live or are edited keep their file attachments and
+  downloads.
+- Work accounts: live events lost while the interface was busy now make the app read the
+  conversations again instead of missing messages.
+- Work accounts: services no longer fail with expired sign-in errors after the computer wakes
+  from sleep, and embedded apps are no longer told a token lasts longer than it does.
+- Work accounts: a call started or ended in a channel post shows its hint in the channel.
+- Work accounts: a crafted reaction can no longer show control or text-reordering characters.
 
 ### Security
 
