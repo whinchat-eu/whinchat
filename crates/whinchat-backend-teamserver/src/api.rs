@@ -42,7 +42,11 @@ impl User {
     /// What people see: the full name when the profile has one, else the nickname, else the user name.
     /// Without control or direction characters.
     pub fn display(&self) -> String {
-        let full = clean(&format!("{} {}", self.first_name, self.last_name));
+        let full = clean(&format!(
+            "{} {}",
+            clean(&self.first_name),
+            clean(&self.last_name)
+        ));
         if !full.is_empty() {
             full
         } else if !clean(&self.nickname).is_empty() {
@@ -645,6 +649,12 @@ mod tests {
             ..User::default()
         };
         assert_eq!(u.display(), "AliceX");
+        let spaced = User {
+            first_name: "Alice ".into(),
+            last_name: "Bob".into(),
+            ..User::default()
+        };
+        assert_eq!(spaced.display(), "Alice Bob");
         let nick = User {
             nickname: "\u{200B}Bo\u{202E}b".into(),
             ..User::default()
