@@ -534,6 +534,45 @@ async fn a_send_that_was_under_way_at_a_crash_is_asked_about_never_repeated() {
     assert!(r.sent().is_empty());
 }
 
+/// The panic lock comes while a due item is being sent: the send finishes behind the lock. After
+/// the unlock the item is gone, not asked about as if it might not have arrived (a second try
+/// would send it twice).
+#[tokio::test]
+async fn a_send_that_finishes_behind_the_panic_lock_is_not_asked_about_after_the_unlock() {
+    let r = rig("sched-hub-lock").await;
+    let locked = Arc::new(AtomicUsize::new(0));
+    let counter = locked.clone();
+    r.h.core.add_lock_hook(Arc::new(move |e| {
+        if e == crate::core::LockEvent::Locked {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let id = r.add("sent behind the lock", T0 + MIN).await;
+    let (open, gate) = oneshot::channel();
+    *r.fake.send_with_gate.lock().unwrap() = Some(gate);
+    r.clock.advance(MIN);
+    r.tick().await;
+    until_ok("under way", || r.sent().len() == 1).await;
+    r.h.core.panic_lock();
+    until_ok("locked", || locked.load(Ordering::SeqCst) == 1).await;
+    open.send(()).unwrap();
+    until_ok("sent notice", || !r.sink.sent().is_empty()).await;
+    r.h.send(Command::Privacy(crate::core::PrivacyCommand::Unlock(
+        crate::core::Password(String::new()),
+    )));
+    until_ok("unlocked", || !r.h.core.privacy_view().locked).await;
+    r.tick().await;
+    r.h.idle().await;
+    assert_eq!(r.phase(&id), "", "{:?}", r.items());
+    assert!(r.missed().is_empty());
+    assert_eq!(r.sent().len(), 1);
+    // Nor after a restart.
+    let r = again(&r, &r.clock.clone()).await;
+    r.tick().await;
+    r.h.idle().await;
+    assert!(r.items().is_empty(), "{:?}", r.items());
+}
+
 #[tokio::test]
 async fn the_clock_going_back_or_far_forward_never_sends_by_surprise() {
     let r = rig("sched-clock").await;

@@ -159,6 +159,9 @@ struct Inner {
     /// The panic lock took the items out of memory: nothing is written or rotated until
     /// [`Scheduled::reload`].
     locked: bool,
+    /// Items sent while locked (a send under way when the lock came): removed at the reload, or
+    /// they would come back from the file as sends that may not have arrived.
+    removed_while_locked: Vec<String>,
 }
 
 /// The scheduled messages of all accounts.
@@ -398,6 +401,7 @@ impl Scheduled {
             counter: 0,
             blocked: false,
             locked: false,
+            removed_while_locked: Vec::new(),
         };
         let (Some(p), Some(b), Some(keys)) = (index, blobs, keys) else {
             return inner;
@@ -493,7 +497,10 @@ impl Scheduled {
             self.blobs.as_deref(),
             self.keys.as_deref(),
         );
-        *lock(&self.inner) = fresh;
+        let removed = std::mem::replace(&mut *lock(&self.inner), fresh).removed_while_locked;
+        for id in removed {
+            self.remove(&id);
+        }
     }
 
     /// Takes the items and the key out of memory (the panic lock): what changed is written
@@ -682,6 +689,13 @@ impl Scheduled {
     /// between leaves files nobody points to (swept at the next start), never an item
     /// without its files.
     pub fn remove(&self, id: &str) -> Option<Item> {
+        {
+            let mut inner = lock(&self.inner);
+            if inner.locked {
+                inner.removed_while_locked.push(id.to_string());
+                return None;
+            }
+        }
         let item = self.take(id)?;
         self.flush();
         self.drop_files(&item.files);
