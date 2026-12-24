@@ -200,9 +200,9 @@ pub fn clean_server(s: &str) -> Option<String> {
     clean_text(s, 253)
 }
 
-/// 1 to 3 characters, upper case.
+/// 1 to 3 characters, upper case (counted after the case change: "ß" becomes "SS").
 pub fn clean_abbr(s: &str) -> Option<String> {
-    clean_text(s, MAX_ABBR).map(|t| t.to_uppercase())
+    clean_text(&s.to_uppercase(), MAX_ABBR)
 }
 
 fn clean_feature(s: &str) -> Option<String> {
@@ -624,6 +624,9 @@ mod tests {
         assert_eq!(clean_color("00ff7f"), None);
         assert_eq!(clean_abbr("ä1"), Some("Ä1".into()));
         assert_eq!(clean_abbr("abcd"), None);
+        // What is stored reads back: the length counts after the case change.
+        assert_eq!(clean_abbr("ßß"), None);
+        assert_eq!(clean_abbr("ß"), Some("SS".into()));
         assert_eq!(clean_abbr("  "), None);
         assert_eq!(clean_label("a\nb"), None);
         assert_eq!(clean_label(&"x".repeat(65)), None);
