@@ -209,7 +209,13 @@ fn the_first_corp_account_gets_no_file_of_the_interface() {
     let pid = std::process::id();
     let temps: Vec<String> = names
         .iter()
-        .flat_map(|n| [format!("{n}.{pid}-0.tmp"), format!("{n}.unreadable-2")])
+        .flat_map(|n| {
+            [
+                format!("{n}.{pid}-0.tmp"),
+                format!("{n}.unreadable-2"),
+                format!("{n}.rejected-2"),
+            ]
+        })
         .chain([format!(".{pid}-1.tmp")])
         .collect();
     names.extend(temps);

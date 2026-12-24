@@ -469,6 +469,20 @@ async fn a_rules_file_that_does_not_read_is_set_aside_not_destroyed() {
     assert!(dir.join("rules.json.rejected").exists());
     assert!(!dir.join("rules.json").exists());
     assert_eq!(h.core.rules_view().rules_json, "[]");
+    drop(h);
+    // A second file that does not read never replaces the first copy.
+    std::fs::write(
+        dir.join("rules.json"),
+        br#"{"version":1,"rules":[{"y":2}]}"#,
+    )
+    .unwrap();
+    let h = start_in(dir.clone(), &FakeFactory::new(&["p1"]), prepare(&sink));
+    h.ready(&["p1"]).await;
+    assert!(h.core.rules_view().rejected);
+    let first = std::fs::read_to_string(dir.join("rules.json.rejected")).unwrap();
+    assert!(first.contains("\"x\""), "{first}");
+    let second = std::fs::read_to_string(dir.join("rules.json.rejected-2")).unwrap();
+    assert!(second.contains("\"y\""), "{second}");
 }
 
 #[tokio::test]
@@ -495,4 +509,27 @@ async fn removing_an_account_forgets_what_rules_did_to_its_conversations() {
     r.h.send(Command::SignOut("corp:p1".into()));
     until_ok("forgotten", || r.h.core.rules_view().route_count == 0).await;
     assert_eq!(r.list().len(), 1, "the rules stay");
+}
+
+#[tokio::test]
+async fn a_route_the_loader_would_refuse_is_not_stored_and_the_file_reads_back() {
+    let r = rig("rules-long-key").await;
+    r.save(&rule("a", &keyword("lunch"), r#"{"type":"mute"}"#));
+    until_ok("saved", || r.list().len() == 1).await;
+    r.say("c2", "m1", "lunch?").await;
+    until_ok("route", || r.h.core.rules_view().route_count == 1).await;
+    // A server's conversation id of 2 MB: its route would make the file unreadable.
+    let long = "x".repeat(2 << 20);
+    r.fake
+        .emit(Event::Message(msg(&long, "m2", "lunch!", false, 100)));
+    // Events are taken in order: once the next one is routed, the long one was looked at.
+    r.fake
+        .emit(Event::Message(msg("c3", "m3", "lunch.", false, 100)));
+    until_ok("next route", || r.h.core.rules_view().route_count >= 2).await;
+    r.h.idle().await;
+    assert_eq!(r.h.core.rules_view().route_count, 2);
+    let r = restart(r).await;
+    assert!(!r.h.core.rules_view().rejected);
+    assert_eq!(r.list().len(), 1);
+    assert_eq!(r.h.core.rules_view().route_count, 2);
 }
