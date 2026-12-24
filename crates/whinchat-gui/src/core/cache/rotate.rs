@@ -24,7 +24,6 @@ use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use super::index::Index;
 use super::record::Rec;
 use super::segment::AccountStore;
 use super::{Acct, Cache, DataKey, KeyRecord, PAGE, Slot, encode_name, lock};
@@ -87,7 +86,7 @@ impl Cache {
     /// back to "not looked at", its data key is wiped, and the index is replaced by an empty
     /// one whose old contents zeroise as they are dropped. Nothing on disk changes; the
     /// next use reads the cache again through the keyring (`load_all`).
-    #[allow(dead_code)] // tests only: the panic lock uses `lock_keys` (cache/lock.rs)
+    #[cfg(test)] // the panic lock uses `lock_keys` (cache/lock.rs)
     pub fn forget_memory(&self) {
         let entries: Vec<_> = lock(&self.0.accounts).values().cloned().collect();
         let mut guards: Vec<_> = entries.iter().map(|e| lock(e)).collect();
@@ -95,7 +94,7 @@ impl Cache {
             g.slot = Slot::Idle;
         }
         let max = self.index_read().max_docs();
-        *self.index_write() = Index::new(max);
+        *self.index_write() = super::index::Index::new(max);
     }
 
     fn work_dir(&self) -> PathBuf {
