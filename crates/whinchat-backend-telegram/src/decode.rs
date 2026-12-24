@@ -267,12 +267,14 @@ pub fn formatted(v: &Value) -> (String, Vec<Mention>) {
         }
     }
     // With formatting entities the text is shown as source syntax; the mentions are found
-    // again in it.
+    // again in it. A mention that is not found keeps the text plain, so none is lost.
     if let Some(entities) = v["entities"].as_array()
         && let Some(source) = crate::rich::source_of(&text, entities)
     {
-        let mentions = crate::rich::relocate(&source, &text, &mentions);
-        return (source, mentions);
+        let found = crate::rich::relocate(&source, &text, &mentions);
+        if found.len() == mentions.len() {
+            return (source, found);
+        }
     }
     (text, mentions)
 }
@@ -836,6 +838,18 @@ mod tests {
         assert!(bad(0, 0, "1").is_none());
         assert!(bad(0, 2, "bob").is_none());
         assert!(bad(0, 2, "-5").is_none());
+    }
+
+    #[test]
+    fn a_mention_the_source_escapes_is_kept() {
+        let v = json!({"@type": "formattedText", "text": "x [Bob]", "entities": [
+            {"@type": "textEntity", "offset": 0, "length": 1, "type": {"@type": "textEntityTypeBold"}},
+            {"@type": "textEntity", "offset": 2, "length": 5,
+                "type": {"@type": "textEntityTypeMentionName", "user_id": 1}}
+        ]});
+        let (text, mentions) = formatted(&v);
+        assert_eq!(text, "x [Bob]");
+        assert_eq!((mentions.len(), mentions[0].start), (1, 2));
     }
 
     #[test]
