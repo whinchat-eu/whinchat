@@ -261,6 +261,10 @@ impl Broker {
             SecretRequest::Get { key } => match self.key_check(SecretOp::Get, &key) {
                 Err(r) => r,
                 Ok(()) => match self.store.get(&key) {
+                    // Written by another program: it would not fit a frame and end the channel.
+                    Ok(Some(v)) if v.expose().len() > MAX_VALUE_BYTES => {
+                        self.refuse(SecretErrorKind::TooLarge, "the secret is too large")
+                    }
                     Ok(v) => SecretReply::Value(v),
                     Err(e) => SecretReply::Err(e),
                 },
@@ -725,6 +729,25 @@ mod tests {
         assert!(!c.available());
         store.up.store(true, Ordering::SeqCst);
         assert!(c.available());
+    }
+
+    #[test]
+    fn a_value_too_large_for_a_frame_is_refused_and_the_channel_stays() {
+        let store = Arc::new(MemoryStore::default());
+        // Written by another program (the fake takes any size, as the keyring does).
+        store
+            .set(
+                "talk:a1",
+                &SecretValue::new("x".repeat(MAX_VALUE_BYTES + 2048)),
+            )
+            .unwrap();
+        let c = pair(store.clone(), "talk", "a1");
+        assert_eq!(
+            c.get("talk:a1").unwrap_err().kind,
+            SecretErrorKind::TooLarge
+        );
+        c.set("talk:a1", &SecretValue::new("small")).unwrap();
+        assert_eq!(c.get("talk:a1").unwrap().unwrap().expose(), "small");
     }
 
     #[test]
