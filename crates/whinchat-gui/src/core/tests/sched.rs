@@ -716,6 +716,12 @@ async fn limits_are_kept_and_refused_with_a_reason() {
         r.add_fails(with(vec![], "  ", T0 + HOUR)).await,
         "sched-error-empty"
     );
+    // A conversation id (from a server) longer than the stored list keeps.
+    let mut long = add_cmd("t", "x", T0 + HOUR);
+    if let SchedCommand::Add { conversation, .. } = &mut long {
+        *conversation = "c".repeat(401);
+    }
+    assert_eq!(r.add_fails(long).await, "sched-error-account");
     // A folder, a missing file.
     let dir = r.h.dir.to_string_lossy().into_owned();
     assert_eq!(

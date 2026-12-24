@@ -275,6 +275,12 @@ impl Inner {
         let Found::Ok(t) = self.sched_target(&a.account, &a.conversation) else {
             return fail("sched-error-account");
         };
+        // What the stored list would drop on the next start is refused now, not lost then.
+        if a.account.len() > model::MAX_ACCOUNT_BYTES
+            || a.conversation.len() > model::MAX_CONVERSATION_BYTES
+        {
+            return fail("sched-error-account");
+        }
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);
         if !a.files.is_empty() && (!t.caps.attachments || limit == 0) {
             return fail("sched-error-no-attachments");
