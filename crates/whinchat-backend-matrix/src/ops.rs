@@ -56,6 +56,9 @@ const MAX_ROOMS: usize = 500;
 const MAX_PAGED_ROOMS: usize = 5_000;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
+/// The most bytes of names and ids the member list carries. It crosses to the interface in
+/// one IPC frame of at most 4 MiB, and anybody picks their own name.
+const MAX_MEMBER_BYTES: usize = 1024 * 1024;
 
 /// A fresh random passphrase for the SDK's encrypted store.
 pub fn new_store_passphrase() -> Result<Secret> {
@@ -760,6 +763,7 @@ impl Inner {
                 verification,
             });
         }
+        fit_members(&mut out);
         Ok(out)
     }
 
@@ -1217,6 +1221,20 @@ fn newest_first(list: &mut [Conversation]) {
     });
 }
 
+/// Cuts `members` where their names and ids pass [`MAX_MEMBER_BYTES`].
+fn fit_members(members: &mut Vec<Member>) {
+    let mut used = 0usize;
+    let keep = members
+        .iter()
+        .take_while(|m| {
+            let p = &m.person;
+            used += p.id.0.len() + p.display_name.len() + p.detail.as_ref().map_or(0, String::len);
+            used <= MAX_MEMBER_BYTES
+        })
+        .count();
+    members.truncate(keep);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1248,6 +1266,38 @@ mod tests {
         let ids = |l: &[Conversation]| l.iter().map(|c| c.id.0.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&a), ["!c:x", "!a:x", "!b:x", "!m:x", "!n:x"]);
         assert_eq!(ids(&a), ids(&b));
+    }
+
+    /// Names of 64 KB (a server of its own sets any) keep the member list within a frame.
+    #[test]
+    fn the_member_list_stays_within_its_byte_bound() {
+        let member = |i: usize, name: String| Member {
+            person: Person {
+                id: AccountId(format!("@u{i}:example.invalid")),
+                display_name: name,
+                detail: Some(format!("@u{i}:example.invalid")),
+            },
+            verification: Verification::NotApplicable,
+        };
+        let mut big: Vec<Member> = (0..MAX_MEMBERS)
+            .map(|i| member(i, "x".repeat(64 * 1024)))
+            .collect();
+        fit_members(&mut big);
+        let bytes: usize = big
+            .iter()
+            .map(|m| 2 * m.person.id.0.len() + m.person.display_name.len())
+            .sum();
+        assert!(
+            !big.is_empty() && bytes <= MAX_MEMBER_BYTES,
+            "{}",
+            big.len()
+        );
+        assert!(big.len() + 1 >= MAX_MEMBER_BYTES / (64 * 1024 + 50));
+        let mut small: Vec<Member> = (0..MAX_MEMBERS)
+            .map(|i| member(i, format!("U {i}")))
+            .collect();
+        fit_members(&mut small);
+        assert_eq!(small.len(), MAX_MEMBERS);
     }
 
     #[test]
