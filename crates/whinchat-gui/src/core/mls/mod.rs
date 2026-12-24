@@ -779,11 +779,12 @@ impl Mls {
                 return Err("error-mls-blocked");
             }
             if let Some(w) = wire::parse(&out) {
+                let id = msg_id(&w);
                 if value == "s:own-accept" {
-                    c.start = Some(msg_id(&w));
+                    c.start = Some(id.clone());
                 }
-                c.remember(msg_id(&w), value);
-                c.same_origin(&msg_id(&w), None, true);
+                c.remember(id.clone(), value);
+                c.same_origin(&id, None, true);
             }
             g.save();
             out
@@ -838,8 +839,9 @@ impl Mls {
         }
         let out = c.s.begin_renewal(&id).ok()?;
         if let Some(w) = wire::parse(&out) {
-            c.remember(msg_id(&w), "s:own-renewal".into());
-            c.same_origin(&msg_id(&w), None, true);
+            let id = msg_id(&w);
+            c.remember(id.clone(), "s:own-renewal".into());
+            c.same_origin(&id, None, true);
         }
         Some(out)
     }
@@ -847,14 +849,10 @@ impl Mls {
     /// The renewal went out (or not).
     pub fn renewal_done(&self, conv: &str, sent: bool) {
         let mut g = self.lock();
-        if let Some(c) = g.convs.get_mut(conv) {
-            if sent {
-                if c.s.confirm_renewal().is_err() {
-                    c.s.cancel_renewal();
-                }
-            } else {
-                c.s.cancel_renewal();
-            }
+        if let Some(c) = g.convs.get_mut(conv)
+            && (!sent || c.s.confirm_renewal().is_err())
+        {
+            c.s.cancel_renewal();
         }
         g.save();
     }
