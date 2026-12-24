@@ -621,6 +621,55 @@ async fn one_message_above_the_limit_does_not_cost_the_rest_of_the_list() {
     assert_eq!(got[0], FakeBackend::message(0));
 }
 
+fn page_of_titles(titles: &[usize]) -> ConversationPage {
+    ConversationPage {
+        conversations: titles
+            .iter()
+            .enumerate()
+            .map(|(i, &len)| Conversation {
+                title: "t".repeat(len),
+                ..FakeBackend::conversation(i)
+            })
+            .collect(),
+        next: Some("next".into()),
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_page_keeps_a_conversation_too_large_for_a_frame_as_its_stand_in() {
+    let page = page_of_titles(&[10, 5 * 1024 * 1024, 10]);
+    let backend = Arc::new(FakeBackend {
+        page: Some(page.clone()),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let got = r.conversations_page(&acct(), None, 3).await.unwrap();
+    assert_eq!(got.next.as_deref(), Some("next"));
+    assert_eq!(got.conversations.len(), 3);
+    assert_eq!(got.conversations[0], page.conversations[0]);
+    assert_eq!(got.conversations[2], page.conversations[2]);
+    let small = &got.conversations[1];
+    assert_eq!(small.id, page.conversations[1].id);
+    assert!(small.title.len() <= 1024 && page.conversations[1].title.starts_with(&small.title));
+}
+
+#[tokio::test]
+async fn a_conversation_page_too_large_as_a_whole_comes_as_stand_ins() {
+    // Each conversation fits a frame, all of them together do not.
+    let page = page_of_titles(&[30 * 1024; MAX_PAGE]);
+    let backend = Arc::new(FakeBackend {
+        page: Some(page.clone()),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let got = r.conversations_page(&acct(), None, MAX_PAGE).await.unwrap();
+    assert_eq!(got.next.as_deref(), Some("next"));
+    let ids: Vec<_> = got.conversations.iter().map(|c| &c.id).collect();
+    let want: Vec<_> = page.conversations.iter().map(|c| &c.id).collect();
+    assert_eq!(ids, want);
+    assert!(got.conversations.iter().all(|c| c.title.len() <= 1024));
+}
+
 #[tokio::test]
 async fn a_message_event_too_large_for_a_frame_comes_as_its_stand_in() {
     let (backend, r, _s) = default_pair().await;

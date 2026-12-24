@@ -11,8 +11,8 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use whinchat_protocol::{
-    Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, Error, ErrorKind, Event,
-    Result, SignInOutcome, Space,
+    Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, ConversationPage, Error,
+    ErrorKind, Event, Result, SignInOutcome, Space,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -331,6 +331,26 @@ fn fit_spaces(mut v: Vec<Space>) -> Vec<Space> {
 
 fn answer<T>(r: Result<T>, f: impl FnOnce(T) -> Response) -> Response {
     r.map_or_else(Response::Err, f)
+}
+
+/// A page too large for one frame keeps its count, like a list (`send_list`): a
+/// conversation too large on its own goes as its stand-in, and if the page still does not
+/// fit, every conversation does. `next` stays, so paging goes on.
+fn fit_page(mut p: ConversationPage) -> ConversationPage {
+    let too_large = |size: usize| size + 64 > MAX_FRAME_BYTES;
+    for all in [false, true] {
+        if !too_large(encoded_size(&p)) {
+            break;
+        }
+        for c in &mut p.conversations {
+            if (all || too_large(encoded_size(&*c)))
+                && let Some(small) = c.stand_in()
+            {
+                *c = small;
+            }
+        }
+    }
+    p
 }
 
 fn is_droppable(e: &Event) -> bool {
@@ -697,7 +717,7 @@ impl Ctx {
                     b.conversations_page(&account, cursor.as_deref(), n).await,
                     |mut p| {
                         p.conversations.truncate(n);
-                        Response::ConversationPage(p)
+                        Response::ConversationPage(fit_page(p))
                     },
                 )
             }
@@ -1101,6 +1121,23 @@ mod tests {
                 big.unread
             )
         );
+    }
+
+    #[test]
+    fn a_message_stand_in_cuts_the_sender_name_and_keeps_mentions_me() {
+        let big = whinchat_protocol::Message {
+            sender: whinchat_protocol::Sender {
+                id: Some(AccountId("a".into())),
+                name: "é".repeat(3 * 1024 * 1024),
+            },
+            mentions_me: true,
+            ..whinchat_protocol::Message::default()
+        };
+        let small = big.stand_in().unwrap();
+        assert!(encoded_size(&small) < 4096);
+        assert!(big.sender.name.starts_with(&small.sender.name));
+        assert_eq!(small.sender.id, big.sender.id);
+        assert!(small.mentions_me);
     }
 
     #[test]

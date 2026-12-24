@@ -692,10 +692,14 @@ impl ListItem for Message {
         Some(Message {
             id: self.id.clone(),
             conversation: self.conversation.clone(),
-            sender: self.sender.clone(),
+            sender: whinchat_protocol::Sender {
+                id: self.sender.id.clone(),
+                name: self.sender.name[..self.sender.name.floor_char_boundary(1024)].to_string(),
+            },
             sent_at_ms: self.sent_at_ms,
             from_me: self.from_me,
             thread_root: self.thread_root.clone(),
+            mentions_me: self.mentions_me,
             text: STAND_IN_TEXT.into(),
             ..Message::default()
         })

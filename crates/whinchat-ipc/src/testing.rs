@@ -16,12 +16,12 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, CallDirection, CallId, CallInfo, CallKind, CallSecurity, CallSignal, Capabilities,
-    ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, EndToEndInfo,
-    Error, ErrorKind, Event, IceServer, IdentityProvider, KeyBackupState, Member, Mention, Message,
-    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, Reaction,
-    ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
-    SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions, TimeRange,
-    TransportInfo, Verification, VerificationEmoji, VerificationId,
+    ConnectionState, Conversation, ConversationId, ConversationKind, ConversationPage, DataSheet,
+    EndToEndInfo, Error, ErrorKind, Event, IceServer, IdentityProvider, KeyBackupState, Member,
+    Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence,
+    PrivacySettings, Reaction, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
+    Sender, SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom,
+    SsoOptions, TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 use crate::wire::MAX_NESTED_ITEMS;
@@ -58,6 +58,8 @@ pub struct FakeBackend {
     /// What `list_members` answers, and whether `list_members_cut` says it was cut.
     pub members: Vec<Member>,
     pub members_cut: bool,
+    /// What `conversations_page` answers; `None` leaves it unsupported.
+    pub page: Option<ConversationPage>,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
     /// Calls of `hang` that were cancelled.
@@ -78,6 +80,7 @@ impl Default for FakeBackend {
             nested: 0,
             huge_message: None,
             members_cut: false,
+            page: None,
             members: vec![Member {
                 person: Person {
                     id: AccountId("p0@example.invalid".into()),
@@ -277,6 +280,24 @@ impl Backend for FakeBackend {
             Ok((0..self.list_size.min(limit))
                 .map(Self::conversation)
                 .collect())
+        })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _cursor: Option<&'a str>,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<ConversationPage>> {
+        self.note("conversations_page");
+        Box::pin(async move {
+            self.check(account)?;
+            self.page.clone().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Unsupported,
+                    "conversations_page is not supported",
+                )
+            })
         })
     }
 
