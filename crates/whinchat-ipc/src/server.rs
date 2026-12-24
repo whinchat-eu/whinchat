@@ -291,7 +291,7 @@ fn lim(n: u64) -> usize {
 /// they fit.
 fn fit_spaces(mut v: Vec<Space>) -> Vec<Space> {
     v.truncate(MAX_NESTED_ITEMS);
-    let links: Vec<_> = v
+    let mut links: Vec<_> = v
         .iter_mut()
         .map(|s| {
             (
@@ -300,8 +300,18 @@ fn fit_spaces(mut v: Vec<Space>) -> Vec<Space> {
             )
         })
         .collect();
+    let mut bytes = 64;
+    let keep = v
+        .iter()
+        .take_while(|s| {
+            bytes += encoded_size(*s);
+            bytes <= MAX_FRAME_BYTES
+        })
+        .count();
+    v.truncate(keep);
+    links.truncate(keep);
+    bytes = encoded_size(&v) + 64;
     let mut left = MAX_NESTED_ITEMS - v.len();
-    let mut bytes = encoded_size(&v) + 64;
     for (s, (parents, children)) in v.iter_mut().zip(links) {
         for (into, from) in [(&mut s.parents, parents), (&mut s.children, children)] {
             for id in from {
@@ -1105,6 +1115,26 @@ mod tests {
         let v = fit_spaces(spaces);
         assert_eq!(v.len(), 20);
         assert!(v[0].children.len() == 1000 && v[19].children.len() < 1000);
+        let frame = Frame::Response {
+            id: u64::MAX,
+            response: Response::Spaces(v),
+        };
+        assert!(encode_checked(&frame).is_ok());
+    }
+
+    #[test]
+    fn spaces_too_large_for_one_frame_by_themselves_are_cut() {
+        let spaces: Vec<Space> = (0..20)
+            .map(|i| Space {
+                id: ConversationId(format!("!s{i}")),
+                name: "n".repeat(300 * 1024),
+                parents: Vec::new(),
+                children: vec![ConversationId("!c".into())],
+                invited: false,
+            })
+            .collect();
+        let v = fit_spaces(spaces);
+        assert!(!v.is_empty() && v.len() < 20);
         let frame = Frame::Response {
             id: u64::MAX,
             response: Response::Spaces(v),
