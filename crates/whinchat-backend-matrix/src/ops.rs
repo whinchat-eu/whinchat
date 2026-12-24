@@ -1204,10 +1204,8 @@ impl Inner {
     /// `Verified` when all, `Unverified` when none, else `Partial`.
     async fn members_verification(&self, client: &Client, room: &Room) -> Verification {
         let me = client.user_id().map(ToOwned::to_owned);
-        // Invited people count too: the room key goes to them unless the history is for
-        // joined members only.
         let members = room
-            .members_no_sync(RoomMemberships::ACTIVE)
+            .members_no_sync(key_recipients(&room.history_visibility_or_default()))
             .await
             .unwrap_or_default();
         let (mut verified, mut total) = (0usize, 0usize);
@@ -1246,6 +1244,19 @@ async fn member_verified(client: &Client, user: &matrix_sdk::ruma::UserId) -> bo
             .filter(|d| !d.is_deleted())
             .map(|d| d.is_cross_signed_by_owner()),
     )
+}
+
+/// Who gets the room key: invited people too, unless the history is for
+/// joined members only.
+fn key_recipients(
+    history: &matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility,
+) -> RoomMemberships {
+    use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+    if *history == HistoryVisibility::Joined {
+        RoomMemberships::JOIN
+    } else {
+        RoomMemberships::ACTIVE
+    }
 }
 
 fn all_signed(identity_verified: bool, mut devices_signed: impl Iterator<Item = bool>) -> bool {
@@ -1560,6 +1571,24 @@ mod tests {
         );
         assert_eq!(shown_member_name(Some("\u{202e}"), id, false), "mallory");
         assert_eq!(shown_member_name(None, id, false), "mallory");
+    }
+
+    /// Invited people get the room key, and so count, unless the history is for joined
+    /// members only.
+    #[test]
+    fn invited_people_count_when_they_get_the_room_key() {
+        use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+        assert_eq!(
+            key_recipients(&HistoryVisibility::Joined),
+            RoomMemberships::JOIN
+        );
+        for h in [
+            HistoryVisibility::Shared,
+            HistoryVisibility::Invited,
+            HistoryVisibility::WorldReadable,
+        ] {
+            assert_eq!(key_recipients(&h), RoomMemberships::ACTIVE, "{h:?}");
+        }
     }
 
     /// A verified person with a device their keys did not sign is not verified.
