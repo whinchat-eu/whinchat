@@ -163,6 +163,17 @@ impl Inner {
     // ---- the account is gone, the person answered ----
 
     pub(super) fn quick_forget_account(self: &Arc<Self>, account: &str) {
+        // Its reminders on the screen go too: afterwards no panic lock could find them.
+        let ids: Vec<String> = self.quick.store.read(|d| {
+            d.later
+                .iter()
+                .filter(|l| l.account == account)
+                .map(|l| format!("later:{}", l.key()))
+                .collect()
+        });
+        for id in &ids {
+            self.notify_withdraw(id);
+        }
         if self.quick.store.edit(|d| {
             let changed = d.remove_account(account);
             (changed, changed)

@@ -263,6 +263,21 @@ async fn the_panic_lock_withdraws_a_reminder_on_the_screen_that_was_snoozed_sinc
 }
 
 #[tokio::test]
+async fn removing_the_account_withdraws_its_reminder_on_the_screen() {
+    let r = rig("quick-withdraw-removed").await;
+    r.h.send(later("c2", "1h"));
+    until_ok("listed", || later_list(&r).len() == 1).await;
+    r.clock.advance(HOUR + 1_000);
+    r.h.core.quick_tick();
+    until_ok("announced", || !r.sink.sent().is_empty()).await;
+    r.h.send(Command::SignOut(ACCT.into()));
+    until_ok("mark gone", || later_list(&r).is_empty()).await;
+    // Nothing is left that a panic lock could still find.
+    let gone = r.sink.withdrawn();
+    assert!(gone.iter().any(|id| id == "later:corp:p1|c2"), "{gone:?}");
+}
+
+#[tokio::test]
 async fn a_conversation_that_is_open_is_not_announced() {
     let r = rig("quick-open").await;
     r.h.send(later("c1", "1h"));
