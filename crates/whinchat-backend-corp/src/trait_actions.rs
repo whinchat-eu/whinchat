@@ -83,6 +83,7 @@ pub(crate) fn emoji_of_key(key: &str) -> String {
             (!h.is_empty() && h.len() <= 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .then(|| u32::from_str_radix(h, 16).ok().and_then(char::from_u32))
                 .flatten()
+                .filter(|c| !crate::text::hides_or_reorders(*c))
         })
         .collect();
     match decoded {

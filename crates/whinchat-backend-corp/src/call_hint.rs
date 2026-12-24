@@ -40,10 +40,7 @@ fn xml_text(content: &str, tag: &str) -> Option<String> {
 /// none that reorder or hide text, at most [`MAX_NAME_CHARS`].
 pub(crate) fn clean_name(name: &str) -> String {
     name.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-        })
+        .filter(|c| !crate::text::hides_or_reorders(*c))
         .take(MAX_NAME_CHARS)
         .collect::<String>()
         .trim()

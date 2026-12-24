@@ -1064,7 +1064,17 @@ fn reaction_keys_and_emoji_map_both_ways() {
         emoji_of_key("1f468-200d-1f4bb_technologist"),
         "\u{1F468}\u{200D}\u{1F4BB}"
     );
-    for unknown in ["", "custom_x", "zzzz_a", "110000_x", "starMSER"] {
+    // Control, reordering and hidden characters aren't shown.
+    for unknown in [
+        "",
+        "custom_x",
+        "zzzz_a",
+        "110000_x",
+        "starMSER",
+        "202e-1f44d_x",
+        "0_x",
+        "feff_x",
+    ] {
         assert_eq!(emoji_of_key(unknown), "\u{1F642}", "{unknown}");
     }
     assert_eq!(key_of_emoji(" \u{1F44D} "), Some("like"));
