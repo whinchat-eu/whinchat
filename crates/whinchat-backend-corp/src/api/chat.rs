@@ -710,10 +710,9 @@ fn conversation_name(conv: &Conversation) -> String {
             .as_deref()
             .and_then(|f| f.rsplit('/').next())
             .is_some_and(|f| f.starts_with("28:"));
-        if one_on_one(conv) && !bot {
-            return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
+        if bot || !one_on_one(conv) {
+            return crate::call_hint::clean_name(name);
         }
-        return crate::call_hint::clean_name(name);
     }
     if one_on_one(conv) {
         return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
