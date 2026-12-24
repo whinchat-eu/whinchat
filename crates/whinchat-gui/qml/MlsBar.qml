@@ -12,7 +12,7 @@ Rectangle {
     property string accountId
     property string convId
     readonly property string convKey: accountId + "|" + convId
-    readonly property var view: parseView(Mls.viewJson)
+    readonly property var view: Util.parseObject(Mls.viewJson) || ({})
     readonly property var conv: view.convs && view.convs[convKey] ? view.convs[convKey] : ({ phase: "idle", eligible: false })
     readonly property string phase: conv.phase || "idle"
     readonly property bool broken: ["out-of-step", "restored", "peer-restarted", "ended-by-peer"].indexOf(phase) >= 0
@@ -25,9 +25,6 @@ Rectangle {
     readonly property bool warn: broken || blocked || off || conv.keyChanged === true || view.status === "unreadable"
     readonly property bool shown: (Mls.enabled || off) && conv.eligible === true && convId !== ""
 
-    function parseView(text) {
-        try { return JSON.parse(text || "{}") } catch (e) { return {} }
-    }
     function act(name) { Mls.act(root.accountId, root.convId, name) }
 
     visible: shown
@@ -202,7 +199,7 @@ Rectangle {
         id: verifyDialog
         objectName: "mlsVerifyDialog"
         property string result: ""
-        readonly property var qr: root.parseView(visible ? Mls.qrJson(root.convKey) : "")
+        readonly property var qr: Util.parseObject(visible ? Mls.qrJson(root.convKey) : "") || ({})
         title: App.tr("mls-verify-title", App.revision)
         preferredWidth: Theme.px(520)
         onAboutToShow: {
