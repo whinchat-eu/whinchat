@@ -1264,6 +1264,28 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   from sleep, and embedded apps are no longer told a token lasts longer than it does.
 - Work accounts: a call started or ended in a channel post shows its hint in the channel.
 - Work accounts: a crafted reaction can no longer show control or text-reordering characters.
+- A rules.json written by a newer version no longer gets moved aside by an older one; a second
+  rules file that does not read no longer replaces the first kept copy (`.rejected-2`, …).
+- A conversation id from a server too long for the rules file no longer makes rules.json
+  unreadable at the next start.
+- A thread answer is no longer lost without a word when its conversation is no longer shown: the
+  thread panel hides until the conversation is shown again.
+- "@ me" seen marks follow the newest mention instead of the clock, and a long list of marks no
+  longer makes the whole file unreadable.
+- Scheduling a message into a conversation with an overlong id is refused instead of the message
+  vanishing at the next start.
+- An account abbreviation such as "ßß" is checked after upper-casing, so what is saved survives
+  a restart.
+- Notifications are no longer held back for as long as the wall clock was set back.
+- A run of large messages no longer makes the message cache fail to write, compact or rotate its
+  key.
+- Undoing a settings import works after a restart also when the settings are large.
+- An unreadable privacy.json or netconf.json (app lock, proxy, added authorities) is moved aside
+  and reported instead of being replaced by defaults.
+- Corporate: an outbox that cannot be read is kept aside instead of being overwritten, and a
+  second bad outbox no longer replaces the first copy.
+- The documented way back to an older folder layout no longer leaves the new layout in place,
+  which made later starts of the new version stop the move every time.
 
 ### Security
 
