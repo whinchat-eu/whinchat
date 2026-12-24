@@ -1201,6 +1201,20 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   so a late timeout no longer posts the message twice.
 - Mattermost: names of people, channels and teams no longer carry control characters, line
   breaks or direction overrides.
+- Matrix: a plain message, edit or poll in an encrypted room, and an encrypted message the
+  server moved to another sender, are now marked "[Not encrypted]" instead of passing as
+  end-to-end encrypted messages of their sender; plain reactions and votes there are ignored.
+- Matrix: a room member counts as verified only when every device of theirs is signed by their
+  verified keys, and invited people count for the room's lock when the room's history is visible
+  to them.
+- Matrix: a message whose key arrives later (or comes from the key backup) replaces its "could
+  not be decrypted" placeholder without a restart.
+- Matrix: member names lose control, bidirectional and zero-width characters, and a name two
+  members share shows the Matrix id; mentions of such a name are still found.
+- Matrix: finished verification requests are forgotten, and at most 16 incoming requests of
+  other people are followed at once.
+- Matrix: signing in again while the keyring is unavailable no longer deletes the encrypted
+  store of the session kept in the keyring.
 
 ### Security
 
