@@ -121,6 +121,14 @@ pub fn find_mentions(
         if let Some(n) = names.get(*id).filter(|n| !n.is_empty()) {
             candidates.push(format!("@{n}"));
             candidates.push(n.clone());
+            // A name two members share is shown with the id; the text has the bare name.
+            if let Some(bare) = n
+                .strip_suffix(&format!(" ({id})"))
+                .filter(|b| !b.is_empty())
+            {
+                candidates.push(format!("@{bare}"));
+                candidates.push(bare.to_string());
+            }
         }
         for c in candidates {
             if let Some(byte) = body.find(&c) {

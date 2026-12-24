@@ -839,3 +839,12 @@ fn a_plain_event_in_an_encrypted_room_is_marked() {
         "content": {}, "unsigned": {"redacted_because": {}}});
     assert_eq!(message(decode(&gone, &c)).text, "");
 }
+
+/// A name shown with the id (two members share it) still finds the bare name in the text.
+#[test]
+fn a_shared_name_shown_with_the_id_is_found_bare_in_the_text() {
+    let n: HashMap<String, String> = [(BOB.to_string(), format!("Robert ({BOB})"))].into();
+    let ms = find_mentions("thanks Robert!", &[BOB], &n);
+    assert_eq!(ms.len(), 1);
+    assert_eq!((ms[0].start, ms[0].len), (7, 6));
+}
