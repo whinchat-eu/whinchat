@@ -836,7 +836,7 @@ async fn delete_all_local_data_removes_items_files_and_the_key() {
 
 #[tokio::test]
 async fn the_key_rotation_reseals_the_items_and_their_files() {
-    let r = rig("sched-rotate").await;
+    let r = rig("sched-hub-rotate").await;
     let file = write(&r.h.dir, "a.bin", 5_000);
     let id = r
         .add_cmd(add_with("t", "rotate me", T0 + HOUR, vec![file]))
