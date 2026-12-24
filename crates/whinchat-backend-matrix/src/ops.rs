@@ -97,6 +97,37 @@ fn vouches(state: &VerificationState) -> bool {
     )
 }
 
+/// The event as JSON for the decoder. In an encrypted room a bundled
+/// replacement (`unsigned` / `m.relations` / `m.replace`) the SDK did not
+/// decrypt from a device of its sender is dropped: the server could have put
+/// any text there. The edit itself also comes as an event of its own.
+pub fn event_json(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room_encrypted: bool,
+) -> Option<Value> {
+    use matrix_sdk::deserialized_responses::UnsignedEventLocation;
+    let mut v = json_of(ev)?;
+    let replace_sealed = ev
+        .kind
+        .unsigned_encryption_map()
+        .and_then(|m| m.get(&UnsignedEventLocation::RelationsReplace))
+        .and_then(|r| r.encryption_info())
+        .is_some_and(|i| vouches(&i.verification_state));
+    drop_unsealed_replace(&mut v, room_encrypted, replace_sealed);
+    Some(v)
+}
+
+fn drop_unsealed_replace(v: &mut Value, room_encrypted: bool, replace_sealed: bool) {
+    if room_encrypted
+        && !replace_sealed
+        && let Some(relations) = v
+            .pointer_mut("/unsigned/m.relations")
+            .and_then(Value::as_object_mut)
+    {
+        relations.remove("m.replace");
+    }
+}
+
 /// How an event that came in plain into an encrypted room is shown: any member can send
 /// one, or the server under any sender, so the room's lock does not vouch for it. A message
 /// or poll is marked as not encrypted (`Some(true)`); a reaction, vote or poll end cannot
@@ -132,8 +163,9 @@ pub fn trusted_json_of(
     ev: &matrix_sdk::deserialized_responses::TimelineEvent,
     room: &Room,
 ) -> Option<(Value, bool)> {
-    let v = json_of(ev)?;
-    let plain = plain_state(&v, sealed(ev), room.encryption_state().is_encrypted())?;
+    let room_encrypted = room.encryption_state().is_encrypted();
+    let v = event_json(ev, room_encrypted)?;
+    let plain = plain_state(&v, sealed(ev), room_encrypted)?;
     Some((v, plain))
 }
 
@@ -143,12 +175,13 @@ fn page_json(
     chunk: &[matrix_sdk::deserialized_responses::TimelineEvent],
     room: &Room,
 ) -> Vec<(Value, bool)> {
+    let room_encrypted = room.encryption_state().is_encrypted();
     let events = chunk
         .iter()
         .rev()
-        .filter_map(|ev| Some((json_of(ev)?, sealed(ev))))
+        .filter_map(|ev| Some((event_json(ev, room_encrypted)?, sealed(ev))))
         .collect();
-    shown_events(events, room.encryption_state().is_encrypted())
+    shown_events(events, room_encrypted)
         .into_iter()
         .map(|(v, _, plain)| (v, plain))
         .collect()
@@ -1554,6 +1587,30 @@ mod tests {
             }),
             "hi"
         );
+    }
+
+    /// In an encrypted room a bundled replacement the SDK did not decrypt is dropped (the
+    /// server could have invented it); a decrypted one, and any in a plain room, stays.
+    #[test]
+    fn a_bundled_edit_in_an_encrypted_room_needs_the_sdk_decryption() {
+        let ev = || {
+            json!({"type": "m.room.message", "event_id": "$m", "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"},
+            "unsigned": {"m.relations": {"m.replace": {"type": "m.room.message",
+                "sender": "@a:x.invalid", "content": {"m.new_content": {"body": "forged"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$m"}}},
+                "m.thread": {"count": 1}}}})
+        };
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_none());
+        assert!(v.pointer("/unsigned/m.relations/m.thread").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, true);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, false, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
     }
 
     /// A member's name loses what changes the layout, and a name another member has too
