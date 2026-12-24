@@ -719,6 +719,24 @@ fn long_texts_and_many_instances_of_one_resource_are_bounded() {
 }
 
 #[test]
+fn a_long_uid_is_not_copied_whole_into_every_instance() {
+    let uid = "u".repeat(100_000);
+    let t = wrap(&format!(
+        "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261216T090000Z\r\nDTEND:20261216T091000Z\r\nRRULE:FREQ=DAILY;COUNT=50\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nRECURRENCE-ID:20261218T090000Z\r\nDTSTART:20261218T140000Z\r\nDTEND:20261218T150000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\n"
+    ));
+    let v = all(&t, WIDE);
+    assert_eq!(v.len(), 50);
+    assert!(v.iter().all(|i| i.uid.chars().count() <= MAX_TITLE));
+    // The override still finds its series.
+    assert_eq!(
+        v.iter()
+            .filter(|i| i.event.title.as_deref() == Some("Moved"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn many_excluded_dates_are_cheap() {
     let t = wrap(&format!(
         "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261216T090000Z\r\nDTEND:20261216T090001Z\r\n{}{}END:VEVENT\r\n",

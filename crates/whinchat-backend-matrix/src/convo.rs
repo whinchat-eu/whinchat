@@ -178,7 +178,11 @@ impl Inner {
         };
         let mut out = Vec::new();
         for id in ids.into_iter().take(MAX_PINS) {
-            let known = lock(&self.timeline).get(&id).cloned();
+            // Only a message of this room: the timeline is shared by all rooms.
+            let known = lock(&self.timeline)
+                .get(&id)
+                .filter(|m| m.conversation.0 == ctx.room)
+                .cloned();
             let message = if known.is_some() {
                 known
             } else {

@@ -564,7 +564,7 @@ impl Inner {
             lock(&self.timeline).apply(ev, &ctx);
         }
         let skip = ids.len().saturating_sub(limit);
-        let out = lock(&self.timeline).messages(&ids[skip..]);
+        let out = lock(&self.timeline).messages(&ids[skip..], ctx.room);
         self.record("messages", DataCategory::Messages, 0, 0);
         Ok(out)
     }

@@ -343,6 +343,29 @@ async fn a_resource_with_a_long_name_is_read() {
 }
 
 #[tokio::test]
+async fn an_unusable_etag_is_not_copied_into_every_instance() {
+    let mock = Mock::http();
+    script_discovery(&mock);
+    let data = ics(
+        "series",
+        "DTSTART:20261216T090000Z\r\nDTEND:20261216T100000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:S\r\n",
+    );
+    let etag = "e".repeat(100_000);
+    mock.on(
+        "REPORT",
+        PERSONAL,
+        vec![xml(&report_entry("personal/series.ics", &etag, &data))],
+    );
+    mock.on("REPORT", &format!("{HOME}work/"), vec![xml("")]);
+    mock.on("REPORT", &format!("{HOME}holidays/"), vec![xml("")]);
+    let (b, me, _) = signed_in(&mock);
+    let events = b.list_events(&me, week()).await.unwrap();
+    assert_eq!(events.len(), 5);
+    // Too long for an If-Match anyway: no tag, so a change fails closed as before.
+    assert!(events.iter().all(|e| e.etag.is_none()));
+}
+
+#[tokio::test]
 async fn one_failing_calendar_fails_the_whole_call() {
     let mock = Mock::http();
     script_discovery(&mock);

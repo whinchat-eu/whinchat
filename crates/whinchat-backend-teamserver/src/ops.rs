@@ -187,7 +187,7 @@ impl Inner {
             st.cache.channels = infos;
             st.cache.teams = teams
                 .iter()
-                .map(|t| (t.id.clone(), t.display_name.clone()))
+                .map(|t| (t.id.clone(), api::clean(&t.display_name)))
                 .collect();
         }
         out.sort_by(|a, b| {
@@ -681,7 +681,7 @@ impl Inner {
                 out.push(Person {
                     id: AccountId(u.id.clone()),
                     display_name: u.display(),
-                    detail: Some(format!("@{}", u.username)),
+                    detail: Some(format!("@{}", api::clean(&u.username))),
                 });
             }
         }
@@ -741,12 +741,12 @@ impl Inner {
             .map(|c| SpaceRoom {
                 joined: st.cache.channels.contains_key(&c.id),
                 id: ConversationId(c.id),
-                name: if c.display_name.is_empty() {
-                    c.name
+                name: api::clean(if c.display_name.is_empty() {
+                    &c.name
                 } else {
-                    c.display_name
-                },
-                topic: (!c.purpose.is_empty()).then_some(c.purpose),
+                    &c.display_name
+                }),
+                topic: Some(api::clean(&c.purpose)).filter(|t| !t.is_empty()),
                 kind: SpaceChildKind::Room,
                 joined_members: 0,
                 suggested: false,

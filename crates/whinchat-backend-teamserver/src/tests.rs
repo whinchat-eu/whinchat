@@ -1165,6 +1165,45 @@ async fn teams_are_spaces_and_a_public_channel_can_be_joined() {
 }
 
 #[tokio::test]
+async fn team_and_space_room_names_lose_hidden_characters() {
+    let m = Mock::http().await;
+    // Registered first, so these answers win over the ones of `script`.
+    m.on(
+        "GET",
+        "/users/me/teams",
+        vec![resp(
+            200,
+            &format!(
+                r#"[{{"id":"{}","display_name":"De\u202emo Team","name":"demo","delete_at":0}}]"#,
+                team()
+            ),
+        )],
+    );
+    m.on(
+        "GET",
+        &format!("/teams/{}/channels", team()),
+        vec![resp(
+            200,
+            &format!(
+                r#"[{{"id":"{}","team_id":"{}","type":"O","display_name":"Off\u202eTopic","name":"off-topic","purpose":"chat\nhere"}}]"#,
+                id("off"),
+                team()
+            ),
+        )],
+    );
+    script(&m);
+    let b = signed_in(&m);
+    let spaces = b.list_spaces(&account()).await.unwrap();
+    assert_eq!(spaces[0].name, "Demo Team");
+    let rooms = b
+        .space_hierarchy(&account(), &ConversationId(team()), 10)
+        .await
+        .unwrap();
+    assert_eq!(rooms[0].name, "OffTopic");
+    assert_eq!(rooms[0].topic.as_deref(), Some("chathere"));
+}
+
+#[tokio::test]
 async fn the_factory_reads_the_server_from_the_options_and_removes_a_profile() {
     let dir = TmpDir::new();
     let factory = TeamserverFactory {

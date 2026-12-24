@@ -510,7 +510,7 @@ fn history_in_one_batch_is_aggregated_in_order() {
         t.apply(ev, &c);
     }
     let ids = vec!["$1".to_string(), "$2".to_string(), "$unknown".to_string()];
-    let ms = t.messages(&ids);
+    let ms = t.messages(&ids, ROOM);
     assert_eq!(ms.len(), 2);
     assert_eq!((ms[0].text.as_str(), ms[0].edited), ("one!", true));
     assert!(ms[1].deleted);
@@ -1043,4 +1043,32 @@ fn a_shared_name_shown_with_the_id_is_found_bare_in_the_text() {
     let ms = find_mentions("thanks Robert!", &[BOB], &n);
     assert_eq!(ms.len(), 1);
     assert_eq!((ms[0].start, ms[0].len), (7, 6));
+}
+
+#[test]
+fn a_message_of_another_room_never_answers_for_this_one() {
+    let n = names();
+    let other = Ctx {
+        own: ME,
+        room: "!other:example.invalid",
+        names: &n,
+        plain: false,
+    };
+    let encrypted = Ctx {
+        own: ME,
+        room: ROOM,
+        names: &n,
+        plain: true,
+    };
+    let mut t = Timeline::new();
+    // A plain message of an unencrypted room, then the same event id in the history of an
+    // encrypted room: the stored message of the other room must not stand in for it.
+    t.apply(&msg("$e", BOB, "forged", 1), &other);
+    t.apply(&msg("$e", BOB, "forged", 1), &encrypted);
+    assert!(t.messages(&["$e".to_string()], ROOM).is_empty());
+    assert_eq!(
+        t.messages(&["$e".to_string()], "!other:example.invalid")
+            .len(),
+        1
+    );
 }

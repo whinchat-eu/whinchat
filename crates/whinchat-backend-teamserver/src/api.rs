@@ -419,7 +419,7 @@ fn hidden(c: char) -> bool {
 }
 
 /// A name from the server (a person's, a channel's, a team's), as text: without hidden characters.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     s.chars()
         .filter(|c| !hidden(*c))
         .collect::<String>()

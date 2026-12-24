@@ -522,10 +522,15 @@ impl Timeline {
         self.entries.get(id).map(|e| &e.msg)
     }
 
-    /// The messages of `ids` in that order (unknown ids are skipped).
+    /// The messages of `ids` in `room`, in that order (unknown ids are skipped). The timeline
+    /// is shared by all rooms: a message stored for another room under the same id is skipped
+    /// too, or a server could show it, unmarked, in an encrypted room.
     #[must_use]
-    pub fn messages(&self, ids: &[String]) -> Vec<Message> {
-        ids.iter().filter_map(|i| self.get(i).cloned()).collect()
+    pub fn messages(&self, ids: &[String], room: &str) -> Vec<Message> {
+        ids.iter()
+            .filter(|i| self.in_room(i, room))
+            .filter_map(|i| self.get(i).cloned())
+            .collect()
     }
 
     fn insert(&mut self, id: String, e: Entry) {
