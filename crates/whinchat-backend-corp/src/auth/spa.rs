@@ -30,6 +30,7 @@
 //! asks Microsoft's realm discovery, [`is_personal_address`]). Either way
 //! The app continues with the personal sign-in for that address.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -250,7 +251,10 @@ pub async fn is_personal_address(http: &reqwest::Client, address: &str) -> Resul
         "Microsoft's realm discovery answered {}",
         resp.status()
     );
-    let realm: serde_json::Value = resp.json().await.context("Unexpected realm answer")?;
+    let realm: serde_json::Value = resp
+        .json_capped()
+        .await
+        .context("Unexpected realm answer")?;
     Ok(realm_is_personal(&realm))
 }
 

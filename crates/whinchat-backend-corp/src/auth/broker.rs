@@ -272,6 +272,22 @@ struct Cached {
     access_token: String,
     id_token: String,
     until: Instant,
+    /// The expiry by the wall clock too: an `Instant` stops while the
+    /// machine sleeps, the service's clock doesn't.
+    wall: super::StoredToken,
+}
+
+/// The kept tokens for `key` with the seconds they have left, while more
+/// than [`RENEW_BEFORE`] is left by both clocks.
+fn kept(key: &str) -> Option<(String, String, u64)> {
+    let c = CACHE.lock().ok()?;
+    let e = c.as_ref()?.get(key)?;
+    let left = e.until.checked_duration_since(Instant::now())?;
+    // (what's left is the lesser of both clocks': after a suspend the
+    // monotonic one has more left than the service counts)
+    let secs = left.as_secs().min(e.wall.secs_left().unwrap_or(u64::MAX));
+    (left > RENEW_BEFORE && !e.wall.is_expired())
+        .then(|| (e.access_token.clone(), e.id_token.clone(), secs))
 }
 
 static CACHE: Scoped<Mutex<Option<HashMap<String, Cached>>>> = Scoped::new(|| Mutex::new(None));
@@ -368,15 +384,7 @@ pub async fn execute(request: &str, origin: &str, trusted: bool, may_mint: bool)
                 return contract_error(&request_id, "The origin is not trusted.");
             }
             let key = cache_key(&client_id, origin, &scope, claims.as_deref());
-            let cached = (!force_refresh)
-                .then(|| {
-                    let c = CACHE.lock().ok()?;
-                    let e = c.as_ref()?.get(&key)?;
-                    let left = e.until.checked_duration_since(Instant::now())?;
-                    (left > RENEW_BEFORE)
-                        .then(|| (e.access_token.clone(), e.id_token.clone(), left.as_secs()))
-                })
-                .flatten();
+            let cached = (!force_refresh).then(|| kept(&key)).flatten();
             let generation = CLEARED.load(std::sync::atomic::Ordering::SeqCst);
             let (access, id, left) = match cached {
                 Some(t) => t,
@@ -411,6 +419,7 @@ pub async fn execute(request: &str, origin: &str, trusted: bool, may_mint: bool)
                                     access_token: t.access_token.clone(),
                                     id_token: id.clone(),
                                     until: super::tokens::deadline(Instant::now(), left),
+                                    wall: super::StoredToken::new(String::new(), Some(left)),
                                 },
                             );
                         }
@@ -636,6 +645,7 @@ mod tests {
             access_token: "a".into(),
             id_token: "i".into(),
             until: Instant::now() + Duration::from_secs(secs),
+            wall: super::super::StoredToken::new(String::new(), Some(secs)),
         };
         let mut map = HashMap::new();
         for i in 0..MAX_CACHED + 10 {
@@ -645,6 +655,40 @@ mod tests {
         // The ones that expire first went.
         assert!(!map.contains_key("k0"));
         assert!(map.contains_key(&format!("k{}", MAX_CACHED + 9)));
+    }
+
+    /// After a suspend the monotonic clock is behind: a token it still
+    /// counts as fresh, but the wall clock past its expiry, isn't handed out.
+    #[test]
+    fn a_token_expired_by_the_wall_clock_is_not_reused() {
+        let put = |key: &str, expires_at| {
+            let mut c = CACHE.lock().unwrap();
+            c.get_or_insert_with(HashMap::new).insert(
+                key.to_string(),
+                Cached {
+                    access_token: "a".into(),
+                    id_token: "i".into(),
+                    until: Instant::now() + Duration::from_secs(3600),
+                    wall: super::super::StoredToken {
+                        token: String::new(),
+                        expires_at: Some(expires_at),
+                    },
+                },
+            );
+        };
+        put("wall-expired", 0);
+        assert!(kept("wall-expired").is_none());
+        let later = super::super::StoredToken::new(String::new(), Some(3600))
+            .expires_at
+            .unwrap();
+        put("wall-fresh", later);
+        assert!(kept("wall-fresh").is_some());
+        // What's left is the wall clock's when that is less.
+        let sooner = super::super::StoredToken::new(String::new(), Some(1000))
+            .expires_at
+            .unwrap();
+        put("wall-sooner", sooner);
+        assert!(kept("wall-sooner").is_some_and(|(_, _, left)| left <= 1000));
     }
 
     #[test]

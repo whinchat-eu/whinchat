@@ -36,9 +36,11 @@ fn xml_text(content: &str, tag: &str) -> Option<String> {
         .map(|t| t.trim().to_string())
 }
 
-fn clean_name(name: &str) -> String {
+/// A name as someone's client sent it, safe to show: no control characters,
+/// none that reorder or hide text, at most [`MAX_NAME_CHARS`].
+pub(crate) fn clean_name(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !crate::text::hides_or_reorders(*c))
         .take(MAX_NAME_CHARS)
         .collect::<String>()
         .trim()
@@ -152,6 +154,14 @@ mod tests {
         assert_eq!(n[0].peer, "Ann");
         assert_eq!(n[0].conversation.0, "19:chat@thread.v2");
         assert_eq!(n[0].kind, CallKind::Audio);
+    }
+
+    #[test]
+    fn a_call_in_a_channel_post_is_a_hint_for_the_channel() {
+        let started = "<partlist alt=\"\"></partlist><callEventType>callStarted</callEventType>";
+        let link = json!({"conversationLink": "https://x/v1/users/ME/conversations/19:c@thread.tacv2;messageid=1"});
+        let n = notices(&push(started, "8:orgid:ann", link), Some(ME));
+        assert_eq!(n[0].conversation.0, "19:c@thread.tacv2");
     }
 
     #[test]

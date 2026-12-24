@@ -32,6 +32,7 @@
 //!   `unpair` and forgets it.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
@@ -511,7 +512,7 @@ pub async fn discover(
         .await
         .context("Better Together discover")?;
     let status = r.status();
-    let text = r.text().await.unwrap_or_default();
+    let text = r.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         bail!("Better Together discover returned {status}");
     }
@@ -544,7 +545,7 @@ pub async fn send(
         .await
         .with_context(|| format!("Better Together {}", msg.command))?;
     let status = r.status().as_u16();
-    let body = r.text().await.unwrap_or_default();
+    let body = r.text_capped().await.unwrap_or_default();
     Ok((status, body))
 }
 

@@ -327,10 +327,16 @@ pub(crate) fn is_me(mri: &str, me: Option<&str>) -> bool {
     !mri.is_empty() && me.is_some_and(|m| m.eq_ignore_ascii_case(mri))
 }
 
+/// Who sent something. `name` (a message's `imdisplayname`) is what the
+/// sender's client put there, so a person's name from the directory wins;
+/// bots keep theirs (one bot speaks as several apps).
 pub(crate) fn sender_of(name: &str, mri: &str) -> Sender {
+    let known = (!mri.is_empty() && !mri.starts_with("28:"))
+        .then(|| chat::known_person_name(mri).or_else(|| crate::api::messages::cached_name(mri)))
+        .flatten();
     Sender {
         id: (!mri.is_empty()).then(|| AccountId(mri.to_string())),
-        name: name.to_string(),
+        name: crate::call_hint::clean_name(known.as_deref().unwrap_or(name)),
     }
 }
 
@@ -481,7 +487,8 @@ pub(crate) fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool
                     sender: sender_of(&p.sender_name, &p.sender_mri),
                     text: p.text,
                     sent_at_ms: iso_to_ms(&p.time),
-                    attachments: Vec::new(),
+                    attachments: p.files.iter().map(|f| sanitize_filename(&f.name)).collect(),
+                    attachment_info: crate::attachments::infos(&p.files),
                     reply_to: p.quote.as_ref().map(crate::trait_actions::reply_of),
                     mentions,
                     mentions_me: p.mentions.iter().any(|x| is_me(x, me)),
@@ -1373,7 +1380,12 @@ fn event_stream(
                 tokio::select! {
                     r = rx.recv() => match r {
                         Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
-                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        // Events were lost (this reader fell behind): as after
+                        // a dropped connection, the interface reads again.
+                        Err(broadcast::error::RecvError::Lagged(_)) => queue.extend([
+                            Event::Connection(ConnectionState::Reconnecting),
+                            Event::Connection(ConnectionState::Connected),
+                        ]),
                         Err(broadcast::error::RecvError::Closed) => return None,
                     },
                     r = unread.recv() => match r {
@@ -1529,6 +1541,34 @@ mod tests {
                 presence: Presence::Busy
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn lost_live_events_make_the_interface_read_again() {
+        use futures::StreamExt;
+        let b = CorpBackend::new();
+        let (tx, rx) = broadcast::channel(2);
+        let (_unread_tx, unread) = broadcast::channel(1);
+        let mut s = event_stream(rx, unread, b.stop_sender().subscribe(), None, false);
+        let message = r#"{"eventMessages":[{"resourceType":"NewMessage","resource":{"id":"1",
+            "messagetype":"Text","content":"hi","from":"https://x/contacts/8:orgid:a",
+            "conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}]}"#;
+        for _ in 0..3 {
+            tx.send(event_hub::Event {
+                kind: EventKind::Chat,
+                json: message.to_string(),
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            s.next().await,
+            Some(Event::Connection(ConnectionState::Reconnecting))
+        );
+        assert_eq!(
+            s.next().await,
+            Some(Event::Connection(ConnectionState::Connected))
+        );
+        assert!(matches!(s.next().await, Some(Event::Message(_))));
     }
 
     #[tokio::test]

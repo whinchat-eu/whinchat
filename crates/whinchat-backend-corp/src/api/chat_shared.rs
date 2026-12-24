@@ -15,6 +15,7 @@
 //! Media (`MediaData`: an AMS picture), with who shared it, when, and the
 //! message it came in. The next page passes `Bookmark`.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -190,7 +191,7 @@ pub async fn list(client: &TeamsClient, chat: &str, bookmark: &str) -> Result<Pa
         .await
         .context("Shared items")?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     anyhow::ensure!(status.is_success(), "Shared items failed ({status})");
     Ok(page(
         &serde_json::from_str(&text).context("Shared items reply")?,

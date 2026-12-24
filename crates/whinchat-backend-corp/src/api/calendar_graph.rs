@@ -33,6 +33,7 @@
 //! - a token that is not a JWT (or has no `scp`): reading is tried, writing is
 //!   not offered, and a 403 from Graph is reported the same way.
 
+use crate::net::Capped as _;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use whinchat_protocol::{
@@ -293,7 +294,7 @@ pub async fn calendars(client: &TeamsClient) -> Result<Vec<Calendar>> {
         .graph_get("/me/calendars?$select=id,name,canEdit,isDefaultCalendar&$top=100")
         .await
         .map_err(|e| forbidden(e, false))?;
-    Ok(calendars_from(&resp.json::<Value>().await?))
+    Ok(calendars_from(&resp.json_capped::<Value>().await?))
 }
 
 /// The events of all calendars that touch `range`, ordered by start.
@@ -315,7 +316,7 @@ pub async fn events(client: &TeamsClient, range: TimeRange) -> Result<Vec<Calend
                 .graph_get_with(&path, &[("Prefer", "outlook.timezone=\"UTC\"")])
                 .await
                 .map_err(|e| forbidden(e, false))?;
-            let page: Value = resp.json().await?;
+            let page: Value = resp.json_capped().await?;
             for e in page
                 .get("value")
                 .and_then(Value::as_array)
@@ -465,7 +466,7 @@ pub async fn create(client: &TeamsClient, event: &CalendarEvent) -> Result<Calen
         .graph_post(&path, &body_of(event, true))
         .await
         .map_err(|e| forbidden(e, true))?;
-    let made: Value = resp.json().await?;
+    let made: Value = resp.json_capped().await?;
     let mut stored = event.clone();
     match text(&made, "/id") {
         Some(id) if !id.is_empty() => stored.id = CalendarEventId(id.to_string()),
@@ -485,7 +486,7 @@ pub async fn update(client: &TeamsClient, event: &CalendarEvent) -> Result<Calen
         .graph_change_with(&path, Some(&body_of(event, false)), &[("If-Match", etag)])
         .await
         .map_err(|e| forbidden(e, true))?;
-    let made: Value = resp.json().await.unwrap_or(Value::Null);
+    let made: Value = resp.json_capped().await.unwrap_or(Value::Null);
     let mut stored = event.clone();
     stored.etag = text(&made, "/@odata.etag").map(str::to_string);
     Ok(stored)

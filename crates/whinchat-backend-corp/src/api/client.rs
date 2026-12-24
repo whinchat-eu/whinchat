@@ -5,6 +5,7 @@
 //!
 //! Wraps `reqwest::Client` with automatic token injection and refresh.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 
 use crate::auth::TokenStore;
@@ -778,7 +779,7 @@ impl TeamsClient {
             .await
             .context("Media GET failed")?;
         let resp = check_response(resp, url).await?;
-        Ok(resp.bytes().await.context("Media body")?.to_vec())
+        resp.bytes_capped().await.context("Media body")
     }
 
     /// [`Self::ams_get`], giving up once the body passes `max` bytes
@@ -874,7 +875,7 @@ impl TeamsClient {
             .await
             .context("Media create failed")?;
         let created = check_response(created, &base).await?;
-        let v: serde_json::Value = created.json().await.context("Media create reply")?;
+        let v: serde_json::Value = created.json_capped().await.context("Media create reply")?;
         let id = v
             .get("id")
             .and_then(|i| i.as_str())
@@ -930,7 +931,7 @@ impl TeamsClient {
             .await
             .context("Media create failed")?;
         let created = check_response(created, &base).await?;
-        let v: serde_json::Value = created.json().await.context("Media create reply")?;
+        let v: serde_json::Value = created.json_capped().await.context("Media create reply")?;
         let id = v
             .get("id")
             .and_then(|i| i.as_str())
@@ -1180,7 +1181,7 @@ async fn check_response(resp: reqwest::Response, url: &str) -> Result<reqwest::R
             url = url.split('?').next().unwrap_or_default(),
             "HTTP error answer"
         );
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text_capped().await.unwrap_or_default();
         return Err(HttpError {
             status: status.as_u16(),
             url: url.to_string(),

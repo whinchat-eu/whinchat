@@ -607,6 +607,37 @@ pub async fn read_head(mut resp: reqwest::Response, max: usize) -> anyhow::Resul
     Ok(out)
 }
 
+/// The most an API answer may hold (16 MiB, as in the other backends).
+pub const MAX_BODY: usize = 16 << 20;
+
+/// A response's body read with [`read_capped`] up to [`MAX_BODY`], in place
+/// of reqwest's `json`, `text` and `bytes`, which buffer whatever a server
+/// (or a proxy in the way) sends.
+pub trait Capped {
+    /// The body parsed as JSON.
+    fn json_capped<T: serde::de::DeserializeOwned>(
+        self,
+    ) -> impl Future<Output = anyhow::Result<T>> + Send;
+    /// The body as text (invalid UTF-8 replaced).
+    fn text_capped(self) -> impl Future<Output = anyhow::Result<String>> + Send;
+    /// The body's bytes.
+    fn bytes_capped(self) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
+}
+
+impl Capped for reqwest::Response {
+    async fn json_capped<T: serde::de::DeserializeOwned>(self) -> anyhow::Result<T> {
+        Ok(serde_json::from_slice(&read_capped(self, MAX_BODY).await?)?)
+    }
+
+    async fn text_capped(self) -> anyhow::Result<String> {
+        Ok(String::from_utf8_lossy(&read_capped(self, MAX_BODY).await?).into_owned())
+    }
+
+    async fn bytes_capped(self) -> anyhow::Result<Vec<u8>> {
+        read_capped(self, MAX_BODY).await
+    }
+}
+
 /// Whether an address is on the public internet: not loopback, private,
 /// link-local, carrier-grade NAT, multicast, documentation or reserved.
 pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {

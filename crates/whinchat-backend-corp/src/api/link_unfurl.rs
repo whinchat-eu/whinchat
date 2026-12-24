@@ -29,6 +29,7 @@
 //!   `properties.links` carries the preview turned off.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -839,7 +840,7 @@ pub async fn unfurl_with(
             return Err(e.context("The app didn't answer"));
         }
     };
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let card = card_from_reply(&reply, &app, url);
     tracing::info!(

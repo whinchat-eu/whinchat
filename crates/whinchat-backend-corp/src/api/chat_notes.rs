@@ -11,6 +11,7 @@
 //! `{"type":"loop","subType":"loopThread"}`), which also posts the chat's
 //! "Notes were created in this chat." row (ThreadActivity/FileAdd).
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
@@ -129,7 +130,7 @@ async fn thread(client: &TeamsClient, thread: &str) -> Result<Value> {
     client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Thread reply")
 }
@@ -150,7 +151,7 @@ pub async fn open(client: &TeamsClient, thread_id: &str, recreate: bool) -> Resu
     let reply: Value = client
         .chat_post_text(&url, body)
         .await?
-        .json()
+        .json_capped()
         .await
         .unwrap_or(Value::Null);
     // The reply is the new file reference; otherwise read it back.

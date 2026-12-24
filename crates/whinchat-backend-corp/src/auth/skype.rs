@@ -12,6 +12,7 @@
 //! `skypeToken.skypetoken` with the account's `skypeid`, and
 //! `consumerLicenseDetails` in place of `licenseDetails`.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -152,7 +153,7 @@ async fn exchange(aad_token: &str, personal: Option<AuthzKind>) -> Result<Exchan
 
     let status = resp.status();
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text_capped().await.unwrap_or_default();
         bail!(
             "Skype token exchange failed (HTTP {}): {}",
             status.as_u16(),
@@ -161,7 +162,7 @@ async fn exchange(aad_token: &str, personal: Option<AuthzKind>) -> Result<Exchan
     }
 
     let authz: AuthzResponse = resp
-        .json()
+        .json_capped()
         .await
         .context("Failed to parse authsvc response")?;
     exchanged(authz)

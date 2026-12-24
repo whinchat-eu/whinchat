@@ -9,6 +9,15 @@
 //! does the same after a `%` followed by "é". These helpers work on bytes
 //! or check boundaries, so they never panic.
 
+/// Whether `c` is a control character or one that reorders or hides text
+/// (bidi marks and overrides, zero-width space, word joiner, BOM): what
+/// shouldn't be shown from a name or label someone else picked. The
+/// joiners emoji and scripts need (U+200C, U+200D) are not among them.
+pub fn hides_or_reorders(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 /// `s` cut to at most `max` bytes, never inside a character (for logging
 /// the start of a service's reply).
 pub fn truncate_utf8(s: &str, max: usize) -> &str {

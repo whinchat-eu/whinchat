@@ -3,6 +3,7 @@
 
 //! User profile endpoint (/me)
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -56,7 +57,10 @@ pub async fn whoami_data(client: &TeamsClient) -> Result<UserInfo> {
         });
     }
     let resp = client.graph_get("/me").await?;
-    let me: MeResponse = resp.json().await.context("Failed to parse /me response")?;
+    let me: MeResponse = resp
+        .json_capped()
+        .await
+        .context("Failed to parse /me response")?;
 
     Ok(UserInfo {
         display_name: me.display_name.unwrap_or_else(|| "User".to_string()),

@@ -4,6 +4,7 @@
 //! The part of the app-details handling that link previews need: your apps and the
 //! catalog.
 
+use crate::net::Capped as _;
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
@@ -29,7 +30,7 @@ pub async fn entitlements(client: &TeamsClient) -> Result<HashMap<String, String
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await?;
     Ok(v.pointer("/value/userEntitlements")
         .and_then(|u| u.as_object())
@@ -81,7 +82,7 @@ pub(crate) async fn catalog_pages<T: serde::de::DeserializeOwned>(
         if let Some(c) = &cont {
             rq = rq.header("x-ms-continuation", c);
         }
-        let page: Page<T> = rq.send().await?.error_for_status()?.json().await?;
+        let page: Page<T> = rq.send().await?.error_for_status()?.json_capped().await?;
         let Some(v) = page.value else {
             break;
         };

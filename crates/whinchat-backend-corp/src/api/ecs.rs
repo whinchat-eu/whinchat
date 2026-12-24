@@ -19,6 +19,7 @@
 //! from `TflNorthstar`.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use std::path::Path;
 use std::sync::RwLock;
 
@@ -342,7 +343,11 @@ pub async fn load(client: &TeamsClient, cache_dir: &Path) -> Result<()> {
     if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(());
     }
-    let v: serde_json::Value = resp.error_for_status().context("ECS")?.json().await?;
+    let v: serde_json::Value = resp
+        .error_for_status()
+        .context("ECS")?
+        .json_capped()
+        .await?;
     // (Owner-only: the cache folder 0700, the reply 0600.)
     crate::private_fs::create_private_dir(cache_dir)?;
     crate::private_fs::write_private(&file, &serde_json::to_vec(&v)?)?;
