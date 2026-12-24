@@ -327,8 +327,8 @@ fn reply_of(m: &ChatMessage) -> Option<ReplyRef> {
 }
 
 /// The name of whoever wrote `m`, as text: no control or direction characters, at most 64. A
-/// guest or a bridged sender picks the name freely, so it says what it is and cannot pass for a
-/// user of the server.
+/// guest, a bridged sender or a user of another server picks the name freely, so it says what it
+/// is and cannot pass for a user of this server.
 fn sender_name(m: &ChatMessage) -> String {
     let name = m
         .actor_display_name
@@ -344,6 +344,7 @@ fn sender_name(m: &ChatMessage) -> String {
         _ if name.is_empty() => String::new(),
         "guests" => format!("{name} (guest)"),
         "bridged" => format!("{name} (bridge)"),
+        "federated_users" => format!("{name} (federated)"),
         _ => name.to_string(),
     }
 }
@@ -600,6 +601,10 @@ mod tests {
         assert_eq!(
             from("bridged", " Demo\u{200F} Alice\n"),
             "Demo Alice (bridge)"
+        );
+        assert_eq!(
+            from("federated_users", "Demo Alice"),
+            "Demo Alice (federated)"
         );
         assert_eq!(from("users", "Demo Alice"), "Demo Alice");
         assert_eq!(from("users", &"x".repeat(100)), "x".repeat(64));
