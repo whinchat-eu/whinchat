@@ -220,7 +220,7 @@ impl Inner {
             return;
         }
         let mut ready: Vec<(data::Later, bool)> = Vec::new();
-        let mut settled: Vec<(String, String)> = Vec::new();
+        let mut settled: Vec<data::Later> = Vec::new();
         for l in pending {
             let Some(incoming) = self.read(|s| s.quick_reminder_incoming(&l.account, &l.conv))
             else {
@@ -231,9 +231,7 @@ impl Inner {
                 Ok(hidden) => ready.push((l, hidden)),
                 // Looking at it now, or the notices of this area are off: the mark stays,
                 // the announcement is not needed.
-                Err(Skip::Viewing | Skip::Disabled | Skip::Blocked) => {
-                    settled.push((l.account, l.conv));
-                }
+                Err(Skip::Viewing | Skip::Disabled | Skip::Blocked) => settled.push(l),
                 Err(_) => {}
             }
         }
@@ -280,12 +278,10 @@ impl Inner {
                 });
             }
         }
+        // A mark snoozed or set again meanwhile has a new time: it is announced at that time.
         self.quick.store.edit(|d| {
-            for (l, _) in &ready {
-                d.later_mark_notified(&l.account, &l.conv);
-            }
-            for (a, c) in &settled {
-                d.later_mark_notified(a, c);
+            for l in ready.iter().map(|(l, _)| l).chain(&settled) {
+                d.later_mark_notified(&l.account, &l.conv, l.due_ms);
             }
             ((), true)
         });

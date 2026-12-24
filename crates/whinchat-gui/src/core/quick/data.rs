@@ -290,11 +290,12 @@ impl QuickData {
         v
     }
 
-    pub fn later_mark_notified(&mut self, account: &str, conv: &str) {
+    /// Only while the mark is still due at `due_ms` (it was not moved since it was read).
+    pub fn later_mark_notified(&mut self, account: &str, conv: &str, due_ms: i64) {
         if let Some(l) = self
             .later
             .iter_mut()
-            .find(|l| l.account == account && l.conv == conv)
+            .find(|l| l.account == account && l.conv == conv && l.due_ms == due_ms)
         {
             l.notified = true;
         }
@@ -624,7 +625,10 @@ mod tests {
         let due = d.later_pending(NOW + H);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].conv, "c1");
-        d.later_mark_notified("a", "c1");
+        // A stale time (the mark moved meanwhile) marks nothing.
+        d.later_mark_notified("a", "c1", NOW);
+        assert_eq!(d.later_pending(NOW + H).len(), 1);
+        d.later_mark_notified("a", "c1", NOW + H);
         assert!(d.later_pending(NOW + 5 * H).iter().all(|l| l.conv != "c1"));
         d.later_snooze("a", "c1", NOW + 6 * H, NOW + 5 * H).unwrap();
         assert!(!d.later_get("a", "c1").unwrap().notified);

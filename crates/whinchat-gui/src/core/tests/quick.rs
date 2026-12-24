@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::core::cache::MemoryKeyStore;
-use crate::core::notify::{Clock, NotificationSink, RecordingSink};
+use crate::core::notify::{Clock, Notification, NotificationSink, RecordingSink};
 use crate::core::quick::{Entry, Outcome};
 use crate::core::{MessageCommand, NotifyCommand, PrivacyCommand, QuickCommand};
 use std::sync::atomic::{AtomicI64, Ordering as AtomicOrdering};
@@ -326,6 +326,59 @@ async fn snooze_moves_the_reminder_and_announces_again() {
     r.clock.advance(HOUR + 1_000);
     r.h.core.quick_tick();
     until_ok("second", || r.sink.calls() == 2).await;
+}
+
+/// Passes notices on and runs a hook once, inside the first `send` (while a tick is under way).
+#[derive(Default)]
+struct HookSink {
+    rec: RecordingSink,
+    hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl NotificationSink for HookSink {
+    fn send(&self, n: &Notification) {
+        self.rec.send(n);
+        let hook = self.hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_snooze_while_the_reminder_is_announced_is_not_lost() {
+    let factory = FakeFactory::new(&["p1"]);
+    let keys = Arc::new(MemoryKeyStore::default());
+    let clock = Arc::new(TestClock {
+        now: AtomicI64::new(START),
+    });
+    let sink = Arc::new(HookSink::default());
+    let prepare = setup(&keys, &Arc::new(RecordingSink::default()), &clock);
+    let s = sink.clone();
+    let h = start_with("quick-snooze-race", &factory, move |cfg, dir| {
+        prepare(cfg, dir);
+        cfg.notify_sink = Some(s as Arc<dyn NotificationSink>);
+    });
+    h.ready(&["p1"]).await;
+    h.send(later("c2", "1h"));
+    until_ok("listed", || !h.core.quick_view().later_json.contains("[]")).await;
+    // The person snoozes it at the moment the reminder appears.
+    let core = h.core.clone();
+    *sink.hook.lock().unwrap() = Some(Box::new(move || {
+        core.dispatch(Command::Quick(QuickCommand::LaterSnooze {
+            account: ACCT.into(),
+            conversation: "c2".into(),
+            when: "1h".into(),
+            at_ms: 0,
+        }));
+    }));
+    clock.advance(HOUR + 1_000);
+    h.core.quick_tick();
+    assert_eq!(sink.rec.calls(), 1);
+    // The snoozed reminder comes again when its new time is there.
+    clock.advance(HOUR + 1_000);
+    h.core.quick_tick();
+    assert_eq!(sink.rec.calls(), 2, "the snoozed reminder was lost");
 }
 
 #[tokio::test]
