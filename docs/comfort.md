@@ -45,7 +45,13 @@ XChaCha20-Poly1305, the key in the system key store (a rollback counter protects
 file), written a moment after the last key and at once on a switch of conversation and on
 exit. A draft holds the text, the people picked from the mention list and the quote bar (the
 message id, sender and preview of the answer, at most 2 KiB). A quote alone is a draft too.
-Drafts survive switching chats and restarts; a sent message leaves none.
+Drafts survive switching chats, restarts and a crash (at most the last 2.6 seconds of typing
+are lost: 0.6 s before the composer saves, 2 s before the core writes); a sent message leaves
+none. The conversation list shows a pencil on every conversation with a draft except the open
+one; a screen reader hears "Draft" with the row. The list learns only which conversations have
+a draft, never the text. The panic lock empties every composer, also in a chat window of its
+own, and the unlock brings the drafts back; with the lock choice "Delete the drafts when
+locking" they are deleted instead (`docs/privacy-features.md`).
 
 ## Quick switcher
 

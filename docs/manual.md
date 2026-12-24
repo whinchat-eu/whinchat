@@ -42,8 +42,10 @@ bar on the left) sort accounts into groups such as Work and Private.
 ## Conversations, threads, polls and search
 
 - **Read and write.** Pick a conversation in the list. Enter sends, Shift+Enter starts a new line
-  (Settings can swap them). The buttons beside the field attach files, record a voice message,
-  create a poll, schedule a message ("send later") and open the formatting bar.
+  (Settings can swap them). What you do not send stays as a draft of that conversation, also
+  over a restart; the list shows a pencil on conversations with a draft. The buttons beside the
+  field attach files, record a voice message, create a poll, schedule a message ("send later")
+  and open the formatting bar.
 - **Voice messages.** The microphone is on only while you record. The recording pauses, and is
   kept, when you minimise or hide the window or the screen locks; **Resume** goes on, **Discard**
   drops it.
@@ -78,7 +80,8 @@ lists every host.
   one itself only when you press "Preview"; tracking parameters are cut from links.
 - **Panic lock:** Ctrl+Alt+L (you can change the key) covers the window and empties the views; the
   tray menu has "Lock now" too (`docs/privacy-features.md`). The microphone and the camera stop at
-  once.
+  once. Drafts are kept over the lock unless you switch on "Delete the drafts when locking"
+  (**Settings > Security**).
 - **Encrypted cache** of messages, with a retention you choose, and drafts that are sealed too.
 - **Backup:** Settings > Backup exports the settings into a file locked with a passphrase. A file
   from elsewhere that needs much more memory to open than Whinchat's own files asks first, and one

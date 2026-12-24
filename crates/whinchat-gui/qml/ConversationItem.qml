@@ -26,6 +26,8 @@ Rectangle {
     property bool showAccount: true
     // "reply later": "" for none, "set" for a mark, "due" when its reminder time has come.
     property string later: ""
+    // The conversation has a draft (the core keeps it, encrypted; the list knows only that it is there).
+    property bool hasDraft: false
     signal activated
     signal contextRequested
 
@@ -49,6 +51,7 @@ Rectangle {
         + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
         + (stale ? ", " + App.tr("process-conv-stale", App.revision) : "")
         + (later !== "" ? ", " + App.tr(later === "due" ? "later-marker-due" : "later-marker-set", App.revision) : "")
+        + (hasDraft ? ", " + App.tr("conversation-has-draft", App.revision) : "")
     Accessible.selected: selected
     Accessible.onPressAction: root.activated()
 
@@ -127,6 +130,16 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.s1
+                    // The draft is in the composer of the open conversation: the mark only shows elsewhere.
+                    Icon {
+                        objectName: "draftMark"
+                        visible: root.hasDraft && !root.selected
+                        name: "pencil-simple"
+                        size: Theme.px(16)
+                        color: Theme.sidebarMuted
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                    }
                     Icon {
                         visible: root.later !== ""
                         name: "clock-fill"

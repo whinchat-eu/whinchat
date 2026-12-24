@@ -32,7 +32,8 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPassphrase"]
         fn set_passphrase(self: &Privacy, current: &QString, next: &QString);
-        /// `wipeCacheOnLock`, `rotateOnUnlock`, `disconnectOnLock`, `stripTracking`, `stripDisplay`.
+        /// `wipeCacheOnLock`, `wipeDraftsOnLock`, `rotateOnUnlock`, `disconnectOnLock`,
+        /// `stripTracking`, `stripDisplay`.
         #[qinvokable]
         #[cxx_name = "setFlag"]
         fn set_flag(self: &Privacy, name: &QString, on: bool);

@@ -66,6 +66,7 @@ async fn rig(name: &str) -> Rig {
     let (k, s, t, c) = (keys.clone(), sink.clone(), tray.clone(), clock.clone());
     let h = start_with(name, &factory, move |config, dir| {
         config.paths.cache_dir = Some(dir.join("data").join("cache"));
+        config.paths.drafts = Some(dir.join("drafts.bin"));
         config.key_store = Some(k);
         config.notify_sink = Some(s as Arc<dyn NotificationSink>);
         config.tray = Some(t as Arc<dyn TrayHost>);
@@ -574,6 +575,72 @@ async fn locking_can_delete_the_cache_and_disconnect_the_accounts() {
             .privacy_view()
             .json
             .contains("\"wipeCacheOnLock\":true")
+    );
+}
+
+#[tokio::test]
+async fn locking_keeps_the_drafts_unless_asked_to_delete_them() {
+    let r = rig("priv-drafts").await;
+    let path = r.h.dir.join("drafts.bin");
+    let save = |conv: &str, text: &str| {
+        r.h.send(Command::Message(crate::core::MessageCommand::SaveDraft {
+            account: "corp:p1".into(),
+            conversation: conv.into(),
+            text: text.into(),
+            picked_json: "[]".into(),
+            reply_to: String::new(),
+        }));
+        r.h.send(Command::Message(crate::core::MessageCommand::FlushDrafts));
+    };
+    let draft = |conv: &str| r.h.core.draft_of("corp:p1", conv);
+    let unlocked = || async {
+        cmd(&r, PrivacyCommand::Unlock(pw("")));
+        until_ok("unlocked", || !r.h.core.privacy_view().locked).await;
+    };
+    // By default the drafts outlive the lock; the list shows no marks while it lasts.
+    save("c1", "kept over the lock");
+    until_ok("written", || path.exists()).await;
+    assert_eq!(view(&r)["wipeDraftsOnLock"], false);
+    r.h.core.panic_lock();
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    keys_dropped(&r).await;
+    assert_eq!(draft("c1"), "", "nothing in memory while locked");
+    assert!(path.exists());
+    unlocked().await;
+    assert!(draft("c1").contains("kept over the lock"));
+    assert!(
+        r.h.core
+            .messaging_view()
+            .draft_keys_json
+            .contains("corp:p1|c1")
+    );
+    // With the choice, the file and the key in the keyring go at the lock.
+    cmd(
+        &r,
+        PrivacyCommand::SetFlag {
+            name: "wipeDraftsOnLock".into(),
+            on: true,
+        },
+    );
+    until_ok("flag", || view(&r)["wipeDraftsOnLock"] == true).await;
+    assert!(r.keys.counter("drafts-v1").is_some());
+    r.h.core.panic_lock();
+    keys_dropped(&r).await;
+    assert!(!path.exists());
+    assert_eq!(r.keys.counter("drafts-v1"), None);
+    unlocked().await;
+    assert_eq!(draft("c1"), "");
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    // A new draft gets a new key and a new file.
+    save("c2", "after the wipe");
+    until_ok("written again", || path.exists()).await;
+    assert!(r.keys.counter("drafts-v1").is_some());
+    assert!(draft("c2").contains("after the wipe"));
+    assert!(
+        r.h.core
+            .privacy_view()
+            .json
+            .contains("\"wipeDraftsOnLock\":true")
     );
 }
 

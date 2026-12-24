@@ -943,6 +943,8 @@ pub struct MessagingView {
     pub people_query: String,
     /// `stored`, `memory`, `unreadable` or `rolledback`: how the drafts are kept.
     pub drafts_status: String,
+    /// The conversations with a draft, `{"account|conv":true}` (no texts); `{}` while locked.
+    pub draft_keys_json: String,
 }
 
 /// A user action of the notifications (see `core::notify`).

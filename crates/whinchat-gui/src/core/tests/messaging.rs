@@ -651,6 +651,79 @@ async fn drafts_survive_a_restart_encrypted_and_per_conversation() {
     assert_eq!(h2.core.draft_of(ACCT, "c3"), "");
 }
 
+fn save_draft(conv: &str, text: &str) -> Command {
+    Command::Message(MessageCommand::SaveDraft {
+        account: ACCT.into(),
+        conversation: conv.into(),
+        text: text.into(),
+        picked_json: "[]".into(),
+        reply_to: String::new(),
+    })
+}
+
+#[tokio::test]
+async fn the_list_learns_which_conversations_have_a_draft_but_not_the_text() {
+    let keys = Arc::new(MemoryKeyStore::default());
+    let h = start_with(
+        "msg-draft-marks",
+        &factory_with(caps()),
+        with_staging(Some(&keys)),
+    );
+    let _f = open(&h).await;
+    h.idle().await;
+    let marks = |h: &Harness| json(&h.core.messaging_view().draft_keys_json);
+    let changes = |h: &Harness| h.changes.load(Ordering::SeqCst);
+    assert_eq!(marks(&h), serde_json::json!({}));
+    let before = changes(&h);
+    h.send(save_draft("c1", "secret words"));
+    assert_eq!(marks(&h), serde_json::json!({ format!("{ACCT}|c1"): true }));
+    assert!(changes(&h) > before, "a new draft tells the interface");
+    assert!(!h.core.messaging_view().draft_keys_json.contains("secret"));
+    let before = changes(&h);
+    h.send(save_draft("c1", "secret words and more"));
+    assert_eq!(changes(&h), before, "typing on in a draft does not");
+    h.send(save_draft("c1", "  "));
+    assert_eq!(marks(&h), serde_json::json!({}));
+    assert!(
+        changes(&h) > before,
+        "a draft that goes tells the interface"
+    );
+}
+
+/// No `FlushDrafts`, no shutdown: what a crash leaves behind is what the hub wrote on its own.
+#[tokio::test]
+async fn a_draft_survives_a_crash_without_a_last_write() {
+    let keys = Arc::new(MemoryKeyStore::default());
+    let h = start_with(
+        "msg-draft-crash",
+        &factory_with(caps()),
+        with_staging(Some(&keys)),
+    );
+    let _f = open(&h).await;
+    h.send(save_draft("c1", "typed before the crash"));
+    let path = h.dir.join("drafts.bin");
+    // The hub writes within `DRAFT_FLUSH` (2 s) by itself.
+    until_ok("written without a flush", || path.exists()).await;
+    let written = std::fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&written).contains("typed"));
+    let dir = h.dir.clone();
+    drop(h);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        written,
+        "nothing was written at the end"
+    );
+    let h2 = start_in(dir, &factory_with(caps()), with_staging(Some(&keys)));
+    assert_eq!(
+        json(&h2.core.draft_of(ACCT, "c1"))["text"],
+        "typed before the crash"
+    );
+    assert_eq!(
+        json(&h2.core.messaging_view().draft_keys_json),
+        serde_json::json!({ format!("{ACCT}|c1"): true })
+    );
+}
+
 #[tokio::test]
 async fn quotes_in_the_history_become_rows() {
     let f = factory_with(caps());

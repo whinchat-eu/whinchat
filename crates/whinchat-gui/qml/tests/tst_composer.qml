@@ -18,10 +18,17 @@ Item {
         caps: Messaging.capsObject["corp:alpha"] || ({})
     }
 
+    Loader {
+        id: windowComposer
+        active: false
+        sourceComponent: Component { Composer { accountId: "corp:alpha"; convId: "c3" } }
+    }
+
     TestCase {
         name: "Composer"; when: windowShown
         function init() {
             App.language = "en"; App.init()
+            Privacy.locked = false
             Messaging.capsOverride = ({})
             Messaging.calls = []
             Messaging.drafts = ({})
@@ -161,6 +168,61 @@ Item {
             composer.replyInfo = null
             wait(30)
             tryVerify(() => Messaging.draftOf("corp:alpha", "c1") === "")
+        }
+        // The panic lock: a chat window only hides, so the composer itself lets go of the text.
+        function test_the_lock_empties_the_field_and_the_unlock_brings_the_draft_back() {
+            composer.input.text = "half a thought"
+            composer.replyInfo = { id: "m1", sender: "Demo Bravo", preview: "the first line" }
+            composer.flushPending()
+            verify(Messaging.draftOf("corp:alpha", "c1").indexOf("half a thought") >= 0)
+            Privacy.locked = true
+            compare(composer.input.text, "")
+            compare(composer.replyInfo, null)
+            wait(700)
+            verify(Messaging.draftOf("corp:alpha", "c1").indexOf("half a thought") >= 0, "the lock deletes nothing")
+            Privacy.locked = false
+            compare(composer.input.text, "half a thought")
+            compare(composer.replyInfo.id, "m1")
+            compare(composer.replyInfo.sender, "Demo Bravo")
+            // Deleted while locked (the choice "delete the drafts when locking"): it stays gone.
+            Privacy.locked = true
+            Messaging.drafts = ({})
+            Privacy.locked = false
+            compare(composer.input.text, "")
+            compare(composer.replyInfo, null)
+        }
+        function test_an_edit_under_way_ends_with_the_lock() {
+            composer.input.text = "my draft"
+            composer.flushPending()
+            composer.startEdit("m9", "old text", [])
+            Privacy.locked = true
+            verify(!composer.editing)
+            compare(composer.input.text, "")
+            Privacy.locked = false
+            verify(!composer.editing)
+            compare(composer.input.text, "my draft")
+        }
+        // Quitting: what was typed in the last moment goes to the core before its last write.
+        function test_the_last_key_presses_are_saved_when_the_program_ends() {
+            composer.input.forceActiveFocus()
+            type("bye")
+            compare(Messaging.draftOf("corp:alpha", "c1"), "", "the timer has not saved yet")
+            composer.flushPending()
+            compare(Util.parseObject(Messaging.draftOf("corp:alpha", "c1")).text, "bye")
+            Messaging.drafts = ({})
+            composer.flushPending()
+            compare(Messaging.draftOf("corp:alpha", "c1"), "", "nothing pending, nothing saved")
+        }
+        // A chat window closes right after a key press: the draft is not lost with its composer.
+        function test_a_composer_that_goes_away_saves_what_was_waiting() {
+            windowComposer.active = true
+            const c = windowComposer.item
+            c.input.text = "typed just before closing"
+            verify(Messaging.draftOf("corp:alpha", "c3") === "")
+            windowComposer.active = false
+            wait(20)
+            compare(Util.parseObject(Messaging.draftOf("corp:alpha", "c3")).text, "typed just before closing")
+            Messaging.drafts = ({})
         }
         function test_a_quoted_text_is_marked_line_by_line() {
             compare(composer.quoted("one\n\ntwo"), "> one\n>\n> two\n")

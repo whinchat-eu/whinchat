@@ -14,7 +14,9 @@ entry "Lock" locks Whinchat at once:
    and the voice clips are dropped, a sound that plays stops, and a microphone that is open
    closes with the recording discarded (`docs/media.md`).
 3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
-   the encrypted drafts. The in-memory full-text index is scrubbed (texts overwritten with
+   the encrypted drafts. Every message field is emptied, also the one of a chat window of its
+   own (which is only hidden): the draft text, the quote and an edit under way. The unlock
+   loads the drafts again; a text typed in the last 0.6 seconds before the lock is not saved. The in-memory full-text index is scrubbed (texts overwritten with
    zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.
 4. Notifications show no content while locked (neither a name nor a text), and the ones that
    are still on the screen are withdrawn.
@@ -37,6 +39,12 @@ being sent finishes; its result is not shown.
 - **Delete the message cache when locking.** Asks for confirmation when switched on. Deletes
   the cache files of all accounts (overwritten with zeros, then removed; see the limits below).
   It does not touch accounts, tokens or the keyring entries of accounts.
+- **Delete the drafts when locking.** Asks for confirmation when switched on. Deletes the
+  unsent drafts of all conversations: the file `drafts.bin` and its key in the keyring (the
+  texts in memory are overwritten with zeros first). The file is removed, not overwritten; a
+  copy that stays on the disk cannot be opened without the key. Sent messages, the cache and
+  the accounts are not touched. The choice is stored in `privacy.json`; a file of an older
+  version without it keeps the drafts.
 - **Disconnect the accounts while locked.** The accounts go offline at lock and reconnect at
   unlock. Without it, accounts stay connected, but incoming messages are not stored in the
   cache while locked and are not shown.

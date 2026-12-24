@@ -570,7 +570,7 @@ protects and does not protect is in [privacy-features.md](privacy-features.md).
 | `locked` | the lock is on; the lock screen covers the window and the models are empty |
 | `revision` | grows with every change of the view (QML rebinds on it) |
 | `panicShortcut` | the key combination in Qt's text form (`Ctrl+Alt+L`) |
-| `viewJson` | `hasPassphrase`, `retryInMs`, `unlockError` (`""`, `wrong`, `wait`), `passphraseResult` (`""`, `set`, `removed`, `wrong`, `short`, `wait`), `rotationResult`, `keyRotationAvailable`, the five flags `wipeCacheOnLock`, `rotateOnUnlock`, `disconnectOnLock`, `stripTracking`, `stripDisplay`, `trackerParams`, `trackerIsDefault` |
+| `viewJson` | `hasPassphrase`, `retryInMs`, `unlockError` (`""`, `wrong`, `wait`), `passphraseResult` (`""`, `set`, `removed`, `wrong`, `short`, `wait`), `rotationResult`, `keyRotationAvailable`, the six flags `wipeCacheOnLock`, `wipeDraftsOnLock`, `rotateOnUnlock`, `disconnectOnLock`, `stripTracking`, `stripDisplay`, `trackerParams`, `trackerIsDefault` |
 
 | Invokable | |
 |---|---|
@@ -578,7 +578,7 @@ protects and does not protect is in [privacy-features.md](privacy-features.md).
 | `panicLock()` | locks at once; the command palette and the tray call the same core function (`Core::panic_lock()`) |
 | `unlock(passphrase)` | empty passphrase when none is set; the answer comes through `viewJson` |
 | `setPassphrase(current, next)` | empty `next` removes it |
-| `setFlag(name, on)` | one of the five flags |
+| `setFlag(name, on)` | one of the six flags |
 | `setShortcut(sequence)` | rejected unless it has Ctrl, Alt or Meta, or is F1 to F12 |
 | `setTrackerParams(json)`, `resetTrackerParams()` | the list of parameter names |
 | `cleanLink(url)` | JSON `{url, removed, unwrapped, changed}`; unchanged when `stripTracking` is off |
@@ -970,6 +970,7 @@ backend lacks it; none is disabled with an explanation.
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
 | `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) or `rolledback` (an older copy of the file was found and not applied; the next save replaces it) |
+| `draftKeysJson` | `{"account\|conv": true}`: the conversations that have a draft, never the text; `{}` while the panic lock is on. Changes when a draft comes or goes, not with every key press |
 
 | Call | Effect |
 |---|---|
@@ -1029,7 +1030,15 @@ own (keyring entry `cache:drafts-v1`); the associated data binds the file's purp
 Never plaintext on disk. Written at most every 2 seconds and at shutdown; sign-out
 removes the drafts of the account and "Delete all local data" the file. The composer
 saves 0.6 s after typing and when the conversation changes, loads the draft of the
-conversation it shows, and clears it when the message goes out.
+conversation it shows, and clears it when the message goes out. At the end of the program
+(`Qt.application.aboutToQuit`) a save that is still waiting goes to the core at once, before
+its last write; so it does when a composer goes away (a chat window closes). The
+conversation list shows a pencil on rows with a draft (`draftKeysJson`), except on the open
+conversation, whose draft is in the composer. The panic lock empties every
+composer, also the one of a hidden chat window (text, quote, picked people, an edit under way),
+without saving; the unlock loads the draft from the core again. With the lock choice
+`wipeDraftsOnLock` (off by default, QML asks first) the lock deletes the file and the key in
+the keyring as "Delete all local data" does, so nothing of the drafts comes back.
 
 **Emoji.** `qml/Emoji.js` is a built-in list (8 categories, about 430 emoji, search
 words in English and German); nothing is fetched. `EmojiPicker` takes `allowed` (the

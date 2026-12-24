@@ -44,9 +44,11 @@ wie Arbeit und Privat.
 ## Unterhaltungen, Threads, Umfragen und Suche
 
 - **Lesen und schreiben.** Wähle eine Unterhaltung in der Liste. Enter sendet, Umschalt+Enter
-  beginnt eine neue Zeile (in den Einstellungen tauschbar). Die Knöpfe neben dem Feld hängen
-  Dateien an, nehmen eine Sprachnachricht auf, erstellen eine Umfrage, planen eine Nachricht
-  („später senden“) und öffnen die Formatierungsleiste.
+  beginnt eine neue Zeile (in den Einstellungen tauschbar). Was du nicht sendest, bleibt als
+  Entwurf dieser Unterhaltung, auch über einen Neustart; die Liste zeigt einen Stift bei
+  Unterhaltungen mit Entwurf. Die Knöpfe neben dem Feld hängen Dateien an, nehmen eine
+  Sprachnachricht auf, erstellen eine Umfrage, planen eine Nachricht („später senden“) und
+  öffnen die Formatierungsleiste.
 - **Sprachnachrichten.** Das Mikrofon ist nur an, während du aufnimmst. Die Aufnahme pausiert und
   bleibt erhalten, wenn du das Fenster minimierst oder versteckst oder der Bildschirm sperrt;
   **Fortsetzen** macht weiter, **Verwerfen** löscht sie.
@@ -83,7 +85,8 @@ wird; das Datenblatt listet jeden Server.
   Tracking-Parameter werden aus Links entfernt.
 - **Panik-Sperre:** Strg+Alt+L (die Taste kannst du ändern) deckt das Fenster ab und leert die
   Ansichten; das Menü im Infobereich hat auch „Jetzt sperren“. Mikrofon und Kamera gehen dabei
-  sofort aus.
+  sofort aus. Entwürfe bleiben über die Sperre erhalten, außer du schaltest „Entwürfe beim
+  Sperren löschen“ ein (**Einstellungen > Sicherheit**).
 - **Verschlüsselter Cache** der Nachrichten, mit einer Aufbewahrungszeit deiner Wahl, und
   Entwürfe, die ebenfalls versiegelt sind.
 - **Sicherung:** Einstellungen > Sicherung exportiert die Einstellungen in eine Datei, die mit einer

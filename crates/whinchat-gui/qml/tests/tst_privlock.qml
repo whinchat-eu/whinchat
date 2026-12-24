@@ -26,7 +26,7 @@ Item {
             Privacy.calls = []
             Privacy.view = ({ hasPassphrase: false, retryInMs: 0, unlockError: "", passphraseResult: "",
                               rotationResult: "", keyRotationAvailable: false, panicShortcut: "Ctrl+Alt+L",
-                              wipeCacheOnLock: false, rotateOnUnlock: false, disconnectOnLock: false,
+                              wipeCacheOnLock: false, wipeDraftsOnLock: false, rotateOnUnlock: false, disconnectOnLock: false,
                               stripTracking: true, stripDisplay: false,
                               trackerParams: ["utm_*", "fbclid", "gclid"], trackerIsDefault: true })
             Privacy.revision++
@@ -262,6 +262,36 @@ Item {
             sw.toggled()
             compare(Privacy.view.disconnectOnLock, true)
             verify(findText(panic, "Not available in this version yet: the choice is saved and takes effect when key rotation is added."))
+        }
+
+        function test_deleting_the_drafts_on_lock_asks_first_and_works_without_a_mouse() {
+            verify(findText(panic, "Delete the drafts when locking"))
+            const row = findChild(panic, "wipeDraftsRow")
+            const ask = findChild(panic, "wipeDraftsAsk")
+            verify(row && ask)
+            row.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryVerify(() => ask.opened)
+            compare(Privacy.view.wipeDraftsOnLock, false, "nothing is switched on before the answer")
+            verify(!row.checked)
+            for (let i = 0; i < 8 && !(top.Window.activeFocusItem && top.Window.activeFocusItem.text === "Delete on lock"); i++)
+                keyClick(Qt.Key_Tab)
+            compare(top.Window.activeFocusItem.text, "Delete on lock")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Privacy.view.wipeDraftsOnLock === true)
+            verify(!ask.opened)
+            verify(row.checked)
+            // Off again needs no question; Escape leaves the question without a change.
+            row.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            compare(Privacy.view.wipeDraftsOnLock, false)
+            verify(!ask.opened)
+            row.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryVerify(() => ask.opened)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !ask.opened)
+            compare(Privacy.view.wipeDraftsOnLock, false)
         }
 
         // ---- the tracker remover ----
