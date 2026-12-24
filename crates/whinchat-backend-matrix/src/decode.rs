@@ -30,6 +30,9 @@ const PREVIEW_CHARS: usize = 80;
 const MAX_MENTIONS: usize = 100;
 /// The most different reaction keys a message keeps; a new key past them is dropped.
 const MAX_REACTION_KEYS: usize = 100;
+/// The longest reaction key taken in (an emoji or a short text; ours sends at most 64
+/// bytes): with [`MAX_REACTION_KEYS`] a message stays far within a frame.
+const MAX_REACTION_KEY_BYTES: usize = 1024;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -252,7 +255,9 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
         "m.reaction" => {
             let rel = content.get("m.relates_to").unwrap_or(&Value::Null);
             match (s(rel, "rel_type"), s(rel, "event_id"), s(rel, "key")) {
-                (Some("m.annotation"), Some(target), Some(key)) if !key.is_empty() => {
+                (Some("m.annotation"), Some(target), Some(key))
+                    if !key.is_empty() && key.len() <= MAX_REACTION_KEY_BYTES =>
+                {
                     Decoded::Reaction {
                         id,
                         target: target.to_string(),

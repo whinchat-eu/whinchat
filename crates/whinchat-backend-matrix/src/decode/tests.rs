@@ -776,6 +776,36 @@ fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
     assert_eq!(reactions.len(), 2, "two keys are two reactions");
 }
 
+/// Anybody in the room picks the keys: a key longer than the bound is dropped, so the
+/// capped number of keys cannot make a message outgrow a frame.
+#[test]
+fn a_reaction_key_beyond_the_byte_bound_is_ignored() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..MAX_REACTION_KEYS {
+        let key = format!("{i:03}{}", "x".repeat(60_000));
+        assert!(
+            t.apply(&react(&format!("$r{i}"), BOB, "$1", &key), &c)
+                .is_empty()
+        );
+    }
+    let edge = "y".repeat(MAX_REACTION_KEY_BYTES);
+    assert_eq!(t.apply(&react("$edge", BOB, "$1", &edge), &c).len(), 1);
+    assert!(
+        t.apply(&react("$over", BOB, "$1", &format!("{edge}y")), &c)
+            .is_empty()
+    );
+    let bytes: usize = t
+        .get("$1")
+        .unwrap()
+        .reactions
+        .iter()
+        .map(|r| r.emoji.len())
+        .sum();
+    assert_eq!(bytes, MAX_REACTION_KEY_BYTES);
+}
+
 #[test]
 fn the_different_reaction_keys_of_a_message_are_capped() {
     ctx!(c);
