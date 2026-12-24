@@ -7,6 +7,7 @@
 //! bypassing Graph API which requires tenant admin consent for Chat.Read.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -303,7 +304,7 @@ pub async fn chat_meeting(client: &TeamsClient, thread: &str) -> Result<Option<T
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Thread reply")?;
     Ok(v.get("properties").and_then(thread_meeting))
@@ -320,7 +321,7 @@ pub async fn thread_live_call(client: &TeamsClient, thread: &str) -> Result<Opti
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Thread reply")?;
     let properties: std::collections::HashMap<String, serde_json::Value> = v
@@ -541,7 +542,7 @@ pub fn recording_summary(content: &str, organizer: Option<&str>) -> Option<Strin
         Some(head[i..j].to_string())
     };
     let name_of = |mri: Option<String>| {
-        mri.and_then(|m| super::messages::cached_name(&m))
+        mri.and_then(|m| super::messages::shown_name(&m))
             .filter(|n| !n.is_empty())
     };
     use crate::i18n::{fill, tr_id};
@@ -670,29 +671,58 @@ pub fn strip_html(html: &str) -> String {
     crate::html_safe::text(html)
 }
 
+/// A chat's own name, its thread's topic. A 1:1 chat has none: anyone in
+/// it can set a topic, the other person too, so it would name the chat as
+/// whoever they like; it's named after the other person instead.
+fn topic(conv: &Conversation) -> Option<&str> {
+    let props = conv.thread_properties.as_ref()?;
+    props
+        .topic
+        .as_deref()
+        .filter(|t| !t.is_empty() && !one_on_one(conv))
+}
+
+/// Whether a chat is a 1:1: its id says so, or its thread does.
+fn one_on_one(conv: &Conversation) -> bool {
+    conv.id
+        .as_deref()
+        .is_some_and(|id| id.ends_with("@unq.gbl.spaces"))
+        || conv
+            .thread_properties
+            .as_ref()
+            .is_some_and(|p| is_one_on_one_thread(&p.extra))
+}
+
 /// Display name for a conversation.
 fn conversation_name(conv: &Conversation) -> String {
-    if let Some(ref props) = conv.thread_properties
-        && let Some(ref topic) = props.topic
-        && !topic.is_empty()
-    {
-        return topic.clone();
+    if let Some(topic) = topic(conv) {
+        return topic.to_string();
     }
-    // Fall back to last message sender or the thread ID
+    // Fall back to last message sender or the thread ID. (Not in a 1:1 with
+    // a person: the name a message came with is the sender's to pick; the
+    // chat is named after the other person's profile, until then unknown.)
     if let Some(ref msg) = conv.last_message
         && let Some(ref name) = msg.im_display_name
         && !name.is_empty()
     {
-        return name.clone();
+        let bot = msg
+            .from
+            .as_deref()
+            .and_then(|f| f.rsplit('/').next())
+            .is_some_and(|f| f.starts_with("28:"));
+        if one_on_one(conv) && !bot {
+            return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
+        }
+        return crate::call_hint::clean_name(name);
+    }
+    if one_on_one(conv) {
+        return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
     }
     conv.id.as_deref().unwrap_or("[unknown]").to_string()
 }
 
 fn has_topic(conv: &Conversation) -> bool {
-    conv.thread_properties
-        .as_ref()
-        .and_then(|p| p.topic.as_deref())
-        .is_some_and(|t| !t.is_empty())
+    topic(conv).is_some()
 }
 
 /// Someone in a chat, as a group chat's generated name needs them (their
@@ -1244,7 +1274,7 @@ async fn graph_batch(
         "url": format!("/users/{oid}?$select=displayName"),
     })).collect::<Vec<_>>() });
     match client.graph_post("/$batch", &body).await {
-        Ok(r) => r.json().await.ok(),
+        Ok(r) => r.json_capped().await.ok(),
         Err(e) => {
             tracing::debug!("people's names from Graph: {e:#}");
             None
@@ -1437,8 +1467,8 @@ fn sender_name_unless(conv: &serde_json::Value, me: &str) -> Option<String> {
     (!me.is_empty() && !from.ends_with(&me.to_ascii_lowercase()))
         .then(|| conv["lastMessage"]["imdisplayname"].as_str())
         .flatten()
-        .filter(|n| !n.trim().is_empty())
-        .map(str::to_string)
+        .map(crate::call_hint::clean_name)
+        .filter(|n| !n.is_empty())
 }
 
 /// The last message's sender name when `mri` sent it.
@@ -1447,12 +1477,12 @@ fn sender_name_if(conv: &serde_json::Value, mri: &str) -> Option<String> {
     from.ends_with(&mri.to_ascii_lowercase())
         .then(|| conv["lastMessage"]["imdisplayname"].as_str())
         .flatten()
-        .filter(|n| !n.trim().is_empty())
-        .map(str::to_string)
+        .map(crate::call_hint::clean_name)
+        .filter(|n| !n.is_empty())
 }
 
 /// A person's name from the chat names' profiles, if read lately.
-fn known_person_name(mri: &str) -> Option<String> {
+pub(crate) fn known_person_name(mri: &str) -> Option<String> {
     TITLE_PROFILES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1576,7 +1606,7 @@ pub async fn thread_member_ids(client: &TeamsClient, thread: &str) -> Result<Vec
         client.chat_service_url(),
         super::path_segment(thread)
     );
-    let v: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let v: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let ids: Vec<String> = v
         .get("members")
         .and_then(|m| m.as_array())
@@ -1819,7 +1849,7 @@ pub async fn chat_members(client: &TeamsClient, thread: &str) -> Result<Vec<Memb
                     "/users/{oid}?$select=displayName,mail,userPrincipalName"
                 ))
                 .await
-            && let Ok(v) = resp.json::<serde_json::Value>().await
+            && let Ok(v) = resp.json_capped::<serde_json::Value>().await
         {
             m.name = v["displayName"].as_str().unwrap_or_default().to_string();
             m.mail = v["mail"]
@@ -1862,7 +1892,7 @@ pub async fn create_group_chat(
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     thread_id_from_reply(location.as_deref(), &text)
         .context("The chat service didn't say which chat it created")
 }
@@ -1927,7 +1957,7 @@ pub async fn ensure_unique_chat(
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     Ok(thread_id_from_reply(location.as_deref(), &text).unwrap_or(id))
 }
 
@@ -1977,7 +2007,7 @@ pub async fn start_external_chat(client: &TeamsClient, me: &str, other: &str) ->
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     thread_id_from_reply(location.as_deref(), &text)
         .context("The chat service didn't say which chat it made")
 }
@@ -2051,14 +2081,18 @@ pub async fn start_personal_chat(
     // failed": Personal 1 with any work user, 2026-11-29, on
     // teams.live.com too, which shows its message as "Failed to send.").
     if resp.status() == reqwest::StatusCode::FORBIDDEN {
-        let text = resp.text().await.unwrap_or_default();
+        let text = resp.text_capped().await.unwrap_or_default();
         tracing::warn!(
             "new chat refused: 403 {}",
             text.chars().take(200).collect::<String>()
         );
         return Err(ChatRefused.into());
     }
-    let v: serde_json::Value = resp.error_for_status().context("New chat")?.json().await?;
+    let v: serde_json::Value = resp
+        .error_for_status()
+        .context("New chat")?
+        .json_capped()
+        .await?;
     let id = v
         .pointer("/value/threadId")
         .and_then(|i| i.as_str())
@@ -2509,7 +2543,7 @@ pub async fn bot_chat(client: &TeamsClient, bot_id: &str) -> Option<(String, boo
         let Ok(r) = client.chat_get(&url).await else {
             continue;
         };
-        let Ok(v) = r.json::<serde_json::Value>().await else {
+        let Ok(v) = r.json_capped::<serde_json::Value>().await else {
             continue;
         };
         if v.get("id").is_none() {
@@ -2852,7 +2886,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
     };
 
     let mut raw: serde_json::Value = resp
-        .json()
+        .json_capped()
         .await
         .context("Failed to parse conversations response")?;
     // The chat service hands the list out in time slices: the first page
@@ -2897,7 +2931,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 failed = true;
                 break;
             };
-            let Ok(mut more) = r.json::<serde_json::Value>().await else {
+            let Ok(mut more) = r.json_capped::<serde_json::Value>().await else {
                 failed = true;
                 break;
             };
@@ -3261,7 +3295,10 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 .as_deref()
                 .or(msg.compose_time.as_deref())
                 .map(String::from);
-            let sender = msg.im_display_name.clone();
+            let sender = msg
+                .im_display_name
+                .as_deref()
+                .map(crate::call_hint::clean_name);
             let (preview, system) = row_preview(
                 msg.content.as_deref().unwrap_or_default(),
                 msg.messagetype.as_deref().unwrap_or_default(),
@@ -3486,7 +3523,7 @@ pub async fn read_messages_data(
         let page: serde_json::Value = client
             .chat_get(&url)
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Failed to parse messages response")?;
         raw.extend(page["messages"].as_array().cloned().unwrap_or_default());
@@ -4158,7 +4195,7 @@ pub async fn call_history(client: &TeamsClient, limit: usize) -> Result<Vec<Call
         let v: serde_json::Value = client
             .chat_get(&url)
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Call history reply")?;
         let page = v
@@ -4219,7 +4256,7 @@ pub async fn call_history_service(client: &TeamsClient, limit: usize) -> Result<
             .await?
             .error_for_status()
             .context("Call history")?
-            .json()
+            .json_capped()
             .await
             .context("Call history reply")?;
         let page = v
@@ -4265,7 +4302,7 @@ pub async fn remove_call(client: &TeamsClient, message_id: &str) -> Result<()> {
     let m: serde_json::Value = client
         .chat_get(&base)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Call log message")?;
     let log = m

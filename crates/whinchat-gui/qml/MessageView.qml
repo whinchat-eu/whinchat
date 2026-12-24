@@ -87,12 +87,60 @@ Rectangle {
         return accountId + "\u001f" + convId + "\u001f" + id
     }
 
-    Component.onCompleted: rows = msgModel.rowCount()
+    Component.onCompleted: {
+        rows = msgModel.rowCount()
+        newRow = newIndex()
+    }
     Connections {
         target: root.msgModel
-        function onRowsInserted() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
-        function onRowsRemoved() { root.rows = root.msgModel.rowCount() }
-        function onModelReset() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
+        function onRowsInserted() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump); Qt.callLater(root.updateNew) }
+        function onRowsRemoved() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.updateNew) }
+        function onModelReset() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump); Qt.callLater(root.updateNew) }
+        function onDataChanged() { Qt.callLater(root.updateNew) }
+    }
+
+    // ---- catching up (docs/comfort.md): the line "New" above the first unread message ----
+    // The row with the line (the `firstNew` role), -1 for none.
+    property int newRow: -1
+    // The line sits on the first row while its message is not loaded: the jump loads older ones.
+    property bool seekNew: false
+    function newIndex() {
+        for (let i = lookup.items.count - 1; i >= 0; i--)
+            if (lookup.items.get(i).model.firstNew === true)
+                return i
+        return -1
+    }
+    function updateNew() {
+        newRow = newIndex()
+        if (seekNew)
+            jumpToNew()
+    }
+    // Shift+PgUp and the button: the first unread message comes to the top of the view.
+    function jumpToNew() {
+        const i = newIndex()
+        newRow = i
+        seekNew = i === 0 && hasOlder
+        if (i < 0)
+            return false
+        list.cursor = -1
+        list.follow = false
+        list.positionViewAtIndex(i, ListView.Beginning)
+        if (seekNew)
+            requestOlder()
+        return true
+    }
+    // The line is above the shown part of the history: the button offers the jump.
+    readonly property bool newAbove: {
+        list.contentY
+        list.contentHeight
+        list.height
+        if (newRow < 0 || !list.visible)
+            return false
+        const item = list.itemAtIndex(newRow)
+        if (item)
+            return item.y < list.contentY
+        const mid = list.indexAt(list.width / 2, list.contentY + list.height / 2)
+        return mid < 0 || mid > newRow
     }
 
     // Scrolls to the message of a search hit (pane 0) once its row is in the model; the
@@ -887,6 +935,7 @@ Rectangle {
                 Connections {
                     target: root
                     function onConvKeyChanged() {
+                        root.seekNew = false
                         list.cursor = -1
                         list.follow = true
                         Qt.callLater(list.toEnd)
@@ -942,6 +991,19 @@ Rectangle {
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.NoWrap
                 }
+            }
+            // The line "New" is above the shown part: one click (or Tab and Enter) jumps to it.
+            AppButton {
+                id: jumpNew
+                objectName: "jumpNewButton"
+                visible: root.newAbove && !root.loadingOlder
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: Theme.s2
+                z: 2
+                kind: "primary"
+                text: App.tr("messages-jump-new", App.revision)
+                onClicked: root.jumpToNew()
             }
             EmptyState {
                 anchors.centerIn: parent

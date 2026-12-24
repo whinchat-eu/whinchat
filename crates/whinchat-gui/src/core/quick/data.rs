@@ -110,6 +110,10 @@ pub struct Bookmark {
 pub struct Snippet {
     pub id: String,
     pub name: String,
+    /// A short word that finds the snippet first in the picker; empty for none. Left out
+    /// of the file when empty, and a file without it reads as empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub abbr: String,
     pub text: String,
 }
 
@@ -133,6 +137,8 @@ pub enum Refused {
     Full,
     /// A snippet with this name exists.
     Duplicate,
+    /// Another snippet has this abbreviation.
+    AbbrTaken,
     /// The reminder lies in the past or too far ahead.
     Time,
     /// A snippet with this id or name does not pass the checks.
@@ -176,6 +182,15 @@ impl QuickData {
         let mut seen = std::collections::HashSet::new();
         self.snippets.retain(|s| seen.insert(s.id.clone()));
         self.snippets.truncate(MAX_SNIPPETS);
+        // An abbreviation that does not pass, or that an earlier snippet has, goes; the
+        // snippet stays.
+        let mut seen = std::collections::HashSet::new();
+        for s in &mut self.snippets {
+            s.abbr = snippet::check_abbr(&s.abbr).unwrap_or_default();
+            if !s.abbr.is_empty() && !seen.insert(s.abbr.to_lowercase()) {
+                s.abbr.clear();
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -448,17 +463,23 @@ impl QuickData {
 
     // ---- snippets ----
 
-    /// Saves a snippet: `id` empty adds one, otherwise it changes that one. Names are unique
-    /// (case folded).
+    /// Saves a snippet: `id` empty adds one, otherwise it changes that one. Names and the
+    /// abbreviations that are not empty are unique (case folded).
     pub fn snippet_save(
         &mut self,
         id: &str,
         new_id: &str,
         name: &str,
+        abbr: &str,
         text: &str,
     ) -> Result<String, Refused> {
         let name = snippet::check(name, text).map_err(Refused::Snippet)?;
+        let abbr = snippet::check_abbr(abbr).map_err(Refused::Snippet)?;
         let same = |s: &Snippet| s.name.to_lowercase() == name.to_lowercase();
+        let taken = |s: &Snippet| !abbr.is_empty() && s.abbr.to_lowercase() == abbr.to_lowercase();
+        if self.snippets.iter().any(|s| s.id != id && taken(s)) {
+            return Err(Refused::AbbrTaken);
+        }
         if id.is_empty() {
             if self.snippets.iter().any(same) {
                 return Err(Refused::Duplicate);
@@ -472,6 +493,7 @@ impl QuickData {
             self.snippets.push(Snippet {
                 id: new_id.to_string(),
                 name,
+                abbr,
                 text: text.to_string(),
             });
             return Ok(new_id.to_string());
@@ -485,6 +507,7 @@ impl QuickData {
             .find(|s| s.id == id)
             .ok_or(Refused::Unknown)?;
         s.name = name;
+        s.abbr = abbr;
         s.text = text.to_string();
         Ok(id.to_string())
     }
@@ -776,36 +799,42 @@ mod tests {
             Err(Refused::Full)
         );
         for i in 0..MAX_SNIPPETS {
-            d.snippet_save("", &format!("s{i}"), &format!("n{i}"), "t")
+            d.snippet_save("", &format!("s{i}"), &format!("n{i}"), "", "t")
                 .unwrap();
         }
-        assert_eq!(d.snippet_save("", "sx", "nx", "t"), Err(Refused::Full));
+        assert_eq!(d.snippet_save("", "sx", "nx", "", "t"), Err(Refused::Full));
     }
 
     #[test]
     fn snippets_have_unique_names_and_can_be_changed() {
         let mut d = QuickData::default();
-        let id = d.snippet_save("", "s1", " Greeting ", "Hi {name}").unwrap();
+        let id = d
+            .snippet_save("", "s1", " Greeting ", "", "Hi {name}")
+            .unwrap();
         assert_eq!(
-            d.snippet_save("", "s2", "greeting", "x"),
+            d.snippet_save("", "s2", "greeting", "", "x"),
             Err(Refused::Duplicate)
         );
-        let other = d.snippet_save("", "s2", "Bye", "Bye").unwrap();
+        let other = d.snippet_save("", "s2", "Bye", "", "Bye").unwrap();
         assert_eq!(
-            d.snippet_save(&other, "", "GREETING", "x"),
+            d.snippet_save(&other, "", "GREETING", "", "x"),
             Err(Refused::Duplicate)
         );
         assert_eq!(
-            d.snippet_save(&id, "", "Greeting", "Hello {name}").unwrap(),
+            d.snippet_save(&id, "", "Greeting", "", "Hello {name}")
+                .unwrap(),
             id
         );
         assert_eq!(d.snippet_get(&id).unwrap().text, "Hello {name}");
-        assert_eq!(d.snippet_save("nope", "", "x", "y"), Err(Refused::Unknown));
+        assert_eq!(
+            d.snippet_save("nope", "", "x", "", "y"),
+            Err(Refused::Unknown)
+        );
         assert!(matches!(
-            d.snippet_save("", "s3", "", "x"),
+            d.snippet_save("", "s3", "", "", "x"),
             Err(Refused::Snippet(_))
         ));
-        assert_eq!(d.snippet_save("", "", "ok", "x"), Err(Refused::Invalid));
+        assert_eq!(d.snippet_save("", "", "ok", "", "x"), Err(Refused::Invalid));
         let names: Vec<&str> = d
             .snippets_matching("")
             .iter()
@@ -814,6 +843,56 @@ mod tests {
         assert_eq!(names, ["Bye", "Greeting"]);
         assert_eq!(d.snippets_matching("GREE").len(), 1);
         assert!(d.snippet_remove(&id) && !d.snippet_remove(&id));
+    }
+
+    #[test]
+    fn abbreviations_are_unique_and_can_be_changed_or_cleared() {
+        let mut d = QuickData::default();
+        let a = d.snippet_save("", "s1", "Greeting", " gr ", "Hi").unwrap();
+        assert_eq!(d.snippet_get(&a).unwrap().abbr, "gr");
+        assert_eq!(
+            d.snippet_save("", "s2", "Other", "GR", "x"),
+            Err(Refused::AbbrTaken)
+        );
+        assert_eq!(
+            d.snippet_save("", "s2", "Other", "a b", "x"),
+            Err(Refused::Snippet(snippet::Problem::BadAbbr))
+        );
+        // Many snippets without an abbreviation do not collide.
+        let b = d.snippet_save("", "s2", "Other", "", "x").unwrap();
+        d.snippet_save("", "s3", "Third", "", "x").unwrap();
+        assert_eq!(
+            d.snippet_save(&b, "", "Other", "Gr", "x"),
+            Err(Refused::AbbrTaken)
+        );
+        // Its own abbreviation is not taken; then it is changed and cleared.
+        assert_eq!(
+            d.snippet_save(&a, "", "Greeting", "GR", "Hi"),
+            Ok(a.clone())
+        );
+        assert_eq!(d.snippet_get(&a).unwrap().abbr, "GR");
+        d.snippet_save(&a, "", "Greeting", "", "Hi").unwrap();
+        assert_eq!(d.snippet_get(&a).unwrap().abbr, "");
+        assert_eq!(d.snippet_save(&b, "", "Other", "gr", "x"), Ok(b.clone()));
+    }
+
+    #[test]
+    fn old_data_without_abbreviations_reads_and_writes_unchanged() {
+        let old = r#"{"snippets":[{"id":"s1","name":"Sig","text":"Regards, {me}"}]}"#;
+        let mut d: QuickData = serde_json::from_str(old).unwrap();
+        d.sanitize();
+        assert_eq!(d.snippets[0].abbr, "");
+        assert_eq!(d.snippets[0].text, "Regards, {me}");
+        // Without an abbreviation the field is not written: the file stays as it was.
+        let back = serde_json::to_string(&d.snippets[0]).unwrap();
+        assert_eq!(back, r#"{"id":"s1","name":"Sig","text":"Regards, {me}"}"#);
+        d.snippet_save("s1", "", "Sig", "sig", "Regards, {me}")
+            .unwrap();
+        assert!(
+            serde_json::to_string(&d)
+                .unwrap()
+                .contains(r#""abbr":"sig""#)
+        );
     }
 
     #[test]
@@ -865,11 +944,25 @@ mod tests {
                 Snippet {
                     id: "s".into(),
                     name: "ok".into(),
+                    abbr: " k ".into(),
                     text: "t".into(),
                 },
                 Snippet {
                     id: "t".into(),
                     name: String::new(),
+                    text: "t".into(),
+                    ..Snippet::default()
+                },
+                Snippet {
+                    id: "u".into(),
+                    name: "same abbreviation".into(),
+                    abbr: "K".into(),
+                    text: "t".into(),
+                },
+                Snippet {
+                    id: "v".into(),
+                    name: "bad abbreviation".into(),
+                    abbr: "a b".into(),
                     text: "t".into(),
                 },
             ],
@@ -890,7 +983,8 @@ mod tests {
             ),
             (MAX_NOTE_CHARS, "a b", MAX_COPY_CHARS)
         );
-        assert_eq!(d.snippets.len(), 1);
+        let abbrs: Vec<&str> = d.snippets.iter().map(|s| s.abbr.as_str()).collect();
+        assert_eq!(abbrs, ["k", "", ""]);
     }
 
     #[test]

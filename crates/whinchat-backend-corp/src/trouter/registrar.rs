@@ -4,6 +4,7 @@
 //! Trouter registrar — registers our endpoint with the Teams notification service
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 
 /// Registration entry: appId, templateKey, path suffix, context
@@ -250,7 +251,7 @@ async fn post_all(
 
         let status = resp.status();
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = resp.text_capped().await.unwrap_or_default();
             anyhow::bail!(
                 "Registrar {} returned {}: {}",
                 entry.app_id,
@@ -387,7 +388,7 @@ pub async fn register_personal(
             .context("Registrar POST failed")?;
         let status = resp.status();
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = resp.text_capped().await.unwrap_or_default();
             anyhow::bail!(
                 "Registrar {template} returned {status}: {}",
                 crate::redact::scrub_secrets(&body)
@@ -467,7 +468,7 @@ pub async fn register_personal_calling(
             .context("Registrar POST failed")?;
         let status = resp.status();
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = resp.text_capped().await.unwrap_or_default();
             anyhow::bail!(
                 "Registrar TFLSkypeSpacesWeb_2.0 returned {status}: {}",
                 crate::redact::scrub_secrets(&body)

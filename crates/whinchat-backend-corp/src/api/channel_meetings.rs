@@ -9,6 +9,7 @@
 //! three months back (newest first) and three months ahead (soonest first),
 //! 50 of each, shown oldest first with "now" between them.
 
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
@@ -233,7 +234,7 @@ pub async fn add_to_my_calendar(
     let g: serde_json::Value = client
         .graph_get(&format!("/groups/{group_id}?$select=mail"))
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Team")?;
     let mail = g["mail"].as_str().unwrap_or_default();
@@ -291,7 +292,7 @@ async fn fetch(client: &TeamsClient, path: &str) -> Result<Vec<ChannelMeeting>> 
     let v: serde_json::Value = client
         .graph_get(path)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel meetings")?;
     Ok(meetings_from(&v))

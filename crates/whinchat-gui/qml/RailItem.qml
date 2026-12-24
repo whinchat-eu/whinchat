@@ -24,6 +24,12 @@ Button {
     ToolTip.visible: compact && (hovered || visualFocus)
     ToolTip.delay: 500
     Keys.onMenuPressed: contextRequested()
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+            contextRequested()
+            event.accepted = true
+        }
+    }
 
     TapHandler {
         acceptedButtons: Qt.RightButton

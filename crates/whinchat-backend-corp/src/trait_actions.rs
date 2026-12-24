@@ -20,6 +20,7 @@
 //! - Errors are classified by HTTP status (also those of `error_for_status`),
 //!   and say nothing of the message.
 
+use crate::net::Capped as _;
 use serde_json::Value;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
@@ -82,6 +83,7 @@ pub(crate) fn emoji_of_key(key: &str) -> String {
             (!h.is_empty() && h.len() <= 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .then(|| u32::from_str_radix(h, 16).ok().and_then(char::from_u32))
                 .flatten()
+                .filter(|c| !crate::text::hides_or_reorders(*c))
         })
         .collect();
     match decoded {
@@ -189,7 +191,12 @@ fn message_of(
         sender: sender_of(&view.sender, &view.sender_mri),
         text: crate::rich_out::display_text(&view.html, &view.text),
         sent_at_ms: iso_to_ms(&view.time),
-        attachments: view.files.iter().map(|f| f.name.clone()).collect(),
+        attachments: view
+            .files
+            .iter()
+            .map(|f| whinchat_protocol::sanitize_filename(&f.name))
+            .collect(),
+        attachment_info: crate::attachments::infos(&view.files),
         reactions: state.reactions,
         edited: state.edited,
         deleted: view.deleted,
@@ -504,7 +511,7 @@ impl CorpBackend {
                 .chat_get(&url)
                 .await
                 .map_err(|e| action_error(&e))?
-                .json()
+                .json_capped()
                 .await
                 .map_err(|_| {
                     Error::new(ErrorKind::Service, "The service's answer is not a message")

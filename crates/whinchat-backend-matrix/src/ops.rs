@@ -15,6 +15,7 @@ use matrix_sdk::attachment::{
     AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
 };
 use matrix_sdk::config::SyncSettings;
+use matrix_sdk::deserialized_responses::{VerificationLevel, VerificationState};
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
@@ -56,6 +57,14 @@ const MAX_ROOMS: usize = 500;
 const MAX_PAGED_ROOMS: usize = 5_000;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
+/// The most bytes of names and ids the member list carries. It crosses to the interface in
+/// one IPC frame of at most 4 MiB, and anybody picks their own name.
+const MAX_MEMBER_BYTES: usize = 1024 * 1024;
+/// The longest user id the member list takes (the specification's limit; the SDK accepts
+/// longer ones from other servers).
+const MAX_USER_ID_BYTES: usize = 255;
+/// The most bytes of names and id one member takes; a longer one is left out.
+const MAX_MEMBER_ENTRY_BYTES: usize = 4 * 1024;
 
 /// A fresh random passphrase for the SDK's encrypted store.
 pub fn new_store_passphrase() -> Result<Secret> {
@@ -81,8 +90,113 @@ pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option
     serde_json::from_str(ev.raw().json().get()).ok()
 }
 
+/// Whether the event came encrypted by a device of its sender: a Megolm
+/// session of another account (the server put another sender on the event)
+/// vouches for nothing, as if the event were plain.
+pub fn sealed(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
+    ev.encryption_info()
+        .is_some_and(|i| vouches(&i.verification_state))
+}
+
+fn vouches(state: &VerificationState) -> bool {
+    !matches!(
+        state,
+        VerificationState::Unverified(VerificationLevel::MismatchedSender)
+    )
+}
+
+/// The event as JSON for the decoder. In an encrypted room a bundled
+/// replacement (`unsigned` / `m.relations` / `m.replace`) the SDK did not
+/// decrypt from a device of its sender is dropped: the server could have put
+/// any text there. The edit itself also comes as an event of its own.
+pub fn event_json(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room_encrypted: bool,
+) -> Option<Value> {
+    use matrix_sdk::deserialized_responses::UnsignedEventLocation;
+    let mut v = json_of(ev)?;
+    let replace_sealed = ev
+        .kind
+        .unsigned_encryption_map()
+        .and_then(|m| m.get(&UnsignedEventLocation::RelationsReplace))
+        .and_then(|r| r.encryption_info())
+        .is_some_and(|i| vouches(&i.verification_state));
+    drop_unsealed_replace(&mut v, room_encrypted, replace_sealed);
+    Some(v)
+}
+
+fn drop_unsealed_replace(v: &mut Value, room_encrypted: bool, replace_sealed: bool) {
+    if room_encrypted
+        && !replace_sealed
+        && let Some(relations) = v
+            .pointer_mut("/unsigned/m.relations")
+            .and_then(Value::as_object_mut)
+    {
+        relations.remove("m.replace");
+    }
+}
+
+/// How an event that came in plain into an encrypted room is shown: any member can send
+/// one, or the server under any sender, so the room's lock does not vouch for it. A message
+/// or poll is marked as not encrypted (`Some(true)`); a reaction, vote or poll end cannot
+/// carry a mark and is no message, so it is left out (`None`). Anything else is shown as it
+/// is (`Some(false)`).
+fn plain_state(ev: &Value, sealed: bool, room_encrypted: bool) -> Option<bool> {
+    if sealed || !room_encrypted {
+        return Some(false);
+    }
+    match ev.get("type").and_then(Value::as_str).unwrap_or_default() {
+        "m.room.message" => Some(true),
+        k if crate::poll::is_start(k) => Some(true),
+        k if k == "m.reaction" || crate::poll::is_response(k) || crate::poll::is_end(k) => None,
+        _ => Some(false),
+    }
+}
+
+/// The events (each with whether it came encrypted) as they are shown: with whether each
+/// is marked as not encrypted, without the ones [`plain_state`] leaves out.
+pub fn shown_events(events: Vec<(Value, bool)>, room_encrypted: bool) -> Vec<(Value, bool, bool)> {
+    events
+        .into_iter()
+        .filter_map(|(v, sealed)| {
+            let plain = plain_state(&v, sealed, room_encrypted)?;
+            Some((v, sealed, plain))
+        })
+        .collect()
+}
+
+/// One event of `room` fetched on its own, as JSON with whether it is marked
+/// as not encrypted; `None` for one [`plain_state`] leaves out.
+pub fn trusted_json_of(
+    ev: &matrix_sdk::deserialized_responses::TimelineEvent,
+    room: &Room,
+) -> Option<(Value, bool)> {
+    let room_encrypted = room.encryption_state().is_encrypted();
+    let v = event_json(ev, room_encrypted)?;
+    let plain = plain_state(&v, sealed(ev), room_encrypted)?;
+    Some((v, plain))
+}
+
+/// A page of `room` (newest first, as the server sends it) as JSON, oldest
+/// first, as [`shown_events`] shows it.
+fn page_json(
+    chunk: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    room: &Room,
+) -> Vec<(Value, bool)> {
+    let room_encrypted = room.encryption_state().is_encrypted();
+    let events = chunk
+        .iter()
+        .rev()
+        .filter_map(|ev| Some((event_json(ev, room_encrypted)?, sealed(ev))))
+        .collect();
+    shown_events(events, room_encrypted)
+        .into_iter()
+        .map(|(v, _, plain)| (v, plain))
+        .collect()
+}
+
 /// Display names of the room's known members by Matrix id.
-pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
+async fn load_names(room: &Room, sync: bool) -> HashMap<String, String> {
     let members = if sync {
         room.members(RoomMemberships::JOIN).await
     } else {
@@ -91,8 +205,24 @@ pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
     members
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|m| Some((m.user_id().to_string(), m.display_name()?.to_string())))
+        .map(|m| (m.user_id().to_string(), member_name(&m)))
         .collect()
+}
+
+/// The name a member of a room is shown with: without control, bidirectional
+/// or zero-width characters, the local part when no name is left, and with
+/// the Matrix id when another member has the same name (anyone can choose
+/// any name).
+pub(crate) fn member_name(m: &matrix_sdk::room::RoomMember) -> String {
+    shown_member_name(m.display_name(), m.user_id().as_str(), m.name_ambiguous())
+}
+
+fn shown_member_name(name: Option<&str>, id: &str, ambiguous: bool) -> String {
+    match name.map(crate::sso::clean_name).filter(|n| !n.is_empty()) {
+        None => crate::decode::local_part(id),
+        Some(n) if ambiguous => format!("{n} ({id})"),
+        Some(n) => n,
+    }
 }
 
 /// The unread count of a room: the larger of the server's and the SDK's.
@@ -101,6 +231,40 @@ pub fn unread_of(room: &Room) -> u32 {
     let server = room.unread_notification_counts().notification_count;
     let n = u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX);
     if room.is_marked_unread() { n.max(1) } else { n }
+}
+
+tokio::task_local! {
+    /// The member names of each room loaded while one sync response is taken in.
+    static SYNC_NAMES: std::cell::RefCell<HashMap<String, Arc<HashMap<String, String>>>>;
+}
+
+/// Runs `f`, the taking in of one sync response, with the member names of each room
+/// loaded once: each event and typing notice asks for them, and loading reads every
+/// member of the room from the store.
+pub async fn names_cached<F: std::future::Future>(f: F) -> F::Output {
+    SYNC_NAMES.scope(std::cell::RefCell::default(), f).await
+}
+
+/// Display names of the room's known members by Matrix id; `sync` asks the server
+/// for the full list first. Inside [`names_cached`] the store is read once per room.
+pub async fn names_of(room: &Room, sync: bool) -> Arc<HashMap<String, String>> {
+    if sync {
+        return Arc::new(load_names(room, true).await);
+    }
+    remembered(room.room_id().as_str(), load_names(room, false)).await
+}
+
+async fn remembered(
+    room: &str,
+    load: impl std::future::Future<Output = HashMap<String, String>>,
+) -> Arc<HashMap<String, String>> {
+    if let Ok(Some(names)) = SYNC_NAMES.try_with(|c| c.borrow().get(room).cloned()) {
+        return names;
+    }
+    let names = Arc::new(load.await);
+    // Outside a sync nothing is kept.
+    let _ = SYNC_NAMES.try_with(|c| c.borrow_mut().insert(room.to_string(), names.clone()));
+    names
 }
 
 /// The newest `n` events of a room, newest first.
@@ -157,8 +321,12 @@ impl Inner {
         let server = self.server()?;
         self.check_transport(&server, self.policy()).await?;
         // A fresh sign-in starts from a fresh store; one left by an earlier
-        // attempt may be encrypted with a passphrase that is gone.
-        if let Some(data) = &self.env.data_dir {
+        // attempt may be encrypted with a passphrase that is gone. Without the
+        // keyring the new sign-in keeps its store in memory, and the one on disk
+        // may still belong to the session in the keyring: it stays.
+        if self.env.secrets.is_keyring()
+            && let Some(data) = &self.env.data_dir
+        {
             crate::profile::remove_store(data, &self.profile);
         }
         let passphrase = new_store_passphrase()?;
@@ -247,7 +415,7 @@ impl Inner {
             .sync_once(SyncSettings::new())
             .await
             .map_err(|e| map_err(&e))?;
-        self.absorb(client, own, &resp, true).await;
+        names_cached(self.absorb(client, own, &resp, true)).await;
         lock(&self.state).synced = true;
         self.record("messages", DataCategory::Messages, 0, 0);
         Ok(())
@@ -313,7 +481,10 @@ impl Inner {
         let title = room
             .display_name()
             .await
-            .map_or_else(|_| id.clone(), |n| n.to_string());
+            .map(|n| crate::sso::clean_name(&n.to_string()))
+            .ok()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.clone());
         let kind = if room.is_direct().await.unwrap_or(false) {
             ConversationKind::Direct
         } else {
@@ -352,15 +523,9 @@ impl Inner {
             own,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
-        page.chunk
-            .iter()
-            .find_map(|ev| match decode(&json_of(ev)?, &ctx) {
-                Decoded::Message(m) if !m.deleted => {
-                    Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
-                }
-                _ => None,
-            })
+        newest_shown(&page_json(&page.chunk, room), &ctx, crate::client::now_ms())
     }
 
     pub async fn messages(
@@ -377,14 +542,19 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         // Edits, reactions and redactions count as events too: fetch more
         // than asked for and keep the newest `limit` messages.
         let ask = u32::try_from(limit.saturating_mul(3).clamp(20, 500)).unwrap_or(500);
         let page = room.messages(back(ask)).await.map_err(|e| map_err(&e))?;
-        let events: Vec<Value> = page.chunk.iter().rev().filter_map(json_of).collect();
+        let events = page_json(&page.chunk, &room);
         let mut ids = Vec::new();
-        for ev in &events {
+        for (ev, plain) in &events {
+            let ctx = Ctx {
+                plain: *plain,
+                ..ctx
+            };
             if let Decoded::Message(m) = decode(ev, &ctx) {
                 ids.push(m.id.0);
             }
@@ -519,34 +689,48 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         let ev = room
             .event(&event_id(id)?, None)
             .await
             .map_err(|e| map_err(&e))?;
-        if let Some(v) = json_of(&ev) {
-            lock(&self.timeline).apply(&v, &ctx);
+        if let Some((v, plain)) = trusted_json_of(&ev, room) {
+            lock(&self.timeline).apply(&v, &Ctx { plain, ..ctx });
         }
         Ok(())
     }
 
-    /// Applies an event; an edit, reaction or redaction of a message the
-    /// timeline has not seen fetches that message first.
-    pub async fn apply_event(&self, room: &Room, own: &str, ev: &Value) -> Vec<Change> {
+    /// Applies an event (`plain`: marked as not encrypted); an edit, reaction
+    /// or redaction of a message the timeline has not seen fetches that message first.
+    pub async fn apply_event(
+        &self,
+        room: &Room,
+        own: &str,
+        ev: &Value,
+        plain: bool,
+    ) -> Vec<Change> {
         let names = names_of(room, false).await;
         let ctx = Ctx {
             own,
             room: room.room_id().as_str(),
             names: &names,
+            plain,
         };
         let mut changes = lock(&self.timeline).apply(ev, &ctx);
         if let Some(Change::NeedsTarget(t)) = changes.first().cloned() {
             if let Ok(id) = t.parse::<OwnedEventId>()
                 && let Ok(target) = room.event(&id, None).await
-                && let Some(v) = json_of(&target)
+                && let Some((v, target_plain)) = trusted_json_of(&target, room)
             {
                 let mut tl = lock(&self.timeline);
-                tl.apply(&v, &ctx);
+                tl.apply(
+                    &v,
+                    &Ctx {
+                        plain: target_plain,
+                        ..ctx
+                    },
+                );
                 changes = tl.apply(ev, &ctx);
             } else {
                 changes.clear();
@@ -725,6 +909,16 @@ impl Inner {
         client: &Client,
         conversation: &ConversationId,
     ) -> Result<Vec<Member>> {
+        Ok(self.list_members_cut(client, conversation).await?.0)
+    }
+
+    /// [`Self::list_members`], and whether someone was left out (past the bounds, or
+    /// with an id or names too long to show).
+    pub async fn list_members_cut(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+    ) -> Result<(Vec<Member>, bool)> {
         let room = room_of(client, conversation)?;
         let encrypted = matches!(room.encryption_state(), EncryptionState::Encrypted);
         let me = client.user_id().map(ToOwned::to_owned);
@@ -732,35 +926,34 @@ impl Inner {
             .members_no_sync(RoomMemberships::JOIN)
             .await
             .map_err(|e| map_err(&e))?;
-        let mut out = Vec::new();
-        for m in members
-            .iter()
-            .filter(|m| Some(m.user_id()) != me.as_deref())
-            .take(MAX_MEMBERS)
-        {
+        let (picked, cut) = fit_members(
+            members
+                .iter()
+                .filter(|m| Some(m.user_id()) != me.as_deref())
+                .map(|m| {
+                    let person = Person {
+                        id: AccountId(m.user_id().to_string()),
+                        display_name: member_name(m),
+                        detail: Some(m.user_id().to_string()),
+                    };
+                    (person, m)
+                }),
+        );
+        let mut out = Vec::with_capacity(picked.len());
+        for (person, m) in picked {
             let verification = if !encrypted {
                 Verification::NotApplicable
-            } else if let Ok(Some(identity)) =
-                client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            } else if member_verified(client, m.user_id()).await {
                 Verification::Verified
             } else {
                 Verification::Unverified
             };
             out.push(Member {
-                person: Person {
-                    id: AccountId(m.user_id().to_string()),
-                    display_name: m.display_name().map_or_else(
-                        || crate::decode::local_part(m.user_id().as_str()),
-                        str::to_string,
-                    ),
-                    detail: Some(m.user_id().to_string()),
-                },
+                person,
                 verification,
             });
         }
-        Ok(out)
+        Ok((out, cut))
     }
 
     pub async fn key_backup_state(&self, client: &Client) -> Result<KeyBackupState> {
@@ -1086,7 +1279,7 @@ impl Inner {
     async fn members_verification(&self, client: &Client, room: &Room) -> Verification {
         let me = client.user_id().map(ToOwned::to_owned);
         let members = room
-            .members_no_sync(RoomMemberships::JOIN)
+            .members_no_sync(key_recipients(&room.history_visibility_or_default()))
             .await
             .unwrap_or_default();
         let (mut verified, mut total) = (0usize, 0usize);
@@ -1095,9 +1288,7 @@ impl Inner {
             .filter(|m| Some(m.user_id()) != me.as_deref())
         {
             total += 1;
-            if let Ok(Some(identity)) = client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            if member_verified(client, m.user_id()).await {
                 verified += 1;
             }
         }
@@ -1107,6 +1298,43 @@ impl Inner {
             _ => Verification::Partial,
         }
     }
+}
+
+/// Whether `user`'s keys are verified and each of their devices is signed by
+/// those keys: the room key goes to every device, so one the person did not
+/// sign (a server can add one) leaves them unverified.
+async fn member_verified(client: &Client, user: &matrix_sdk::ruma::UserId) -> bool {
+    let enc = client.encryption();
+    let (Ok(Some(identity)), Ok(devices)) = (
+        enc.get_user_identity(user).await,
+        enc.get_user_devices(user).await,
+    ) else {
+        return false;
+    };
+    all_signed(
+        identity.is_verified(),
+        devices
+            .devices()
+            .filter(|d| !d.is_deleted())
+            .map(|d| d.is_cross_signed_by_owner()),
+    )
+}
+
+/// Who gets the room key: invited people too, unless the history is for
+/// joined members only.
+fn key_recipients(
+    history: &matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility,
+) -> RoomMemberships {
+    use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+    if *history == HistoryVisibility::Joined {
+        RoomMemberships::JOIN
+    } else {
+        RoomMemberships::ACTIVE
+    }
+}
+
+fn all_signed(identity_verified: bool, mut devices_signed: impl Iterator<Item = bool>) -> bool {
+    identity_verified && devices_signed.all(|signed| signed)
 }
 
 /// The content of a text message: the text, the quote and the mentions. Checks that something
@@ -1217,6 +1445,47 @@ fn newest_first(list: &mut [Conversation]) {
     });
 }
 
+/// The time and preview of the newest message shown among `events` (oldest first, each
+/// with whether it came in plain). A time far ahead of `now` counts as only a little ahead.
+fn newest_shown(events: &[(Value, bool)], ctx: &Ctx<'_>, now: i64) -> Option<(i64, String)> {
+    events.iter().rev().find_map(|(ev, plain)| {
+        match decode(
+            ev,
+            &Ctx {
+                plain: *plain,
+                ..*ctx
+            },
+        ) {
+            Decoded::Message(m) if !m.deleted => Some((
+                crate::sync::activity_time(Some(m.sent_at_ms.unwrap_or_default()), now),
+                preview_of(&m.text),
+            )),
+            _ => None,
+        }
+    })
+}
+
+/// The members the list shows, in order, and whether someone was left out. A member with
+/// an id or names too long (anybody picks their own, a server of its own any id) is
+/// skipped, so the others are still shown; [`MAX_MEMBERS`] and [`MAX_MEMBER_BYTES`] bound
+/// the rest.
+fn fit_members<T>(list: impl IntoIterator<Item = (Person, T)>) -> (Vec<(Person, T)>, bool) {
+    let (mut out, mut used, mut cut) = (Vec::new(), 0usize, false);
+    for (p, t) in list {
+        let bytes = p.id.0.len() + p.display_name.len() + p.detail.as_ref().map_or(0, String::len);
+        if p.id.0.len() > MAX_USER_ID_BYTES || bytes > MAX_MEMBER_ENTRY_BYTES {
+            cut = true;
+            continue;
+        }
+        if out.len() >= MAX_MEMBERS || used + bytes > MAX_MEMBER_BYTES {
+            return (out, true);
+        }
+        used += bytes;
+        out.push((p, t));
+    }
+    (out, cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1248,6 +1517,106 @@ mod tests {
         let ids = |l: &[Conversation]| l.iter().map(|c| c.id.0.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&a), ["!c:x", "!a:x", "!b:x", "!m:x", "!n:x"]);
         assert_eq!(ids(&a), ids(&b));
+    }
+
+    /// Names of 64 KB (a server of its own sets any) keep the member list within a frame.
+    #[test]
+    fn the_member_list_stays_within_its_byte_bound() {
+        let person = |id: String, name: String| Person {
+            detail: Some(id.clone()),
+            id: AccountId(id),
+            display_name: name,
+        };
+        let honest = |i: usize| {
+            (
+                person(format!("@u{i}:example.invalid"), format!("U {i}")),
+                i,
+            )
+        };
+        // A few huge names and ids first never hide the honest members after them.
+        let mut list = vec![
+            (person("@big:x".into(), "x".repeat(64 * 1024)), 9000),
+            (
+                person(format!("@{}:x", "i".repeat(60_000)), "Id".into()),
+                9001,
+            ),
+        ];
+        list.extend((0..10).map(honest));
+        let (kept, cut) = fit_members(list);
+        assert!(cut);
+        assert_eq!(
+            kept.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>()
+        );
+        // A list within the bounds is whole and not marked.
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, false));
+        // Past the count it is cut and marked.
+        let (kept, cut) = fit_members((0..=MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, true));
+        // Entries at the size limit stay within the byte bound.
+        let full = |i: usize| {
+            let id = format!("@u{i:03}:x");
+            let name = "n".repeat(MAX_MEMBER_ENTRY_BYTES - 2 * id.len());
+            (person(id, name), i)
+        };
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(full));
+        let bytes: usize = kept
+            .iter()
+            .map(|(p, _)| 2 * p.id.0.len() + p.display_name.len())
+            .sum();
+        assert!(cut && bytes <= MAX_MEMBER_BYTES);
+        assert_eq!(kept.len(), MAX_MEMBER_BYTES / MAX_MEMBER_ENTRY_BYTES);
+    }
+
+    /// The newest message read from the server at start or after a clear cannot freeze the
+    /// room list with a time far ahead either.
+    #[test]
+    fn the_newest_message_of_a_room_counts_at_most_a_little_ahead() {
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@me:x",
+            room: "!r:x",
+            names: &names,
+            plain: false,
+        };
+        let ev = |id: &str, ts: i64| {
+            json!({"type": "m.room.message", "event_id": id, "sender": "@b:x",
+                "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": id}})
+        };
+        let now = 1_700_000_000_000;
+        let events = vec![(ev("old", 5), false), (ev("ahead", i64::MAX), false)];
+        assert_eq!(
+            newest_shown(&events, &ctx, now),
+            Some((now + 300_000, "ahead".to_string()))
+        );
+        assert_eq!(
+            newest_shown(&events[..1], &ctx, now),
+            Some((5, "old".to_string()))
+        );
+    }
+
+    /// A sync response with many events in one room reads its members once.
+    #[tokio::test]
+    async fn member_names_are_loaded_once_per_room_while_a_sync_is_taken_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let loads = AtomicUsize::new(0);
+        let load = || async {
+            loads.fetch_add(1, Ordering::SeqCst);
+            HashMap::from([("@b:x".to_string(), "Bob".to_string())])
+        };
+        names_cached(async {
+            for _ in 0..100 {
+                assert_eq!(remembered("!a:x", load()).await["@b:x"], "Bob");
+            }
+            remembered("!b:x", load()).await;
+        })
+        .await;
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        // Outside a sync every call reads the store, so nothing goes stale.
+        remembered("!a:x", load()).await;
+        remembered("!a:x", load()).await;
+        assert_eq!(loads.load(Ordering::SeqCst), 4);
     }
 
     #[test]
@@ -1337,6 +1706,159 @@ mod tests {
             edit_event("$1", &edit, true).unwrap_err().message(),
             TOO_LONG
         );
+    }
+
+    /// A plain message or poll in an encrypted room is what a member or the server could send
+    /// under any sender: it is shown, marked as not encrypted. A plain reaction, vote or poll
+    /// end cannot carry the mark and is left out. Encrypted ones, undecryptable ones (still
+    /// `m.room.encrypted`), deletions, state and anything in a plain room are shown as they are.
+    #[test]
+    fn plain_messages_in_an_encrypted_room_are_marked() {
+        let ev = |kind: &str, id: &str| {
+            json!({"type": kind, "event_id": id, "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"}})
+        };
+        let shown = |v: Vec<(Value, bool, bool)>| -> Vec<(String, bool)> {
+            v.iter()
+                .map(|(e, _, plain)| (e["event_id"].as_str().unwrap().to_string(), *plain))
+                .collect()
+        };
+        let batch = vec![
+            (ev("m.room.message", "$plain"), false),
+            (ev("m.room.message", "$sealed"), true),
+            (ev("m.poll.start", "$poll"), false),
+            (ev("m.reaction", "$react"), false),
+            (ev("org.matrix.msc3381.poll.response", "$vote"), false),
+            (ev("m.poll.end", "$end"), false),
+            (ev("m.room.encrypted", "$utd"), false),
+            (ev("m.room.redaction", "$del"), false),
+            (ev("m.room.member", "$join"), false),
+        ];
+        let want = |id: &str, plain: bool| (id.to_string(), plain);
+        assert_eq!(
+            shown(shown_events(batch.clone(), true)),
+            [
+                want("$plain", true),
+                want("$sealed", false),
+                want("$poll", true),
+                want("$utd", false),
+                want("$del", false),
+                want("$join", false),
+            ]
+        );
+        let open = shown(shown_events(batch.clone(), false));
+        assert_eq!(open.len(), batch.len());
+        assert!(open.iter().all(|(_, plain)| !plain));
+        // The decoder marks a message it is told is plain, and only that one.
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@me:x.invalid",
+            room: "!r:x.invalid",
+            names: &names,
+            plain: true,
+        };
+        let text = |ctx: &Ctx<'_>| match decode(&ev("m.room.message", "$m"), ctx) {
+            Decoded::Message(m) => m.text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text(&ctx), format!("{}hi", crate::decode::NOT_ENCRYPTED));
+        assert_eq!(
+            text(&Ctx {
+                plain: false,
+                ..ctx
+            }),
+            "hi"
+        );
+    }
+
+    /// In an encrypted room a bundled replacement the SDK did not decrypt is dropped (the
+    /// server could have invented it); a decrypted one, and any in a plain room, stays.
+    #[test]
+    fn a_bundled_edit_in_an_encrypted_room_needs_the_sdk_decryption() {
+        let ev = || {
+            json!({"type": "m.room.message", "event_id": "$m", "sender": "@a:x.invalid",
+            "content": {"msgtype": "m.text", "body": "hi"},
+            "unsigned": {"m.relations": {"m.replace": {"type": "m.room.message",
+                "sender": "@a:x.invalid", "content": {"m.new_content": {"body": "forged"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$m"}}},
+                "m.thread": {"count": 1}}}})
+        };
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_none());
+        assert!(v.pointer("/unsigned/m.relations/m.thread").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, true, true);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
+        let mut v = ev();
+        drop_unsealed_replace(&mut v, false, false);
+        assert!(v.pointer("/unsigned/m.relations/m.replace").is_some());
+    }
+
+    /// A member's name loses what changes the layout, and a name another member has too
+    /// carries the Matrix id.
+    #[test]
+    fn member_names_are_cleaned_and_told_apart() {
+        let id = "@mallory:x.invalid";
+        assert_eq!(
+            shown_member_name(Some("A\u{202e}b\u{200b}\n"), id, false),
+            "Ab"
+        );
+        assert_eq!(
+            shown_member_name(Some("Alice"), id, true),
+            "Alice (@mallory:x.invalid)"
+        );
+        assert_eq!(shown_member_name(Some("\u{202e}"), id, false), "mallory");
+        assert_eq!(shown_member_name(None, id, false), "mallory");
+    }
+
+    /// Invited people get the room key, and so count, unless the history is for joined
+    /// members only.
+    #[test]
+    fn invited_people_count_when_they_get_the_room_key() {
+        use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+        assert_eq!(
+            key_recipients(&HistoryVisibility::Joined),
+            RoomMemberships::JOIN
+        );
+        for h in [
+            HistoryVisibility::Shared,
+            HistoryVisibility::Invited,
+            HistoryVisibility::WorldReadable,
+        ] {
+            assert_eq!(key_recipients(&h), RoomMemberships::ACTIVE, "{h:?}");
+        }
+    }
+
+    /// A verified person with a device their keys did not sign is not verified.
+    #[test]
+    fn a_member_is_verified_only_with_every_device_signed() {
+        assert!(all_signed(true, [true, true].into_iter()));
+        assert!(!all_signed(true, [true, false].into_iter()));
+        assert!(!all_signed(false, [true].into_iter()));
+    }
+
+    /// An encrypted event whose Megolm session belongs to another account than its sender
+    /// (the server changed the sender) counts as plain; an unverified sender does not.
+    #[test]
+    fn a_session_of_another_account_vouches_for_nothing() {
+        use matrix_sdk::deserialized_responses::DeviceLinkProblem;
+        assert!(!vouches(&VerificationState::Unverified(
+            VerificationLevel::MismatchedSender
+        )));
+        // Counted as plain, such an event in an encrypted room is marked.
+        let ev = json!({"type": "m.room.message", "content": {"body": "hi"}});
+        assert_eq!(plain_state(&ev, false, true), Some(true));
+        for ok in [
+            VerificationState::Verified,
+            VerificationState::Unverified(VerificationLevel::UnverifiedIdentity),
+            VerificationState::Unverified(VerificationLevel::UnsignedDevice),
+            VerificationState::Unverified(VerificationLevel::None(
+                DeviceLinkProblem::MissingDevice,
+            )),
+        ] {
+            assert!(vouches(&ok), "{ok:?}");
+        }
     }
 }
 

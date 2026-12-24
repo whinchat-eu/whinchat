@@ -9,7 +9,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Shift+M | Open the list of messages that mention you ("@ me") |
 | Ctrl+Shift+L | Reply later: mark the open conversation, with an optional reminder |
 | Ctrl+Shift+B | Open the list of bookmarks |
-| / | In an empty composer: a list of your text snippets; Enter inserts one |
+| / | In an empty composer: a list of your text snippets. Type an abbreviation or a part of the name, Up and Down choose; a preview shows the text with its placeholders filled in, Enter puts exactly that into the composer (it is never sent from there), Esc closes |
 | Ctrl+F | Search conversations and saved messages: type three or more characters to search the saved messages of all accounts (Down moves to the results, Enter opens the message); fewer filter the conversation list |
 | Ctrl+Shift+C | Open the contacts of all accounts |
 | Ctrl+Shift+F | End the running focus profile, or open the focus profile menu |
@@ -20,6 +20,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, Ctrl+Alt+A/D/H/M/V, F1, F5, F6) are refused as the key |
 | Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
 | Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
+| Shift+Page Up | Jump to the first unread message of the conversation you work in (the line "New"); older messages load until it is there (`docs/comfort.md`). In the message list and in the composer too (there it is not "select one page up"; Shift+Up and Ctrl+Shift+Home still select). The date grid of the search filters keeps Shift+Page Up for "one year back". The button "Jump to the first unread message" above the history does the same |
 | Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
 | F6, Shift+F6 | Move the focus between areas, list, messages and composer (and the same of the second pane); Tab moves within a part |
 | Enter | Send the message (default) |
@@ -36,7 +37,8 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |
 | Ctrl+Alt+Left | Close the split view |
 | Left, Right | Move the divider of the split view by 5 % (divider focused with Tab) |
-| Shift+F10 or Menu key | Context menu of the focused conversation (open in split view, open in new window, reply later, mark as unread or read, mute, unmute) |
+| Shift+F10 or Menu key | Context menu of the focused conversation (open in split view, open in new window, reply later, mark as unread or read, mark all of the account as read, mute, unmute) |
+| Shift+F10 or Menu key on an area tile | Menu of the area: mark all as read (after a question), rename, delete; the tile "All" has only "Mark all as read" |
 | Ctrl+Shift+N | Open the conversation in a window of its own; in a chat window: move the chat back into the main window |
 | Ctrl+W | In a chat window: close it |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next or previous window of the program (main window and chat windows) |

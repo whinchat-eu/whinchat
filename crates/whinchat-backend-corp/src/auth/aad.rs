@@ -12,6 +12,7 @@
 //! Tokens never appear in errors or logs: failures report only the
 //! endpoint's `error` code and its description.
 
+use crate::net::Capped as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -292,7 +293,7 @@ async fn parse_json<T: for<'de> Deserialize<'de>>(
 ) -> Result<T> {
     let status = response.status();
     let body = response
-        .bytes()
+        .bytes_capped()
         .await
         .with_context(|| format!("Failed to read {what} response"))?;
     decode(status, &body, what)
@@ -319,7 +320,7 @@ async fn poll_result(
 ) -> Result<std::result::Result<TokenSet, PollOutcome>> {
     let status = response.status();
     let body = response
-        .bytes()
+        .bytes_capped()
         .await
         .context("Failed to read token poll response")?;
     classify_poll(status, &body)

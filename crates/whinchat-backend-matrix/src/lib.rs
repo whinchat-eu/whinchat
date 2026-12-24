@@ -68,6 +68,7 @@ pub mod fuzzing {
             own: "@a:example.invalid",
             room: "!r:example.invalid",
             names: &names,
+            plain: false,
         };
         let mut list = Vec::new();
         collect(&v, &mut list, 0);
@@ -268,6 +269,7 @@ a=mid:x
             own: "@a:example.invalid",
             room: "!r:example.invalid",
             names: &names,
+            plain: false,
         };
         let _ = decode(&ev, &ctx);
     }

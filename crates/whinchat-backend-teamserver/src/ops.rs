@@ -5,7 +5,7 @@
 //! reactions, pins, read state, mute, presence, people and teams (as spaces).
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use whinchat_protocol::privacy::feature;
@@ -22,11 +22,19 @@ use crate::rich;
 
 /// The most posts of one page the server gives.
 const PAGE: usize = 200;
+/// The most posts of one page of a channel's history: a page of posts that each hold the
+/// longest text the server takes, escaped, still stays below the largest answer read.
+const POST_PAGE: usize = 50;
 /// The most messages `messages` returns, however many are asked for.
 const MAX_MESSAGES: usize = 1000;
 /// How often a send is repeated after a failed connection (the server takes a repeat of the
-/// same `pending_post_id` for the same post).
+/// same `pending_post_id` for the same post, within `Timing::send_window`).
 const SEND_TRIES: u32 = 3;
+
+/// The wait before the repeat of a send after `attempt` tries.
+fn pause(attempt: u32) -> Duration {
+    Duration::from_millis(300 * u64::from(attempt))
+}
 
 fn bad_id(what: &'static str) -> Error {
     Error::new(ErrorKind::NotFound, format!("No such {what}"))
@@ -204,8 +212,9 @@ impl Inner {
         let want = limit.clamp(1, MAX_MESSAGES);
         let mut posts: Vec<Post> = Vec::new();
         let mut page = 0usize;
+        // The same page size for every page: the server counts the offset in pages.
+        let per = want.min(POST_PAGE);
         while posts.len() < want {
-            let per = (want - posts.len()).min(PAGE);
             let list: PostList = self
                 .fetch(
                     Req::get(
@@ -218,12 +227,15 @@ impl Inner {
                 )
                 .await?;
             let got = list.order.len();
+            let before = posts.len();
             posts.extend(list.listed().into_iter().cloned());
-            if got < per {
+            // (A page whose listed posts are all missing would otherwise be asked for forever.)
+            if got < per || posts.len() == before {
                 break;
             }
             page += 1;
         }
+        posts.truncate(want);
         self.posts_to_messages(s, posts).await
     }
 
@@ -281,6 +293,7 @@ impl Inner {
             "file_ids": files,
             "pending_post_id": pending,
         });
+        let started = Instant::now();
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -290,9 +303,14 @@ impl Inner {
             match sent {
                 Ok(r) => return r.ok()?.parse(),
                 // A connection that broke: the server may or may not have the post. Sending the
-                // same `pending_post_id` again is safe either way.
-                Err(e) if e.kind() == ErrorKind::Network && attempt < SEND_TRIES => {
-                    tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
+                // same `pending_post_id` again is safe either way, while the server remembers it
+                // (a timeout comes late).
+                Err(e)
+                    if e.kind() == ErrorKind::Network
+                        && attempt < SEND_TRIES
+                        && started.elapsed() + pause(attempt) < self.env.timing.send_window =>
+                {
+                    tokio::time::sleep(pause(attempt)).await;
                 }
                 Err(e) => return Err(e),
             }

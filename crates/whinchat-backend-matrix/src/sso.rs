@@ -72,7 +72,7 @@ pub(crate) fn hidden(c: char) -> bool {
 
 /// A display name the interface can show: no control or bidirectional characters, trimmed
 /// and shortened.
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let flat: String = name.chars().filter(|c| !hidden(*c)).collect();
     flat.trim().chars().take(MAX_NAME_CHARS).collect()
 }
@@ -321,7 +321,10 @@ impl Inner {
         let token = login_token(address, &pending.redirect)?;
         let server = self.server()?;
         self.check_transport(&server, self.policy()).await?;
-        if let Some(data) = &self.env.data_dir {
+        // As for the password: only a keyring sign-in replaces the store on disk.
+        if self.env.secrets.is_keyring()
+            && let Some(data) = &self.env.data_dir
+        {
             crate::profile::remove_store(data, &self.profile);
         }
         let passphrase = crate::ops::new_store_passphrase()?;

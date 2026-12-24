@@ -1,4 +1,5 @@
-//! Text snippets: named texts with placeholders, expanded locally.
+//! Text snippets: named texts with placeholders, expanded locally. A snippet may carry an
+//! abbreviation (a short word without spaces) that finds it first in the picker.
 //!
 //! The expansion is a pure function of the template and a context; it reads untrusted
 //! text (an imported file), so it never panics, never recurses and bounds its output.
@@ -171,9 +172,13 @@ pub enum Problem {
     ControlInName,
     EmptyText,
     LongText,
+    /// The abbreviation is too long or holds a space or a control character.
+    BadAbbr,
 }
 
 pub const MAX_NAME_CHARS: usize = 64;
+/// The longest abbreviation (characters).
+pub const MAX_ABBR_CHARS: usize = 16;
 
 /// Checks a snippet; returns the trimmed name.
 pub fn check(name: &str, text: &str) -> Result<String, Problem> {
@@ -196,25 +201,49 @@ pub fn check(name: &str, text: &str) -> Result<String, Problem> {
     Ok(name.to_string())
 }
 
+/// Checks an abbreviation; returns it trimmed and without a leading `/` (the picker shows one
+/// in front of it). Empty is allowed (a snippet without one).
+pub fn check_abbr(abbr: &str) -> Result<String, Problem> {
+    let abbr = abbr.trim().trim_start_matches('/');
+    if abbr.chars().count() > MAX_ABBR_CHARS
+        || abbr.chars().any(|c| c.is_whitespace() || is_unsafe(c))
+    {
+        return Err(Problem::BadAbbr);
+    }
+    Ok(abbr.to_string())
+}
+
 /// The largest import file (bytes).
 pub const MAX_IMPORT_BYTES: usize = 1024 * 1024;
 /// The most snippets one import file may carry.
 pub const MAX_IMPORT_ITEMS: usize = 500;
 const FORMAT: &str = "whinchat-snippets";
 
-/// Snippets as the export file: plain JSON for the person to keep or share.
-pub fn export(items: &[(String, String)]) -> String {
+/// A snippet of the export file: name, abbreviation (`""` for none) and text.
+pub type Item = (String, String, String);
+
+/// Snippets `(name, abbreviation, text)` as the export file: plain JSON for the person to
+/// keep or share. An empty abbreviation is left out, so a file without any reads in builds
+/// that do not know the field.
+pub fn export(items: &[Item]) -> String {
     let list: Vec<Value> = items
         .iter()
-        .map(|(n, t)| json!({"name": n, "text": t}))
+        .map(|(n, a, t)| {
+            if a.is_empty() {
+                json!({"name": n, "text": t})
+            } else {
+                json!({"name": n, "abbr": a, "text": t})
+            }
+        })
         .collect();
     serde_json::to_string_pretty(&json!({"format": FORMAT, "version": 1, "snippets": list}))
         .unwrap_or_default()
 }
 
-/// Reads an export file. Entries that do not pass [`check`] are left out and counted.
-/// `None` for a file that is not a snippet file at all.
-pub fn parse_import(text: &str) -> Option<(Vec<(String, String)>, usize)> {
+/// Reads an export file as `(name, abbreviation, text)`. Entries that do not pass [`check`]
+/// are left out and counted; an abbreviation that is missing or does not pass
+/// [`check_abbr`] is empty. `None` for a file that is not a snippet file at all.
+pub fn parse_import(text: &str) -> Option<(Vec<Item>, usize)> {
     if text.len() > MAX_IMPORT_BYTES {
         return None;
     }
@@ -234,7 +263,11 @@ pub fn parse_import(text: &str) -> Option<(Vec<(String, String)>, usize)> {
             .get("name")
             .and_then(Value::as_str)
             .zip(item.get("text").and_then(Value::as_str))
-            .and_then(|(n, t)| check(n, t).ok().map(|n| (n, t.to_string())));
+            .and_then(|(n, t)| check(n, t).ok().map(|n| (n, t.to_string())))
+            .map(|(n, t)| {
+                let abbr = item.get("abbr").and_then(Value::as_str).unwrap_or("");
+                (n, check_abbr(abbr).unwrap_or_default(), t)
+            });
         match pair {
             Some(p) => good.push(p),
             None => bad += 1,
@@ -382,14 +415,66 @@ mod tests {
     }
 
     #[test]
+    fn an_abbreviation_is_checked() {
+        assert_eq!(check_abbr("").unwrap(), "");
+        assert_eq!(check_abbr("  ").unwrap(), "");
+        assert_eq!(check_abbr(" gr ").unwrap(), "gr");
+        assert_eq!(check_abbr("grüße/1").unwrap(), "grüße/1");
+        assert_eq!(check_abbr(" //gr").unwrap(), "gr");
+        assert_eq!(check_abbr("/").unwrap(), "");
+        assert_eq!(check_abbr(&"a".repeat(MAX_ABBR_CHARS)).unwrap().len(), 16);
+        assert_eq!(
+            check_abbr(&"ä".repeat(MAX_ABBR_CHARS + 1)),
+            Err(Problem::BadAbbr)
+        );
+        for bad in [
+            "a b",
+            "a\tb",
+            "a\u{0}",
+            "a\u{202e}b",
+            "a\u{200b}",
+            "a\u{a0}b",
+        ] {
+            assert_eq!(check_abbr(bad), Err(Problem::BadAbbr), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn export_and_import_round_trip() {
         let items = vec![
-            ("Greeting".to_string(), "Hi {name},\nbest, {me}".to_string()),
-            ("Ünï".to_string(), "😀 {{x}}".to_string()),
+            (
+                "Greeting".to_string(),
+                "gr".to_string(),
+                "Hi {name},\nbest, {me}".to_string(),
+            ),
+            ("Ünï".to_string(), String::new(), "😀 {{x}}".to_string()),
         ];
         let text = export(&items);
+        assert_eq!(text.matches("\"abbr\"").count(), 1, "{text}");
         let (back, bad) = parse_import(&text).unwrap();
         assert_eq!((back, bad), (items, 0));
+    }
+
+    #[test]
+    fn an_old_export_and_a_bad_abbreviation_import_without_one() {
+        // A file of a build without abbreviations.
+        let (good, bad) = parse_import(
+            r#"{"format":"whinchat-snippets","version":1,"snippets":[{"name":"Old","text":"t"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (good, bad),
+            (vec![("Old".into(), String::new(), "t".into())], 0)
+        );
+        // A bad abbreviation costs the abbreviation, not the snippet.
+        let (good, bad) = parse_import(
+            r#"{"format":"whinchat-snippets","snippets":[
+                {"name":"a","abbr":"x y","text":"t"},{"name":"b","abbr":5,"text":"t"},
+                {"name":"c","abbr":" ok ","text":"t"}]}"#,
+        )
+        .unwrap();
+        let abbrs: Vec<&str> = good.iter().map(|(_, a, _)| a.as_str()).collect();
+        assert_eq!((abbrs, bad), (vec!["", "", "ok"], 0));
     }
 
     #[test]

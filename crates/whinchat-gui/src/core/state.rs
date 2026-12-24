@@ -280,6 +280,7 @@ impl Slot {
     }
 }
 
+#[derive(Clone)]
 struct Selected {
     account: String,
     id: ConversationId,
@@ -343,6 +344,7 @@ pub struct Applied {
 mod actions;
 mod ai_view;
 mod callring;
+mod catchup;
 mod comfort;
 mod convo;
 pub use convo::ConvoBits;
@@ -405,6 +407,8 @@ pub struct State {
     pub calls_hide_ip: bool,
     /// Unread counters by conversation key; they outlive list reloads.
     unread: HashMap<String, u32>,
+    /// The line "New" of conversations opened with unread messages, by key (`state/catchup.rs`).
+    first_new: HashMap<String, catchup::FirstNew>,
     selected: Option<Selected>,
     title: String,
     messages: Vec<Msg>,
@@ -479,6 +483,7 @@ impl State {
             notification_hide_content: init.settings.notification_hide_content,
             calls_hide_ip: init.settings.calls_hide_ip,
             unread: HashMap::new(),
+            first_new: HashMap::new(),
             selected: None,
             title: String::new(),
             messages: Vec::new(),
@@ -747,6 +752,7 @@ impl State {
     fn forget(&mut self, key: &str) {
         let prefix = format!("{key}|");
         self.unread.retain(|k, _| !k.starts_with(&prefix));
+        self.first_new.retain(|k, _| !k.starts_with(&prefix));
         self.unlocked.retain(|(k, _)| !k.starts_with(&prefix));
         self.traffic.remove_account(key);
         self.spaces_forget(key);
@@ -1232,7 +1238,7 @@ impl State {
         }
         self.focus = 0;
         self.cache_ui.jump.clear();
-        self.unread.remove(&key);
+        self.take_unread(&key, true);
         self.reset_older(&key);
         self.title = title;
         self.messages.clear();
@@ -1271,7 +1277,7 @@ impl State {
             conversation: id.clone(),
         };
         self.focus = 1;
-        self.unread.remove(&key);
+        self.take_unread(&key, true);
         self.reset_older(&key);
         self.second = Some(Pane {
             sel: Selected {
@@ -1307,16 +1313,17 @@ impl State {
     pub fn set_focus(&mut self, n: u8) -> Option<SelectJob> {
         self.focus = u8::from(n == 1 && self.second.is_some());
         let sel = if self.focus == 1 {
-            &self.second.as_ref()?.sel
+            self.second.as_ref()?.sel.clone()
         } else {
-            self.selected.as_ref()?
+            self.selected.clone()?
         };
-        self.unread.remove(&sel.key)?;
+        self.take_unread(&sel.key, false)?;
+        self.resolve_first_new(&sel.account, &sel.id);
         let slot = self.slot(&sel.account)?;
         Some(SelectJob {
-            account_key: sel.account.clone(),
+            account_key: sel.account,
             account: slot.account.id.clone(),
-            conversation: sel.id.clone(),
+            conversation: sel.id,
         })
     }
 
@@ -1343,16 +1350,15 @@ impl State {
         let is = |s: &Selected| s.account == account && s.id == *conversation;
         if self.selected.as_ref().is_some_and(is) {
             self.messages = merge_history(std::mem::take(&mut self.messages), loaded);
-            true
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             p.messages = merge_history(std::mem::take(&mut p.messages), loaded);
-            true
         } else if let Some(list) = self.win_messages_mut(account, conversation) {
             *list = merge_history(std::mem::take(list), loaded);
-            true
         } else {
-            false
+            return false;
         }
+        self.resolve_first_new(account, conversation);
+        true
     }
 
     pub fn unlock_external(&mut self, account: &str, conversation: &str, message: &str) {
@@ -1766,7 +1772,14 @@ impl State {
             .map(|m| self.row_of(conv_key, m, &counts))
             .collect();
         // After the rows: they read the wire messages, which may start the session.
-        self.mls_mark_plain(conv_key, messages, rows)
+        let mut rows = self.mls_mark_plain(conv_key, messages, rows);
+        if let Some(row) = self
+            .first_new_index(conv_key, messages)
+            .and_then(|i| rows.get_mut(i))
+        {
+            row.first_new = true;
+        }
+        rows
     }
 
     fn row_of(&self, conv_key: &str, m: &Msg, counts: &HashMap<String, usize>) -> MsgRow {

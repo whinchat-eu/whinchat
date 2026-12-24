@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
         || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
-        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || manual.visible || wizard.shown
+        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || manual.visible || wizard.shown || readAllConfirm.visible
     readonly property alias keysViewItem: keysView
     readonly property alias wizardItem: wizard
     readonly property alias helpItem: helpDialog
@@ -25,6 +25,7 @@ ApplicationWindow {
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
+    readonly property alias readAllDialog: readAllConfirm
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -411,6 +412,7 @@ ApplicationWindow {
         settings.closePopups()
         security.close()
         spaceRooms.close()
+        readAllConfirm.close()
         members.close()
         personVerify.close()
         sidebar.closePopups()
@@ -608,6 +610,12 @@ ApplicationWindow {
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: sidebar.conversationList.nextUnread()
     }
+    // The first unread message of the conversation the person works in (the line "New").
+    Shortcut {
+        sequence: "Shift+PgUp"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: (win.splitActive && App.focusedPane === 1 ? view1 : view0).jumpToNew()
+    }
     Shortcut {
         sequence: "F6"
         enabled: !win.showSignIn && !win.modalOpen
@@ -697,6 +705,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
                     onCalendarRequested: win.openCalendar()
+                    onMarkAllReadRequested: (accountId, areaId, spaceId, name) => readAllConfirm.ask(accountId, areaId, spaceId, name)
                     onContactsRequested: win.openContacts()
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
@@ -720,6 +729,7 @@ ApplicationWindow {
                     onFocusSettingsRequested: win.openSettings("focus")
                     onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                     onSpaceRoomsRequested: (accountId, spaceId, name, invited) => spaceRooms.show(accountId, spaceId, name, invited)
+                    onMarkAllReadRequested: (accountId, areaId, spaceId, name) => readAllConfirm.ask(accountId, areaId, spaceId, name)
                 }
                 Item {
                     id: panes
@@ -853,6 +863,26 @@ ApplicationWindow {
     }
     SpaceRoomsDialog {
         id: spaceRooms
+    }
+    // "Mark all as read" of an account, an area or a space asks first (docs/comfort.md).
+    ConfirmDialog {
+        id: readAllConfirm
+        objectName: "readAllConfirm"
+        property string accountId
+        property string areaId
+        property string spaceId
+        property string name
+        function ask(account, area, space, label) {
+            accountId = account
+            areaId = area
+            spaceId = space
+            name = label
+            open()
+        }
+        title: App.tr("mark-all-read-title", App.revision)
+        message: App.trArgs("mark-all-read-text", JSON.stringify({ name: name }), App.revision)
+        confirmText: App.tr("mark-all-read-ok", App.revision)
+        onConfirmed: Comfort.markAllRead(accountId, areaId, spaceId)
     }
     MembersDialog {
         id: members

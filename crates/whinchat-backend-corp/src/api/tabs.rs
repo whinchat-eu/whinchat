@@ -8,6 +8,7 @@
 //! moves, and rename / remove / copy link through the same services.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -488,7 +489,7 @@ async fn pinned(client: &TeamsClient, channel_id: &str) -> Result<Vec<serde_json
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await?;
     let mut tabs = v
         .get("value")
@@ -546,7 +547,7 @@ pub(crate) async fn app_facts(client: &TeamsClient, app_id: &str) -> (AppFlags, 
             .ok()?
             .error_for_status()
             .ok()?
-            .json()
+            .json_capped()
             .await
             .ok()?;
         Some((
@@ -749,7 +750,7 @@ pub async fn app_about(client: &TeamsClient, app_id: &str) -> Result<AppAbout> {
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await?;
     Ok(about_from(&d))
 }
@@ -766,7 +767,7 @@ async fn can_update_tabs(client: &TeamsClient, team_id: &str) -> bool {
             ))
             .await
             .ok()?
-            .json()
+            .json_capped()
             .await
             .ok()
     }
@@ -785,7 +786,7 @@ async fn can_update_tabs(client: &TeamsClient, team_id: &str) -> bool {
             .graph_get(&format!("/groups/{team_id}/owners?$select=id&$top=999"))
             .await
             .ok()?
-            .json()
+            .json_capped()
             .await
             .ok()?;
         Some(
@@ -1399,7 +1400,7 @@ pub async fn start_conversation(
     let reply: serde_json::Value = client
         .chat_post(&url, &body)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Post reply")?;
     let root = reply
@@ -1415,7 +1416,7 @@ pub async fn start_conversation(
     let thread: serde_json::Value = client
         .chat_get(&thread_url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel thread")?;
     let name = &tab.id;

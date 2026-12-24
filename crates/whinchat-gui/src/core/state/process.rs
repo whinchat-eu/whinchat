@@ -186,7 +186,11 @@ impl State {
     }
 
     /// The messages of the pane that shows the conversation.
-    fn pane_list(&self, account: &str, conversation: &ConversationId) -> Option<&Vec<Msg>> {
+    pub(super) fn pane_list(
+        &self,
+        account: &str,
+        conversation: &ConversationId,
+    ) -> Option<&Vec<Msg>> {
         let is = |s: &super::Selected| s.account == account && s.id == *conversation;
         if self.selected.as_ref().is_some_and(is) {
             Some(&self.messages)
@@ -270,6 +274,7 @@ impl State {
         let ck = conv_key(&job.account_key, &job.conversation.0);
         if let Some(list) = self.pane_list_mut(&job.account_key, &job.conversation) {
             *list = merge_history(std::mem::take(list), window);
+            self.resolve_first_new(&job.account_key, &job.conversation);
         }
         if let Some(o) = self.procs.older.get_mut(&ck) {
             o.loading = false;

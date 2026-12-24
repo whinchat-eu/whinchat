@@ -4,6 +4,7 @@
 //! The part of the app's quick views that message actions need: the reminders
 //! stream.
 
+use crate::net::Capped as _;
 use anyhow::Result;
 
 use super::client::TeamsClient;
@@ -32,7 +33,7 @@ pub async fn reminder_records(client: &TeamsClient) -> Result<(Vec<serde_json::V
         } else {
             format!("{back}&pageSize=100")
         };
-        v = client.chat_get(&url).await?.json().await?;
+        v = client.chat_get(&url).await?.json_capped().await?;
         all.extend(v["messages"].as_array().cloned().unwrap_or_default());
     }
     Ok((all, whole))
@@ -44,7 +45,7 @@ async fn read(client: &TeamsClient, conv: &str) -> Result<serde_json::Value> {
         client.chat_service_url()
     );
     match client.chat_get(&url).await {
-        Ok(r) => Ok(r.json().await?),
+        Ok(r) => Ok(r.json_capped().await?),
         // Someone who has never saved (or followed) anything has no such
         // stream yet: the chat service answers 404, and the list is empty.
         Err(e) if is_missing(&e) => Ok(serde_json::json!({ "messages": [] })),

@@ -15,6 +15,7 @@
 //! - Get email address: the middle tier's `beta/channels/{id}/email`.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result, bail};
 
 use super::client::TeamsClient;
@@ -158,7 +159,7 @@ pub async fn properties(client: &TeamsClient, channel: &str) -> Result<serde_jso
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     Ok(v.get("properties").cloned().unwrap_or_default())
@@ -349,7 +350,12 @@ pub fn follow_all_rc_change(existing: &str, now_mark: &str, follow: bool) -> Opt
 /// properties) as Manage notifications needs it.
 pub async fn chat_conversation(client: &TeamsClient, chat: &str) -> Result<serde_json::Value> {
     let url = format!("{}?view=msnp24Equivalent", conversation_url(client, chat));
-    client.chat_get(&url).await?.json().await.context("Chat")
+    client
+        .chat_get(&url)
+        .await?
+        .json_capped()
+        .await
+        .context("Chat")
 }
 
 /// The mark Teams stores in followAllRc: the newest message's time (its id),
@@ -524,7 +530,7 @@ pub async fn create_channel(
         .send()
         .await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         // A name in use (also by a recently deleted channel) comes back as
         // a 400/409 that names it; Teams says "Channel name is already
@@ -643,7 +649,7 @@ async fn create_private_channel(
         .send()
         .await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         let lower = text.to_lowercase();
         if status.as_u16() == 409 || lower.contains("already") || lower.contains("duplicate") {
@@ -721,7 +727,7 @@ pub async fn add_private_channel_members(
     let thread: serde_json::Value = client
         .chat_get(&thread_url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     let own =
@@ -739,7 +745,7 @@ pub async fn add_private_channel_members(
         .send()
         .await?;
     let status = resp.status();
-    let v: serde_json::Value = resp.json().await.unwrap_or_default();
+    let v: serde_json::Value = resp.json_capped().await.unwrap_or_default();
     anyhow::ensure!(status.is_success(), "Add channel members: {status}");
     if let Some(bad) = v
         .get("multipleStatus")
@@ -809,7 +815,7 @@ pub async fn leave_channel(
     let thread: serde_json::Value = client
         .chat_get(&thread_url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     let own = private_channel_group(&thread["properties"]);
@@ -951,7 +957,7 @@ pub async fn update_membership(
         .send()
         .await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
     let code = v["errorCode"]
         .as_str()
@@ -1127,7 +1133,7 @@ pub async fn thread_members_in_order(
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Members")?;
     Ok(roster_from(&v).into_iter().map(|m| m.mri).collect())
@@ -1232,7 +1238,7 @@ pub async fn team_roster(client: &TeamsClient, team_thread: &str) -> Result<Vec<
         let v: serde_json::Value = client
             .chat_get(&url)
             .await?
-            .json()
+            .json_capped()
             .await
             .context("Members")?;
         anyhow::Ok(roster_from(&v))
@@ -1323,7 +1329,7 @@ pub async fn join_requests(client: &TeamsClient, group_id: &str) -> Result<Vec<J
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await
         .context("Join requests")?;
     Ok(join_requests_from(&v, group_id))
@@ -1410,7 +1416,7 @@ pub async fn delete_channel(
     let thread: serde_json::Value = client
         .chat_get(&thread_url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     if let Some(own) = private_channel_group(&thread["properties"]) {
@@ -1639,7 +1645,7 @@ async fn email_request(
         .await?
         .error_for_status()
         .context("Channel email")?;
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     Ok(serde_json::from_str(&text).unwrap_or_default())
 }
 
@@ -1692,7 +1698,7 @@ pub async fn new_posts_at_bottom(client: &TeamsClient) -> Result<bool> {
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("User properties")?;
     Ok(v.get("enableChannelsV2").and_then(|x| x.as_str()) != Some("false"))
@@ -1723,7 +1729,12 @@ pub async fn space_admin_settings(client: &TeamsClient, team_thread: &str) -> Re
         client.chat_service_url(),
         enc(team_thread)
     );
-    let v: serde_json::Value = client.chat_get(&url).await?.json().await.context("Team")?;
+    let v: serde_json::Value = client
+        .chat_get(&url)
+        .await?
+        .json_capped()
+        .await
+        .context("Team")?;
     Ok(v["properties"]["spaceAdminSettings"]
         .as_str()
         .unwrap_or_default()
@@ -1959,7 +1970,7 @@ pub async fn team_default_picture(client: &TeamsClient, name: &str) -> Result<Ve
         .await?
         .error_for_status()
         .context("Default team picture")?
-        .bytes()
+        .bytes_capped()
         .await?;
     // Teams' service answers with the picture's bytes or, in some regions,
     // with them base64-encoded.
@@ -1970,7 +1981,7 @@ pub async fn team_default_picture(client: &TeamsClient, name: &str) -> Result<Ve
     {
         return Ok(raw);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 /// Set a team's picture (`POST {mt}/beta/teams/{group}/profilepicture?threadId={teamThread}`
@@ -2023,7 +2034,7 @@ pub async fn team_join_code(
     }
     let resp = req.send().await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if status.as_u16() == 404 || status.as_u16() == 204 {
         return Ok(None);
     }
@@ -2154,7 +2165,7 @@ pub async fn channel_settings(client: &TeamsClient, channel: &str) -> Result<Cha
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     Ok(channel_settings_from(
@@ -2203,7 +2214,7 @@ async fn named_members(client: &TeamsClient, url: &str) -> Result<Vec<Moderation
     let v: serde_json::Value = client
         .chat_get(url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Members")?;
     let mut out = Vec::new();
@@ -2222,7 +2233,7 @@ async fn named_members(client: &TeamsClient, url: &str) -> Result<Vec<Moderation
                     "/users/{oid}?$select=displayName,mail,userPrincipalName"
                 ))
                 .await
-            && let Ok(u) = resp.json::<serde_json::Value>().await
+            && let Ok(u) = resp.json_capped::<serde_json::Value>().await
         {
             p.name = u["displayName"].as_str().unwrap_or_default().to_string();
             p.mail = u["mail"]
@@ -2309,7 +2320,7 @@ pub async fn profile_search(
         .send()
         .await?
         .error_for_status()?;
-    let v: serde_json::Value = resp.json().await.context("Profile search")?;
+    let v: serde_json::Value = resp.json_capped().await.context("Profile search")?;
     Ok(v.as_array()
         .into_iter()
         .flatten()
@@ -2492,7 +2503,12 @@ pub async fn mention_channels(
             client.chat_service_url(),
             enc(team_thread)
         );
-        let v: serde_json::Value = client.chat_get(&url).await?.json().await.context("Team")?;
+        let v: serde_json::Value = client
+            .chat_get(&url)
+            .await?
+            .json_capped()
+            .await
+            .context("Team")?;
         if let Ok(mut c) = CACHE.lock() {
             c.get_or_insert_with(HashMap::new).insert(
                 team_thread.to_string(),
@@ -2624,7 +2640,7 @@ pub async fn search_add_candidates(client: &TeamsClient, query: &str) -> Result<
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await
         .context("Search")?;
     Ok(v["value"]
@@ -2645,7 +2661,7 @@ pub async fn group_people(client: &TeamsClient, group_id: &str) -> Result<Vec<Ad
             "/groups/{group_id}/transitiveMembers/microsoft.graph.user?$select=id,displayName,mail,userPrincipalName&$top=999"
         ))
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Group members")?;
     Ok(v["value"]
@@ -2678,7 +2694,7 @@ pub async fn team_member_mris(client: &TeamsClient, team_thread: &str) -> Result
     let v: serde_json::Value = client
         .chat_get(&url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Members")?;
     Ok(v["members"]
@@ -2736,7 +2752,7 @@ pub async fn add_team_members(
         .send()
         .await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         bail!(
             "Add members: {status} {}",
@@ -2912,7 +2928,7 @@ pub async fn analytics(
         .await?
         .error_for_status()
         .context("Analytics")?
-        .json()
+        .json_capped()
         .await
         .context("Analytics")?;
     analytics_from(&v)
@@ -3025,7 +3041,7 @@ pub async fn cross_team_analytics(
         .await?
         .error_for_status()
         .context("Analytics")?
-        .json()
+        .json_capped()
         .await
         .context("Analytics")?;
     cross_team_analytics_from(&v)
@@ -3108,7 +3124,7 @@ pub async fn channel_group(client: &TeamsClient, channel: &str) -> Result<String
     let thread: serde_json::Value = client
         .chat_get(&thread_url)
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel")?;
     private_channel_group(&thread["properties"]).context("Not a private or shared channel")
@@ -3132,7 +3148,7 @@ pub async fn channel_members(
             enc(channel)
         ))
         .await?
-        .json()
+        .json_capped()
         .await
         .context("Channel members")?;
     Ok(v["value"]
@@ -3188,7 +3204,7 @@ pub async fn share_with_team_owner(
         .send()
         .await?;
     let status = resp.status();
-    let v: serde_json::Value = resp.json().await.unwrap_or_default();
+    let v: serde_json::Value = resp.json_capped().await.unwrap_or_default();
     anyhow::ensure!(
         status.is_success(),
         "We couldn't send the invite. ({status})"
@@ -3253,7 +3269,7 @@ pub async fn shared_with_teams(client: &TeamsClient, channel: &str) -> Result<se
         .await?
         .error_for_status()
         .context("Shared with")?
-        .json()
+        .json_capped()
         .await
         .context("Shared with")
 }
@@ -3299,7 +3315,7 @@ pub async fn channel_invitations(client: &TeamsClient, channel: &str) -> Result<
         .await?
         .error_for_status()
         .context("Sent invites")?
-        .json()
+        .json_capped()
         .await
         .context("Sent invites")
 }
@@ -3396,7 +3412,7 @@ pub async fn invitations(client: &TeamsClient) -> Result<Vec<ChannelInvitation>>
         .await?
         .error_for_status()
         .context("Pending invites")?
-        .json()
+        .json_capped()
         .await
         .context("Pending invites")?;
     Ok(invitations_from(&v))

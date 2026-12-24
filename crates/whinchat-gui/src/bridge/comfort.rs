@@ -29,6 +29,14 @@ pub mod qobject {
         #[cxx_name = "markUnread"]
         fn mark_unread(self: &Comfort, account_id: &QString, conv_id: &QString, unread: bool);
         #[qinvokable]
+        #[cxx_name = "markAllRead"]
+        fn mark_all_read(
+            self: &Comfort,
+            account_id: &QString,
+            area_id: &QString,
+            space_id: &QString,
+        );
+        #[qinvokable]
         #[cxx_name = "emojiUsed"]
         fn emoji_used(self: &Comfort, emoji: &QString);
     }
@@ -87,6 +95,14 @@ impl qobject::Comfort {
             account: account_id.to_string(),
             conversation: conv_id.to_string(),
             unread,
+        });
+    }
+
+    pub fn mark_all_read(&self, account_id: &QString, area_id: &QString, space_id: &QString) {
+        send(ComfortCommand::MarkAllRead {
+            account: account_id.to_string(),
+            area: area_id.to_string(),
+            space: space_id.to_string(),
         });
     }
 

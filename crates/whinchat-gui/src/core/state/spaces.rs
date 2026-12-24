@@ -108,7 +108,7 @@ impl State {
 
     /// The ids of the rooms below `space`, nested spaces included. A loop of
     /// spaces ends where it closes.
-    fn space_members(&self, account: &str, space: &str) -> BTreeSet<String> {
+    pub(super) fn space_members(&self, account: &str, space: &str) -> BTreeSet<String> {
         let list = self
             .spaces
             .by_account

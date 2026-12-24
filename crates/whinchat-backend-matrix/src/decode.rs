@@ -22,6 +22,8 @@ use whinchat_protocol::{
 
 /// The text shown for a message that could not be decrypted (no keys yet).
 pub const UNDECRYPTABLE: &str = "[This message could not be decrypted]";
+/// The mark before the text of a message that came in plain into an encrypted room.
+pub const NOT_ENCRYPTED: &str = "[Not encrypted] ";
 /// The most messages a [`Timeline`] remembers.
 pub const MAX_ENTRIES: usize = 4000;
 /// The longest text kept in a preview of a quoted message.
@@ -30,6 +32,13 @@ const PREVIEW_CHARS: usize = 80;
 const MAX_MENTIONS: usize = 100;
 /// The most different reaction keys a message keeps; a new key past them is dropped.
 const MAX_REACTION_KEYS: usize = 100;
+/// The longest reaction key taken in (an emoji or a short text; ours sends at most 64
+/// bytes): with [`MAX_REACTION_KEYS`] a message stays far within a frame.
+const MAX_REACTION_KEY_BYTES: usize = 1024;
+/// The most reactions a message keeps, as many as a poll keeps voters.
+const MAX_REACTIONS: usize = 10_000;
+/// The most events of one person with the same key a message keeps; they count once.
+const MAX_REACTION_COPIES: usize = 4;
 
 /// What the decoder needs to know about the account and the room.
 pub struct Ctx<'a> {
@@ -38,6 +47,9 @@ pub struct Ctx<'a> {
     pub room: &'a str,
     /// Display names by Matrix id; unknown ids show their local part.
     pub names: &'a HashMap<String, String>,
+    /// The event came in plain into an encrypted room: its text is marked with
+    /// [`NOT_ENCRYPTED`]. Set by the caller per event, never from the event itself.
+    pub plain: bool,
 }
 
 impl Ctx<'_> {
@@ -116,6 +128,14 @@ pub fn find_mentions(
         if let Some(n) = names.get(*id).filter(|n| !n.is_empty()) {
             candidates.push(format!("@{n}"));
             candidates.push(n.clone());
+            // A name two members share is shown with the id; the text has the bare name.
+            if let Some(bare) = n
+                .strip_suffix(&format!(" ({id})"))
+                .filter(|b| !b.is_empty())
+            {
+                candidates.push(format!("@{bare}"));
+                candidates.push(bare.to_string());
+            }
         }
         for c in candidates {
             if let Some(byte) = body.find(&c) {
@@ -198,7 +218,7 @@ fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
         return None;
     }
     let new = c.get("m.new_content")?;
-    let text = crate::rich::text_of(new)?;
+    let text = marked(ctx, crate::rich::text_of(new)?);
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
     Some((text, mentions, mentions_own_id(new, ctx)))
@@ -209,16 +229,18 @@ fn is_html(c: &Value) -> bool {
     s(c, "format") == Some(crate::rich::HTML_FORMAT) && s(c, "formatted_body").is_some()
 }
 
+/// The file name of a media event as the sender wrote it.
+fn raw_file_name(c: &Value) -> &str {
+    s(c, "filename").or_else(|| s(c, "body")).unwrap_or("file")
+}
+
 fn media_of(c: &Value, msgtype: &str, event_id: &str) -> Option<Attachment> {
     if !matches!(msgtype, "m.image" | "m.file" | "m.audio" | "m.video") {
         return None;
     }
     let info = c.get("info").unwrap_or(&Value::Null);
     let mime = s(info, "mimetype").unwrap_or_default().to_string();
-    let name = s(c, "filename")
-        .or_else(|| s(c, "body"))
-        .unwrap_or("file")
-        .to_string();
+    let name = whinchat_protocol::sanitize_filename(raw_file_name(c));
     Some(Attachment {
         id: AttachmentId(event_id.to_string()),
         name,
@@ -252,7 +274,9 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
         "m.reaction" => {
             let rel = content.get("m.relates_to").unwrap_or(&Value::Null);
             match (s(rel, "rel_type"), s(rel, "event_id"), s(rel, "key")) {
-                (Some("m.annotation"), Some(target), Some(key)) if !key.is_empty() => {
+                (Some("m.annotation"), Some(target), Some(key))
+                    if !key.is_empty() && key.len() <= MAX_REACTION_KEY_BYTES =>
+                {
                     Decoded::Reaction {
                         id,
                         target: target.to_string(),
@@ -268,6 +292,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -319,6 +344,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() || content.is_null() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -338,7 +364,10 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             // A media message's body is its file name unless a caption is
             // given as well (`filename` differs from `body`).
             let text = match &media {
-                Some(m) if s(content, "filename").is_none_or(|f| f == body) && m.name == body => {
+                Some(_)
+                    if s(content, "filename").is_none_or(|f| f == body)
+                        && raw_file_name(content) == body =>
+                {
                     String::new()
                 }
                 _ => body,
@@ -373,8 +402,18 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
     }
 }
 
+/// `text` with the mark of a plain event in an encrypted room.
+fn marked(ctx: &Ctx<'_>, text: String) -> String {
+    if ctx.plain {
+        format!("{NOT_ENCRYPTED}{text}")
+    } else {
+        text
+    }
+}
+
 fn base(ev: &Value, ctx: &Ctx<'_>, text: String) -> Message {
     let sender = s(ev, "sender").unwrap_or_default();
+    let text = marked(ctx, text);
     Message {
         id: MessageId(s(ev, "event_id").unwrap_or_default().to_string()),
         conversation: ConversationId(ctx.room.to_string()),
@@ -432,6 +471,8 @@ struct Entry {
     reactions: Vec<(String, String, String)>,
     /// The votes of a poll message.
     poll: Option<crate::poll::State>,
+    /// Stored as the placeholder of an event that could not be decrypted.
+    undecryptable: bool,
 }
 
 /// The state of the messages seen so far.
@@ -447,7 +488,12 @@ pub struct Timeline {
 
 fn reaction_list(own: &str, rs: &[(String, String, String)]) -> Vec<Reaction> {
     let mut out: Vec<Reaction> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (_, sender, key) in rs {
+        // A person counts once per key.
+        if !seen.insert((sender, key)) {
+            continue;
+        }
         let mine = sender == own;
         match out.iter_mut().find(|r| &r.emoji == key) {
             Some(r) => {
@@ -495,13 +541,55 @@ impl Timeline {
         }
     }
 
+    /// Whether the message `id` is known and belongs to `room`. The timeline is
+    /// shared by all rooms; an event of another room that names it is ignored.
+    fn in_room(&self, id: &str, room: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.msg.conversation.0 == room)
+    }
+
     fn fill_reply(&self, m: &mut Message) {
         if let Some(r) = &mut m.reply_to
             && let Some(q) = self.entries.get(&r.id.0)
+            && q.msg.conversation == m.conversation
         {
             r.sender_name = Some(q.msg.sender.name.clone());
             r.preview = Some(preview_of(&q.msg.text));
         }
+    }
+
+    /// A message seen before as an undecryptable placeholder that now came
+    /// decrypted (its key arrived later) takes the placeholder's place; the
+    /// reactions stay. Anything else seen before changes nothing.
+    fn decrypted_later(&mut self, mut m: Message, ev: &Value, undecryptable: bool) -> Vec<Change> {
+        let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
+        let placeholder = self.entries.get(&m.id.0).is_some_and(|e| {
+            e.undecryptable
+                && !e.msg.deleted
+                && !e.msg.edited
+                && e.sender == sender
+                && e.msg.conversation == m.conversation
+        });
+        if undecryptable || !placeholder {
+            return Vec::new();
+        }
+        self.fill_reply(&mut m);
+        let Some(e) = self.entries.get_mut(&m.id.0) else {
+            return Vec::new();
+        };
+        m.reactions = std::mem::take(&mut e.msg.reactions);
+        e.poll = m
+            .poll
+            .is_some()
+            .then(|| {
+                crate::poll::parse_start(ev.get("content").unwrap_or(&Value::Null))
+                    .map(|spec| crate::poll::State::new(spec, &sender))
+            })
+            .flatten();
+        e.msg = m;
+        e.undecryptable = false;
+        vec![Change::Edited(e.msg.clone())]
     }
 
     /// Applies an event and tells what changed. Applying an event twice
@@ -511,8 +599,9 @@ impl Timeline {
     pub fn apply(&mut self, ev: &Value, ctx: &Ctx<'_>) -> Vec<Change> {
         match decode(ev, ctx) {
             Decoded::Message(mut m) => {
+                let undecryptable = s(ev, "type") == Some("m.room.encrypted");
                 if self.entries.contains_key(&m.id.0) {
-                    return Vec::new();
+                    return self.decrypted_later(m, ev, undecryptable);
                 }
                 self.fill_reply(&mut m);
                 let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
@@ -531,6 +620,7 @@ impl Timeline {
                                     .map(|spec| crate::poll::State::new(spec, &author))
                             })
                             .flatten(),
+                        undecryptable,
                     },
                 );
                 vec![Change::New(m)]
@@ -546,6 +636,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 // Only the author may edit; anything else is ignored.
                 if e.sender != sender || e.msg.deleted {
                     return Vec::new();
@@ -568,18 +661,43 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
-                if e.reactions.iter().any(|(i, ..)| i == &id) {
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
+                if e.reactions.len() >= MAX_REACTIONS || e.reactions.iter().any(|(i, ..)| i == &id)
+                {
+                    return Vec::new();
+                }
+                // A person counts once per key, however many events their server sends; a
+                // few copies are kept, so taking one back leaves the reaction counted.
+                let copies = e
+                    .reactions
+                    .iter()
+                    .filter(|(_, s, k)| s == &sender && k == &key)
+                    .count();
+                if copies > 0 {
+                    if copies < MAX_REACTION_COPIES {
+                        e.reactions.push((id.clone(), sender, key));
+                        self.reaction_target.insert(id, target);
+                    }
                     return Vec::new();
                 }
                 // Anybody in the room picks the keys, and each one is a list element of
                 // every frame that carries the message.
-                if e.msg.reactions.len() >= MAX_REACTION_KEYS
-                    && !e.msg.reactions.iter().any(|r| r.emoji == key)
-                {
-                    return Vec::new();
+                let (mine, keys) = (sender == ctx.own, e.msg.reactions.len());
+                match e.msg.reactions.iter_mut().find(|r| r.emoji == key) {
+                    Some(r) => {
+                        r.count += 1;
+                        r.mine |= mine;
+                    }
+                    None if keys >= MAX_REACTION_KEYS => return Vec::new(),
+                    None => e.msg.reactions.push(Reaction {
+                        emoji: key.clone(),
+                        count: 1,
+                        mine,
+                    }),
                 }
                 e.reactions.push((id.clone(), sender, key));
-                e.msg.reactions = reaction_list(ctx.own, &e.reactions);
                 let change = Change::Reactions {
                     conversation: e.msg.conversation.clone(),
                     message: e.msg.id.clone(),
@@ -598,11 +716,18 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 let Some(p) = e.poll.as_mut() else {
                     return Vec::new();
                 };
+                let replaced = p.vote_of(&sender).map(str::to_string);
                 if !p.vote(&sender, at, &id, &selected) {
                     return Vec::new();
+                }
+                if let Some(old) = replaced {
+                    self.vote_target.remove(&old);
                 }
                 let poll = p.poll(ctx.own);
                 e.msg.poll = Some(poll.clone());
@@ -618,6 +743,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 let Some(p) = e.poll.as_mut() else {
                     return Vec::new();
                 };
@@ -633,7 +761,15 @@ impl Timeline {
                 }]
             }
             Decoded::Redaction { target } => {
-                if let Some(owner) = self.vote_target.remove(&target)
+                let here = |owners: &HashMap<String, String>| {
+                    owners
+                        .get(&target)
+                        .is_some_and(|o| self.in_room(o, ctx.room))
+                };
+                let (vote_here, reaction_here) =
+                    (here(&self.vote_target), here(&self.reaction_target));
+                if vote_here
+                    && let Some(owner) = self.vote_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                     && let Some(p) = e.poll.as_mut()
                     && p.retract(&target)
@@ -646,7 +782,8 @@ impl Timeline {
                         poll,
                     }];
                 }
-                if let Some(owner) = self.reaction_target.remove(&target)
+                if reaction_here
+                    && let Some(owner) = self.reaction_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                 {
                     e.reactions.retain(|(i, ..)| i != &target);
@@ -658,6 +795,7 @@ impl Timeline {
                     }];
                 }
                 match self.entries.get_mut(&target) {
+                    Some(e) if e.msg.conversation.0 != ctx.room => Vec::new(),
                     Some(e) if !e.msg.deleted => {
                         e.msg.deleted = true;
                         e.msg.text.clear();

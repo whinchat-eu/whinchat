@@ -15,7 +15,7 @@ use whinchat_protocol::{
 
 use crate::client::{Inner, Session, lock, map_err};
 use crate::decode::{Ctx, Decoded, decode};
-use crate::ops::{event_id, json_of, names_of, room_of};
+use crate::ops::{event_id, names_of, room_of, trusted_json_of};
 
 /// The most pinned messages one room list keeps (the event itself has no limit; clients should
 /// not be made to fetch hundreds).
@@ -174,6 +174,7 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         let mut out = Vec::new();
         for id in ids.into_iter().take(MAX_PINS) {
@@ -184,9 +185,11 @@ impl Inner {
                 let Ok(ev) = room.event(&event_id(&id)?, None).await else {
                     continue;
                 };
-                json_of(&ev).and_then(|v| match decode(&v, &ctx) {
-                    Decoded::Message(m) => Some(m),
-                    _ => None,
+                trusted_json_of(&ev, &room).and_then(|(v, plain)| {
+                    match decode(&v, &Ctx { plain, ..ctx }) {
+                        Decoded::Message(m) => Some(m),
+                        _ => None,
+                    }
                 })
             };
             if let Some(m) = message.filter(|m| !m.deleted) {

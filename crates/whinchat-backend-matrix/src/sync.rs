@@ -21,7 +21,7 @@ use whinchat_protocol::{
 
 use crate::client::{Inner, lock, map_err};
 use crate::decode::{Change, local_part, preview_of};
-use crate::ops::{json_of, unread_of};
+use crate::ops::{event_json, sealed, shown_events, unread_of};
 use crate::verify::incoming_requests;
 
 /// The events one change of a timeline stands for.
@@ -89,6 +89,13 @@ fn presence_named(name: &str) -> Presence {
     }
 }
 
+/// The time a new message counts for in the room list. The sending server sets any time,
+/// and one far ahead would keep the room on top and its preview fixed: at most five
+/// minutes ahead of the own clock are taken.
+pub(crate) fn activity_time(sent: Option<i64>, now: i64) -> i64 {
+    sent.map_or(now, |t| t.min(now.saturating_add(5 * 60 * 1000)))
+}
+
 impl Inner {
     /// Turns a sync response into events and fills the caches. With
     /// `silent` the events are dropped (the first sync of the process).
@@ -108,21 +115,21 @@ impl Inner {
                 continue;
             };
             let conv = ConversationId(room_id.to_string());
-            for ev in &update.timeline.events {
-                let Some(v) = json_of(ev) else { continue };
+            let room_encrypted = room.encryption_state().is_encrypted();
+            let events = update
+                .timeline
+                .events
+                .iter()
+                .filter_map(|ev| Some((event_json(ev, room_encrypted)?, sealed(ev))))
+                .collect();
+            for (v, encrypted, plain) in shown_events(events, room_encrypted) {
                 if v.get("type")
                     .and_then(Value::as_str)
                     .is_some_and(crate::call::is_call_type)
                 {
                     out.extend(
-                        self.absorb_call_event(
-                            client,
-                            &room,
-                            own,
-                            &v,
-                            ev.encryption_info().is_some(),
-                        )
-                        .await,
+                        self.absorb_call_event(client, &room, own, &v, encrypted)
+                            .await,
                     );
                 }
                 if let Some(pinned) = crate::convo::pins_of_event(&v) {
@@ -131,11 +138,11 @@ impl Inner {
                         pinned: pinned.into_iter().map(MessageId).collect(),
                     });
                 }
-                for change in self.apply_event(&room, own, &v).await {
+                for change in self.apply_event(&room, own, &v, plain).await {
                     if let Change::New(m) = &change
                         && !m.deleted
                     {
-                        let at = m.sent_at_ms.unwrap_or_else(crate::client::now_ms);
+                        let at = activity_time(m.sent_at_ms, crate::client::now_ms());
                         let mut st = lock(&self.state);
                         let slot = st
                             .activity
@@ -210,8 +217,8 @@ impl Inner {
             .filter_map(|e| serde_json::from_str(e.to_raw().json().get()).ok())
             .collect();
         for (user, flow) in incoming_requests(&to_device, &room_events) {
-            let known = lock(&self.verifications).knows(&flow);
-            if known {
+            let admitted = lock(&self.verifications).admits(&flow, user == own);
+            if !admitted {
                 continue;
             }
             if let Ok(uid) = user.parse::<OwnedUserId>()
@@ -279,7 +286,8 @@ pub fn spawn_loop(
             match result {
                 Ok((resp, first)) => {
                     backoff = t.backoff_min;
-                    let events = inner.absorb(&client, &own, &resp, first).await;
+                    let events =
+                        crate::ops::names_cached(inner.absorb(&client, &own, &resp, first)).await;
                     if first {
                         lock(&inner.state).synced = true;
                     }
@@ -320,5 +328,19 @@ async fn wait_stop(stop: &mut watch::Receiver<bool>) {
         if stop.changed().await.is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_time_far_ahead_counts_as_five_minutes_ahead() {
+        let now = 1_700_000_000_000;
+        assert_eq!(activity_time(Some(i64::MAX), now), now + 300_000);
+        assert_eq!(activity_time(Some(now + 1000), now), now + 1000);
+        assert_eq!(activity_time(Some(5), now), 5);
+        assert_eq!(activity_time(None, now), now);
     }
 }

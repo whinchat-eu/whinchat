@@ -55,6 +55,7 @@
 //! `Unsupported`. The message carries no caption: the trait's call has no
 //! text.
 
+use crate::net::Capped as _;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -152,6 +153,9 @@ fn check_host(guard: &Guard, url: &str) -> Result<()> {
 
 // --- Ids and listing -------------------------------------------------------
 
+/// The longest attachment id read back.
+const MAX_ID: usize = 8192;
+
 /// What an attachment id stands for.
 #[derive(Debug, PartialEq, Eq)]
 struct Target {
@@ -191,7 +195,7 @@ impl Target {
         if source.is_empty()
             || ext.len() > 16
             || !ext.chars().all(|c| c.is_ascii_alphanumeric())
-            || id.0.len() > 8192
+            || id.0.len() > MAX_ID
         {
             return Err(bad());
         }
@@ -227,18 +231,32 @@ pub fn infos(files: &[FileAttachment]) -> Vec<Attachment> {
             let name = sanitize_filename(&f.name);
             let mime = mime_of_name(&name).to_string();
             let kind = kind_of(&mime, &name);
-            let target = Target {
+            // Only what `Target::parse` takes back: an ending it refuses
+            // ("code-workspace", "c++") is left out, a preview that doesn't
+            // fit too; a record whose id can't be read is not listed.
+            let ext = f.file_type.to_ascii_lowercase();
+            let mut target = Target {
                 source: source.clone(),
                 preview: f.preview_url.clone(),
-                ext: f.file_type.clone(),
+                ext: if ext.len() <= 16 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    ext
+                } else {
+                    String::new()
+                },
             };
+            if target.preview.contains('\n') || target.id().0.len() > MAX_ID {
+                target.preview.clear();
+            }
+            if target.source.contains('\n') || target.id().0.len() > MAX_ID {
+                return None;
+            }
             let office = matches!(
                 f.file_type.to_ascii_lowercase().as_str(),
                 "pdf" | "docx" | "xlsx" | "pptx" | "doc" | "xls" | "ppt"
             );
             Some(Attachment {
                 id: target.id(),
-                thumbnail_available: !f.preview_url.is_empty()
+                thumbnail_available: !target.preview.is_empty()
                     || matches!(kind, AttachmentKind::Image | AttachmentKind::Video)
                     || office,
                 name,
@@ -392,7 +410,7 @@ pub(crate) async fn send(
             )
             .await
             .map_err(|e| map_error(&e))?
-            .json()
+            .json_capped()
             .await
             .map_err(|_| Error::new(ErrorKind::Service, "The upload's answer was not understood"))?
     } else {

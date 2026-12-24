@@ -10,6 +10,9 @@ import "../DateGrid.js" as G
 Item {
     id: top
     width: 700; height: 900
+    property int jumps: 0
+    // The window shortcut of Main.qml and ChatWindow.qml (to the first unread message).
+    Shortcut { sequence: "Shift+PgUp"; onActivated: top.jumps++ }
     DateRangePicker { id: picker; width: 320 }
     SearchFilters { id: filters; x: 340; width: 320; expanded: true }
     SearchResults { id: results; x: 0; y: 560; width: 300; height: 300 }
@@ -210,6 +213,12 @@ Item {
             keyClick(Qt.Key_Up)
             compare(picker.cursor, { y: 2026, m: 1, d: 26 }, "into the month before")
             keyClick(Qt.Key_PageDown)
+            compare(picker.cursor, { y: 2026, m: 2, d: 26 })
+            top.jumps = 0
+            keyClick(Qt.Key_PageUp, Qt.ShiftModifier)
+            compare(picker.cursor, { y: 2025, m: 2, d: 26 })
+            compare(top.jumps, 0, "the grid keeps Shift+Page Up from the window shortcut")
+            keyClick(Qt.Key_PageDown, Qt.ShiftModifier)
             compare(picker.cursor, { y: 2026, m: 2, d: 26 })
             keyClick(Qt.Key_PageUp, Qt.ShiftModifier)
             compare(picker.cursor, { y: 2025, m: 2, d: 26 })

@@ -4,6 +4,7 @@
 //! Microsoft Graph API: joined teams and channels
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -113,7 +114,7 @@ pub async fn list_teams_data(client: &TeamsClient) -> Result<Vec<TeamInfo>> {
     tracing::debug!("Fetching joined teams...");
     let resp = client.graph_get("/me/joinedTeams").await?;
     let teams: TeamsResponse = resp
-        .json()
+        .json_capped()
         .await
         .context("Failed to parse joinedTeams response")?;
 
@@ -127,7 +128,7 @@ pub async fn list_teams_data(client: &TeamsClient) -> Result<Vec<TeamInfo>> {
         let channels = match client.graph_get(&path).await {
             Ok(resp) => {
                 let channels_resp: ChannelsResponse = resp
-                    .json()
+                    .json_capped()
                     .await
                     .context("Failed to parse channels response")?;
                 channels_resp
@@ -496,7 +497,7 @@ pub async fn list_teams_csa(client: &TeamsClient) -> Result<Vec<ListTeam>> {
         .await?
         .error_for_status()
         .context("Teams list")?
-        .json()
+        .json_capped()
         .await?;
     let mut teams = list_teams_from(&v);
     remember_listed_channels(&teams);
@@ -585,7 +586,7 @@ async fn teams_order(
     // the older copy.
     let url = format!("{}/v1/users/ME/properties", client.chat_service_url());
     if let Ok(r) = client.chat_get(&url).await {
-        let props: serde_json::Value = r.json().await.unwrap_or_default();
+        let props: serde_json::Value = r.json_capped().await.unwrap_or_default();
         if props.get("teamsOrder").is_some() {
             return Ok(teams_order_from(
                 &serde_json::json!({ "teamsOrder": props["teamsOrder"] }),
@@ -599,7 +600,7 @@ async fn teams_order(
         .send()
         .await?
         .error_for_status()?
-        .json()
+        .json_capped()
         .await?;
     Ok(teams_order_from(&v))
 }
@@ -685,7 +686,7 @@ pub async fn team_tags(client: &TeamsClient, team_thread_id: &str) -> Result<Vec
         .await?
         .error_for_status()
         .context("Team tags")?
-        .json()
+        .json_capped()
         .await?;
     let tags = team_tags_from(&v);
     note_tags(&tags);
@@ -790,7 +791,7 @@ async fn csa_tag_request(
     }
     let resp = req.send().await?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         anyhow::bail!(
             "Tags: {status} {}",
@@ -1177,7 +1178,7 @@ pub async fn tag_people(client: &TeamsClient, mris: &[String]) -> Vec<TagPerson>
             && let Ok(resp) = client
                 .graph_get(&format!("/users/{oid}?$select=displayName,jobTitle,officeLocation,department,mail,userPrincipalName"))
                 .await
-            && let Ok(u) = resp.json::<serde_json::Value>().await
+            && let Ok(u) = resp.json_capped::<serde_json::Value>().await
         {
             let s = |k: &str| u[k].as_str().unwrap_or_default().to_string();
             p.name = s("displayName");

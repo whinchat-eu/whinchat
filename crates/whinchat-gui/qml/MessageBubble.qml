@@ -41,6 +41,8 @@ Column {
     property bool highlighted: false
     // Shown from the local cache only (the account is offline); the role is absent in older mocks.
     readonly property bool cached: model.cached === true
+    // The line "New" goes above this message (the `firstNew` role; absent in older mocks).
+    readonly property bool firstNew: model.firstNew === true
     readonly property bool showDay: sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property bool showSender: !fromMe && (!prev || prev.fromMe || prev.sender !== sender || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property var externals: deleted || !linkPreviews ? [] : Util.externalUrls(text)
@@ -84,7 +86,8 @@ Column {
 
     spacing: 2
     Accessible.role: Accessible.StaticText
-    Accessible.name: (mine ? App.tr("message-from-me", App.revision) : sender) + ", "
+    Accessible.name: (firstNew ? App.tr("messages-new-divider", App.revision) + ", " : "")
+        + (mine ? App.tr("message-from-me", App.revision) : sender) + ", "
         + Util.clockTime(sentAtMs) + ": " + (deleted ? App.tr("message-deleted", App.revision) : plain)
         + (edited ? ", " + App.tr("message-edited", App.revision) : "")
         + attachments.map(a => ", " + a.name).join("")
@@ -106,6 +109,14 @@ Column {
         height: visible ? Theme.px(Theme.compact ? 28 : 36) : 0
         width: root.width
         ms: root.sentAtMs
+    }
+    DaySeparator {
+        objectName: "newDivider"
+        visible: root.firstNew
+        height: visible ? Theme.px(Theme.compact ? 28 : 36) : 0
+        width: root.width
+        caption: App.tr("messages-new-divider", App.revision)
+        accent: true
     }
     Item {
         width: root.width

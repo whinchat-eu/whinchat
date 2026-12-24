@@ -24,19 +24,43 @@ use whinchat_protocol::{
 
 use crate::client::{Inner, lock, map_err};
 
-/// The verifications this instance knows, by flow id.
-#[derive(Default)]
-pub struct Verifications {
-    map: HashMap<String, Entry>,
+/// At most this many verifications are followed at once: a room member can
+/// send any number of requests; the ones over this are left to the SDK, which
+/// drops them when they time out.
+const MAX_OPEN: usize = 16;
+
+/// The verifications this instance follows, by flow id; a flow is removed
+/// when it is done or cancelled.
+pub struct Verifications<E = Entry> {
+    map: HashMap<String, E>,
 }
 
-impl Verifications {
-    pub fn knows(&self, flow: &str) -> bool {
-        self.map.contains_key(flow)
+impl<E> Default for Verifications<E> {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+        }
     }
 }
 
-struct Entry {
+impl<E> Verifications<E> {
+    pub fn knows(&self, flow: &str) -> bool {
+        self.map.contains_key(flow)
+    }
+
+    /// Whether an incoming request with `flow` is followed: one not known
+    /// yet, while fewer than [`MAX_OPEN`] are open; one of the own account
+    /// (another device) always.
+    pub fn admits(&self, flow: &str, own_account: bool) -> bool {
+        !self.knows(flow) && (own_account || self.map.len() < MAX_OPEN)
+    }
+
+    fn finish(&mut self, flow: &str) {
+        self.map.remove(flow);
+    }
+}
+
+pub struct Entry {
     request: VerificationRequest,
     sas: Option<SasVerification>,
     emojis: Option<Vec<VerificationEmoji>>,
@@ -127,6 +151,7 @@ impl Inner {
                 let Some(inner) = inner.upgrade() else { break };
                 let finished = inner.on_request_state(&id, &with, &request, state).await;
                 if finished {
+                    lock(&inner.verifications).finish(&id);
                     break;
                 }
             }
@@ -221,6 +246,7 @@ impl Inner {
                     }
                     SasState::Done { .. } => {
                         inner.emit_verification(&flow, &with, VerificationState::Done);
+                        lock(&inner.verifications).finish(&flow);
                         break;
                     }
                     SasState::Cancelled(info) => {
@@ -231,6 +257,7 @@ impl Inner {
                                 reason: info.reason().to_string(),
                             },
                         );
+                        lock(&inner.verifications).finish(&flow);
                         break;
                     }
                     _ => {}
@@ -346,5 +373,22 @@ mod tests {
             ]
         );
         assert!(incoming_requests(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn incoming_requests_are_capped_and_a_finished_flow_is_forgotten() {
+        let mut v = Verifications::<()>::default();
+        for i in 0..MAX_OPEN {
+            let flow = format!("t{i}");
+            assert!(v.admits(&flow, false));
+            v.map.insert(flow, ());
+        }
+        assert!(!v.admits("t0", false), "a known flow is followed once");
+        assert!(!v.admits("new", false), "no more than MAX_OPEN at once");
+        assert!(v.admits("mine", true), "another own device is always heard");
+        assert!(!v.admits("t0", true));
+        v.finish("t0");
+        assert!(!v.knows("t0"));
+        assert!(v.admits("new", false));
     }
 }

@@ -9,6 +9,7 @@
 
 use super::client::TeamsClient;
 use super::messages::MessageView;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -680,7 +681,7 @@ async fn post_in(o: &Outgoing, started: u64) -> PostResult {
         let (status, retry_after, text) = match reply {
             Ok(resp) if resp.status().is_success() => {
                 let id = location_id(&resp);
-                let v: serde_json::Value = resp.json().await.unwrap_or_default();
+                let v: serde_json::Value = resp.json_capped().await.unwrap_or_default();
                 let arrival_ms = v
                     .get("OriginalArrivalTime")
                     .and_then(serde_json::Value::as_i64)
@@ -708,7 +709,7 @@ async fn post_in(o: &Outgoing, started: u64) -> PostResult {
                 (
                     Some(status),
                     retry_after,
-                    resp.text().await.unwrap_or_default(),
+                    resp.text_capped().await.unwrap_or_default(),
                 )
             }
             Err(_) => (None, None, String::new()),
@@ -761,7 +762,7 @@ async fn delivered_copy(o: &Outgoing) -> Option<(String, i64)> {
         client.chat_service_url(),
         super::path_segment(&o.conversation_id)
     );
-    let v: serde_json::Value = client.chat_get(&url).await.ok()?.json().await.ok()?;
+    let v: serde_json::Value = client.chat_get(&url).await.ok()?.json_capped().await.ok()?;
     v.get("messages")?.as_array()?.iter().find_map(|m| {
         let cmid = m.get("clientmessageid")?.as_str()?;
         let from = m.get("from")?.as_str()?;

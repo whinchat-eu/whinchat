@@ -181,6 +181,9 @@ ColumnLayout {
         readonly property real cellWidth: Math.floor(width / 7)
 
         function step(day) { root.moveTo(day) }
+        // Page Up and Page Down belong to the grid, also with Shift (a year): the window's
+        // Shift+Page Up (to the first unread message) must not take them.
+        Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
         Keys.onPressed: event => {
             const c = root.cursor
             const big = (event.modifiers & Qt.ShiftModifier) !== 0

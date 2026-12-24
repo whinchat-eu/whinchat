@@ -44,6 +44,7 @@ macro_rules! ctx {
             own: ME,
             room: ROOM,
             names: &$n,
+            plain: false,
         };
     };
 }
@@ -123,6 +124,31 @@ fn a_file_with_a_caption_keeps_the_caption() {
     assert_eq!(m.attachments, ["report.pdf"]);
     assert_eq!(m.attachment_info[0].kind, AttachmentKind::Document);
     assert!(!m.attachment_info[0].thumbnail_available);
+}
+
+/// The sender picks the file name: it is cleaned as in every backend (no reversed
+/// extension, no line break, bounded), and is still no caption.
+#[test]
+fn a_file_name_is_cleaned() {
+    ctx!(c);
+    for raw in [
+        "a\u{202e}gpj.exe".to_string(),
+        "two\nlines.txt".to_string(),
+        "x".repeat(60_000),
+    ] {
+        let ev = json!({"type": "m.room.message", "event_id": "$f", "sender": BOB,
+            "content": {"msgtype": "m.file", "body": raw, "filename": raw,
+                "url": "mxc://example.invalid/r"}});
+        let m = message(decode(&ev, &c));
+        let name = &m.attachment_info[0].name;
+        assert_eq!(name, &whinchat_protocol::sanitize_filename(&raw));
+        assert!(name.len() <= whinchat_protocol::MAX_FILENAME_BYTES);
+        assert!(!name.contains(['\u{202e}', '\n']), "{name}");
+        assert_eq!(
+            (m.attachments[0].as_str(), m.text.as_str()),
+            (name.as_str(), "")
+        );
+    }
 }
 
 #[test]
@@ -231,6 +257,7 @@ fn mentions_me_comes_from_the_mention_ids_only() {
         own: "",
         room: ROOM,
         names: &n,
+        plain: false,
     };
     assert!(!message(decode(&with("hi", json!({"user_ids": [""]})), &anon)).mentions_me);
 }
@@ -383,6 +410,60 @@ fn redacting_a_message_leaves_a_tombstone() {
     assert!(matches!(
         &t.apply(&redact("$d3", "$zzz"), &c)[..],
         [Change::Deleted { .. }]
+    ));
+}
+
+/// The timeline is shared by all rooms: an event of another room that names a message, a
+/// reaction or a vote of this one (any room member picks the ids) changes nothing here.
+#[test]
+fn events_of_another_room_never_touch_this_rooms_messages() {
+    ctx!(a);
+    let b = Ctx {
+        room: "!other:example.invalid",
+        ..a
+    };
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "secret", 1), &a);
+    t.apply(&react("$r1", ME, "$1", "👍"), &a);
+    t.apply(&poll_start("$p", BOB, 10), &a);
+    t.apply(&poll_vote("$v", ME, "$p", &["a1"], 11), &a);
+    let before = (t.get("$1").cloned(), t.get("$p").cloned());
+    for ev in [
+        redact("$d1", "$1"),
+        redact("$d2", "$r1"),
+        redact("$d3", "$v"),
+        redact("$d4", "$p"),
+        react("$r2", BOB, "$1", "👎"),
+        edit("$e", BOB, "$1", "forged"),
+        poll_vote("$v2", BOB, "$p", &["a2"], 12),
+        poll_end("$end", BOB, "$p", 13),
+    ] {
+        // At most the id is reported deleted in the other room, where nobody knows it.
+        let ch = t.apply(&ev, &b);
+        assert!(
+            ch.iter()
+                .all(|c| matches!(c, Change::Deleted { conversation, .. }
+                if conversation.0 == b.room)),
+            "{ev}: {ch:?}"
+        );
+    }
+    assert_eq!((t.get("$1").cloned(), t.get("$p").cloned()), before);
+    // A quote of another room's message gets neither its sender nor its text.
+    let ev = json!({"type": "m.room.message", "event_id": "$a", "sender": ME,
+        "content": {"msgtype": "m.text", "body": "noon",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$1"}}}});
+    let Change::New(m) = t.apply(&ev, &b).remove(0) else {
+        panic!()
+    };
+    assert_eq!(m.reply_to.unwrap().preview, None);
+    // In its own room the reaction and the vote are still taken back.
+    assert!(matches!(
+        &t.apply(&redact("$d5", "$r1"), &a)[..],
+        [Change::Reactions { .. }]
+    ));
+    assert!(matches!(
+        &t.apply(&redact("$d6", "$v"), &a)[..],
+        [Change::Poll { .. }]
     ));
 }
 
@@ -722,6 +803,100 @@ fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
     assert_eq!(reactions.len(), 2, "two keys are two reactions");
 }
 
+/// Anybody in the room picks the keys: a key longer than the bound is dropped, so the
+/// capped number of keys cannot make a message outgrow a frame.
+#[test]
+fn a_reaction_key_beyond_the_byte_bound_is_ignored() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..MAX_REACTION_KEYS {
+        let key = format!("{i:03}{}", "x".repeat(60_000));
+        assert!(
+            t.apply(&react(&format!("$r{i}"), BOB, "$1", &key), &c)
+                .is_empty()
+        );
+    }
+    let edge = "y".repeat(MAX_REACTION_KEY_BYTES);
+    assert_eq!(t.apply(&react("$edge", BOB, "$1", &edge), &c).len(), 1);
+    assert!(
+        t.apply(&react("$over", BOB, "$1", &format!("{edge}y")), &c)
+            .is_empty()
+    );
+    let bytes: usize = t
+        .get("$1")
+        .unwrap()
+        .reactions
+        .iter()
+        .map(|r| r.emoji.len())
+        .sum();
+    assert_eq!(bytes, MAX_REACTION_KEY_BYTES);
+}
+
+/// A server can send any number of reactions: one person counts once per key, the
+/// reactions of a message are capped, and a replaced vote is forgotten.
+#[test]
+fn reactions_count_each_person_once_and_are_capped() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for i in 0..1000 {
+        t.apply(&react(&format!("$b{i}"), BOB, "$1", "👍"), &c);
+    }
+    assert_eq!(t.get("$1").unwrap().reactions[0].count, 1);
+    for i in 0..(MAX_REACTIONS + 50) {
+        t.apply(
+            &react(&format!("$u{i}"), &format!("@u{i}:x"), "$1", "🎉"),
+            &c,
+        );
+    }
+    let total: u32 = t.get("$1").unwrap().reactions.iter().map(|r| r.count).sum();
+    // Bob's copies take room but count once.
+    assert_eq!(total as usize, MAX_REACTIONS - (MAX_REACTION_COPIES - 1));
+    assert_eq!(t.reaction_target.len(), MAX_REACTIONS);
+    // The counts kept step by step are the counts of all reactions kept.
+    assert_eq!(
+        t.get("$1").unwrap().reactions,
+        reaction_list(ME, &t.entries["$1"].reactions)
+    );
+    t.apply(&poll_start("$p", BOB, 10), &c);
+    for i in 0..100 {
+        t.apply(
+            &poll_vote(&format!("$v{i:03}"), ME, "$p", &["a1"], 11 + i),
+            &c,
+        );
+    }
+    assert_eq!(t.vote_target.len(), 1);
+    // The vote in still counts and is taken back by its redaction.
+    let ch = t.apply(&redact("$d", "$v099"), &c);
+    assert_eq!(poll_of(&ch[0]).options[0].votes, 0);
+}
+
+/// Two events of one person with the same key (two devices, a retry) count once, and
+/// taking back one of them leaves the reaction counted until the last is gone.
+#[test]
+fn a_repeated_reaction_counts_once_until_its_last_copy_is_taken_back() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    t.apply(&react("$r1", BOB, "$1", "👍"), &c);
+    assert!(t.apply(&react("$r2", BOB, "$1", "👍"), &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().reactions[0].count, 1);
+    match &t.apply(&redact("$d1", "$r1"), &c)[..] {
+        [Change::Reactions { reactions, .. }] => assert_eq!(reactions[0].count, 1),
+        other => panic!("{other:?}"),
+    }
+    match &t.apply(&redact("$d2", "$r2"), &c)[..] {
+        [Change::Reactions { reactions, .. }] => assert!(reactions.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    // Copies are bounded.
+    for i in 0..100 {
+        t.apply(&react(&format!("$c{i}"), BOB, "$1", "🎉"), &c);
+    }
+    assert_eq!(t.entries["$1"].reactions.len(), MAX_REACTION_COPIES);
+}
+
 #[test]
 fn the_different_reaction_keys_of_a_message_are_capped() {
     ctx!(c);
@@ -751,6 +926,7 @@ fn an_outgoing_edit_carries_the_html_in_both_copies() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$e", "sender": BOB, "content": c });
     let Decoded::Edit { text, .. } = decode(&ev, &t) else {
@@ -765,6 +941,7 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$m", "sender": BOB, "content": {
         "msgtype": "m.text",
@@ -777,4 +954,93 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
         panic!("not a message");
     };
     assert_eq!(m.text, "*new*");
+}
+
+/// A message first seen as undecryptable (its key came later, or from the key backup) is
+/// replaced by its decrypted form once, with the reactions it has; then nothing changes.
+#[test]
+fn a_placeholder_is_replaced_when_the_message_comes_decrypted() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    let sealed = json!({"type": "m.room.encrypted", "event_id": "$1", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    assert!(matches!(t.apply(&sealed, &c)[..], [Change::New(_)]));
+    t.apply(&react("$r", ME, "$1", "👍"), &c);
+    assert!(t.apply(&sealed, &c).is_empty());
+    let opened = msg("$1", BOB, "hello", 3);
+    match &t.apply(&opened, &c)[..] {
+        [Change::Edited(m)] => {
+            assert_eq!(m.text, "hello");
+            assert_eq!(m.reactions.len(), 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    assert!(t.apply(&opened, &c).is_empty());
+    assert!(t.apply(&sealed, &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, "hello");
+    // A message that came readable is never replaced by another event with its id.
+    assert!(t.apply(&msg("$1", BOB, "other", 3), &c).is_empty());
+    // Another sender cannot fill a placeholder.
+    let sealed2 = json!({"type": "m.room.encrypted", "event_id": "$2", "sender": BOB,
+        "origin_server_ts": 4, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    t.apply(&sealed2, &c);
+    assert!(t.apply(&msg("$2", ME, "spoof", 4), &c).is_empty());
+    assert_eq!(t.get("$2").unwrap().text, UNDECRYPTABLE);
+}
+
+/// The timeline is shared by all rooms: an event of another room with the id and sender of
+/// a placeholder never fills it.
+#[test]
+fn a_placeholder_is_not_filled_from_another_room() {
+    ctx!(c);
+    let b = Ctx {
+        room: "!other:example.invalid",
+        ..c
+    };
+    let mut t = Timeline::new();
+    let sealed = json!({"type": "m.room.encrypted", "event_id": "$1", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    t.apply(&sealed, &c);
+    assert!(t.apply(&msg("$1", BOB, "forged", 3), &b).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, UNDECRYPTABLE);
+    assert_eq!(t.get("$1").unwrap().conversation.0, ROOM);
+    // In its own room it is still filled.
+    assert!(matches!(
+        t.apply(&msg("$1", BOB, "hello", 3), &c)[..],
+        [Change::Edited(_)]
+    ));
+}
+
+/// A message, an edit and a poll that came in plain into an encrypted room are marked;
+/// a deleted one stays empty.
+#[test]
+fn a_plain_event_in_an_encrypted_room_is_marked() {
+    let n = names();
+    let c = Ctx {
+        own: ME,
+        room: ROOM,
+        names: &n,
+        plain: true,
+    };
+    let m = message(decode(&msg("$1", BOB, "hi", 1), &c));
+    assert_eq!(m.text, format!("{NOT_ENCRYPTED}hi"));
+    match decode(&edit("$2", BOB, "$1", "two"), &c) {
+        Decoded::Edit { text, .. } => assert_eq!(text, format!("{NOT_ENCRYPTED}two")),
+        other => panic!("{other:?}"),
+    }
+    let p = message(decode(&poll_start("$p", BOB, 2), &c));
+    assert!(p.text.starts_with(NOT_ENCRYPTED), "{}", p.text);
+    let gone = json!({"type": "m.room.message", "event_id": "$3", "sender": BOB,
+        "content": {}, "unsigned": {"redacted_because": {}}});
+    assert_eq!(message(decode(&gone, &c)).text, "");
+}
+
+/// A name shown with the id (two members share it) still finds the bare name in the text.
+#[test]
+fn a_shared_name_shown_with_the_id_is_found_bare_in_the_text() {
+    let n: HashMap<String, String> = [(BOB.to_string(), format!("Robert ({BOB})"))].into();
+    let ms = find_mentions("thanks Robert!", &[BOB], &n);
+    assert_eq!(ms.len(), 1);
+    assert_eq!((ms[0].start, ms[0].len), (7, 6));
 }

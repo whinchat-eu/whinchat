@@ -80,6 +80,11 @@ impl StoredToken {
         Self { token, expires_at }
     }
 
+    /// Seconds left by the wall clock (None: the expiry isn't known).
+    pub fn secs_left(&self) -> Option<u64> {
+        self.expires_at.map(|exp| exp.saturating_sub(unix_now()))
+    }
+
     pub fn is_expired(&self) -> bool {
         match self.expires_at {
             // Consider expired if less than 5 minutes remaining

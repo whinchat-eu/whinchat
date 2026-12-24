@@ -13,6 +13,8 @@ Item {
     signal windowRequested(string accountId, string convId)
     // "Reply later" from the context menu; the window opens the dialog.
     signal laterRequested(string accountId, string convId, string title)
+    // "Mark all as read" of the account of a row; the window asks first.
+    signal markAllReadRequested(string accountId, string name)
     // The conversations marked "reply later": {conversationKey: "set" | "due"}.
     readonly property var laterMarks: Util.parseObject(Quick.marksJson) || ({})
 
@@ -157,6 +159,7 @@ Item {
                 convMenu.accountId = accountId
                 convMenu.convId = convId
                 convMenu.convTitle = title
+                convMenu.accountName = accountName
                 convMenu.isMuted = muted
                 convMenu.unreadNow = unread > 0 || markedUnread
                 // From the keyboard (the list has the focus) the menu opens at the row, not at
@@ -231,6 +234,7 @@ Item {
         property string accountId
         property string convId
         property string convTitle
+        property string accountName
         property bool isMuted: false
         // Unread (a count or the mark): the entry then reads "Mark as read".
         property bool unreadNow: false
@@ -260,6 +264,11 @@ Item {
             text: App.tr(convMenu.unreadNow ? "conversation-mark-read" : "conversation-mark-unread", App.revision)
                 + (convMenu.caps.markUnread === true ? "" : " " + App.tr("conversation-local-only", App.revision))
             onTriggered: Comfort.markUnread(convMenu.accountId, convMenu.convId, !convMenu.unreadNow)
+        }
+        MenuItem {
+            objectName: "markAllReadItem"
+            text: App.trArgs("conversation-mark-all-read", JSON.stringify({ account: convMenu.accountName }), App.revision)
+            onTriggered: root.markAllReadRequested(convMenu.accountId, convMenu.accountName)
         }
         AppMenu {
             id: muteMenu

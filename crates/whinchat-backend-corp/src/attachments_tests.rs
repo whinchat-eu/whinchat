@@ -127,6 +127,42 @@ fn a_message_lists_its_files_with_safe_names_and_ids_that_fetch_nothing() {
     assert_eq!(back.ext, "png");
 }
 
+/// Every id a listing gives is one the downloads read back: endings
+/// `Target::parse` refuses, previews that don't fit and over-long records
+/// don't make a file that lists but never loads.
+#[test]
+fn every_listed_id_reads_back() {
+    let long = format!("{OBJECT}?{}", "q".repeat(5000));
+    let mut files: Vec<FileAttachment> = [
+        "a.code-workspace",
+        "bild.jpg_large",
+        "x.c++",
+        "x.sublime-workspace",
+        "x.über",
+        "x.abcdefghijklmnopq",
+        "pic.PNG",
+    ]
+    .iter()
+    .map(|n| file(n, OBJECT))
+    .collect();
+    let mut odd_preview = file("p.png", OBJECT);
+    odd_preview.preview_url = format!("{PREVIEW}\nx");
+    let mut long_preview = file("q.png", &long);
+    long_preview.preview_url = long.clone();
+    files.extend([odd_preview, long_preview]);
+    let list = infos(&files);
+    assert_eq!(list.len(), files.len());
+    for a in &list {
+        let t = Target::parse(&a.id).unwrap_or_else(|_| panic!("{} doesn't read back", a.name));
+        assert!(!t.preview.contains('\n'));
+    }
+    assert_eq!(Target::parse(&list[6].id).unwrap().ext, "png");
+    // A source no id can hold isn't listed.
+    let too_long = format!("{OBJECT}?{}", "q".repeat(9000));
+    let broken = format!("{OBJECT}\nx");
+    assert!(infos(&[file("big.txt", &too_long), file("nl.txt", &broken)]).is_empty());
+}
+
 #[test]
 fn ids_from_outside_are_read_strictly() {
     let id = |s: &str| AttachmentId(s.into());

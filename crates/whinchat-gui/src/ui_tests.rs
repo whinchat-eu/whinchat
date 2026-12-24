@@ -322,7 +322,8 @@ fn every_feature_is_shown_and_has_state_at_each_of_the_three_levels() {
         } else {
             has_not(&main, &["formatToggle", "formatBar", "fmt-bold"], &what);
         }
-        // The message menu offers the thread and the pin, the list menu mute and unread.
+        // The message menu offers the thread and the pin, the list menu mute, unread and "mark all as
+        // read" of the account.
         has(
             &list(&r["menus"]["message"]),
             &["threadItem", "pinItem"],
@@ -330,7 +331,7 @@ fn every_feature_is_shown_and_has_state_at_each_of_the_three_levels() {
         );
         has(
             &list(&r["menus"]["conversation"]),
-            &["markUnreadItem", "muteMenu"],
+            &["markUnreadItem", "markAllReadItem", "muteMenu"],
             &what,
         );
     }

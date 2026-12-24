@@ -6,6 +6,7 @@
 
 use super::client::TeamsClient;
 use super::path_segment;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 
@@ -398,7 +399,7 @@ pub async fn rc_metadata(client: &TeamsClient, conv: &str) -> Result<RcMetadata>
         Err(e) if e.to_string().contains("HTTP 404") => return Ok(Default::default()),
         Err(e) => return Err(e),
     };
-    let v: serde_json::Value = resp.json().await?;
+    let v: serde_json::Value = resp.json_capped().await?;
     Ok((
         saved_from(&v),
         follow_from(&v),
@@ -561,7 +562,7 @@ pub async fn pinned_ids(client: &TeamsClient, conv: &str) -> Result<Vec<String>>
         client.chat_service_url(),
         path_segment(conv)
     );
-    let v: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let v: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     Ok(pinned_from(&v))
 }
 
@@ -626,7 +627,7 @@ pub async fn readers(
         client.chat_service_url(),
         path_segment(conv)
     );
-    let v: serde_json::Value = client.chat_get(&url).await?.json().await?;
+    let v: serde_json::Value = client.chat_get(&url).await?.json_capped().await?;
     let me = client.self_mri().unwrap_or_default();
     let members = super::messages::chat_member_ids(client, conv).await?;
     Ok(readers_from(&v, &me, &members, arrival_ms))
@@ -709,7 +710,7 @@ pub async fn forward(
     let resp = client
         .chat_request(reqwest::Method::POST, &url, &body)
         .await?;
-    let v: serde_json::Value = resp.json().await.unwrap_or_default();
+    let v: serde_json::Value = resp.json_capped().await.unwrap_or_default();
     let results = v.as_array().cloned().unwrap_or_default();
     let mut ids = Vec::new();
     for r in &results {
@@ -880,7 +881,7 @@ pub async fn translation_languages(
         .await
         .context("translation languages request")?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         anyhow::bail!(
             "HTTP {} for translation languages: {}",
@@ -957,7 +958,7 @@ pub async fn translate_with(
     .await
     .context("translation request")?;
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text_capped().await.unwrap_or_default();
     if !status.is_success() {
         anyhow::bail!(
             "HTTP {} translating: {}",
@@ -1521,7 +1522,7 @@ pub async fn add_call_invitee_to_chat(
     let v: serde_json::Value = client
         .chat_get(&format!("{base}?view=msnp24Equivalent"))
         .await?
-        .json()
+        .json_capped()
         .await
         .context("The call's chat")?;
     let members: Vec<String> = v["members"]

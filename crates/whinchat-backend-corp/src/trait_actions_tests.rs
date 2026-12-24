@@ -922,6 +922,77 @@ fn a_pushed_message_carries_its_quote_and_mentions() {
     assert_eq!(m.mentions[0].account_or_user_id.0, ANN);
 }
 
+/// A message's `imdisplayname` is the sending client's to set: the name
+/// known for its sender wins, and a sent name is shown without the
+/// characters that reorder or hide text.
+#[test]
+fn a_pushed_message_is_named_after_its_sender_not_the_name_sent() {
+    let sender = |from: &str, sent: &str| {
+        let mut r = raw("1795000000009", from, "<p>pay this</p>");
+        r["imdisplayname"] = sent.into();
+        r["conversationLink"] = format!("{CHAT}/v1/users/ME/conversations/{CONV}").into();
+        let json = json!({ "eventMessages": [{ "resourceType": "NewMessage", "resource": r }] });
+        let raw = crate::event_hub::Event {
+            kind: crate::event_hub::EventKind::Chat,
+            json: json.to_string(),
+        };
+        let got = crate::corp_backend::events_from(&raw, Some(&me_mri()), false);
+        let [Event::Message(m)] = got.as_slice() else {
+            panic!("{got:?}");
+        };
+        m.sender.name.clone()
+    };
+    let mallory = "8:orgid:aaaaaaaa-0000-0000-0000-00000000c0de";
+    crate::api::messages::remember_name(mallory, "Mallory Mole");
+    assert_eq!(sender(mallory, "The Boss"), "Mallory Mole");
+    let unknown = "8:orgid:aaaaaaaa-0000-0000-0000-00000000c0df";
+    assert_eq!(sender(unknown, "Ev\u{202E}il\u{7} One"), "Evil One");
+}
+
+/// A pushed message, new or edited, keeps the files it shares, with safe
+/// names, so its download chips don't go missing until the next reload.
+#[test]
+fn pushed_and_edited_messages_keep_their_files() {
+    let files = json!([{"fileName": "a\u{202E}b.txt", "fileType": "txt",
+        "objectUrl": "https://contoso.sharepoint.com/sites/x/a.txt"}])
+    .to_string();
+    let chat = |json: String| crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let fresh = push(
+        "NewMessage",
+        "1795000000010",
+        json!({ "properties": { "files": files } }),
+    );
+    let got = crate::corp_backend::events_from(&chat(fresh), Some(&me_mri()), false);
+    let [Event::Message(m)] = got.as_slice() else {
+        panic!("{got:?}");
+    };
+    assert_eq!(m.attachment_info.len(), 1);
+    assert_eq!(m.attachments, [m.attachment_info[0].name.clone()]);
+    assert!(
+        !m.attachments[0].contains('\u{202E}'),
+        "{:?}",
+        m.attachments
+    );
+    let edit = push(
+        "MessageUpdate",
+        "1795000000010",
+        json!({ "properties": { "files": files, "edittime": "1800000000000" } }),
+    );
+    let got = crate::corp_backend::events_from(&chat(edit), Some(&me_mri()), false);
+    let [Event::MessageEdited(m)] = got.as_slice() else {
+        panic!("{got:?}");
+    };
+    assert_eq!(m.attachment_info.len(), 1);
+    assert!(
+        !m.attachments[0].contains('\u{202E}'),
+        "{:?}",
+        m.attachments
+    );
+}
+
 #[test]
 fn a_pushed_message_says_whether_it_mentions_the_account() {
     let at = |mri: &str, text: &str| {
@@ -993,7 +1064,17 @@ fn reaction_keys_and_emoji_map_both_ways() {
         emoji_of_key("1f468-200d-1f4bb_technologist"),
         "\u{1F468}\u{200D}\u{1F4BB}"
     );
-    for unknown in ["", "custom_x", "zzzz_a", "110000_x", "starMSER"] {
+    // Control, reordering and hidden characters aren't shown.
+    for unknown in [
+        "",
+        "custom_x",
+        "zzzz_a",
+        "110000_x",
+        "starMSER",
+        "202e-1f44d_x",
+        "0_x",
+        "feff_x",
+    ] {
         assert_eq!(emoji_of_key(unknown), "\u{1F642}", "{unknown}");
     }
     assert_eq!(key_of_emoji(" \u{1F44D} "), Some("like"));

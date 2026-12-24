@@ -423,6 +423,24 @@ mod tests {
             many.join(",")
         ));
         assert!(matches!(j, Some(In::Join(v)) if v.len() == MAX_ROSTER));
+        // A session id longer than a call event may carry is not taken; one just short enough is.
+        let join = |len: usize| {
+            parse(&format!(
+                r#"{{"type":"event","event":{{"target":"room","type":"join","join":[{{"sessionid":"{}"}}]}}}}"#,
+                "s".repeat(len)
+            ))
+        };
+        let peer = |len: usize| {
+            whinchat_protocol::CallEvent::PeerLeft {
+                call: whinchat_protocol::CallId("c".into()),
+                peer: "s".repeat(len),
+            }
+            .is_sane()
+        };
+        assert!(matches!(join(600), Some(In::Join(v)) if v.is_empty()));
+        assert!(!peer(600));
+        assert!(matches!(join(MAX_SESSION_ID), Some(In::Join(v)) if v.len() == 1));
+        assert!(peer(MAX_SESSION_ID));
     }
 
     #[test]

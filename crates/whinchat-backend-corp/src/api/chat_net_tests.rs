@@ -168,6 +168,17 @@ fn a_conversation_is_named_by_its_topic_then_sender_then_id() {
     let bare = conv(json!({"id": "19:c@thread.v2", "lastMessage": {"imdisplayname": ""}}));
     assert_eq!(conversation_name(&bare), "19:c@thread.v2");
     assert_eq!(conversation_name(&conv(json!({}))), "[unknown]");
+    // A sent name is cleaned; a 1:1 with a person isn't named by one (its
+    // profile names it), a bot's 1:1 is.
+    let bidi = conv(json!({"id": "19:d@thread.v2",
+        "lastMessage": {"imdisplayname": "Sam\u{202E} Sender\u{7}"}}));
+    assert_eq!(conversation_name(&bidi), "Sam Sender");
+    let one = conv(json!({"id": "19:x_y@unq.gbl.spaces",
+        "lastMessage": {"imdisplayname": "The Boss", "from": "https://x/contacts/8:orgid:y"}}));
+    assert_eq!(conversation_name(&one), "Unknown");
+    let bot = conv(json!({"id": "19:x_b@unq.gbl.spaces",
+        "lastMessage": {"imdisplayname": "Bot Name", "from": "https://x/contacts/28:b"}}));
+    assert_eq!(conversation_name(&bot), "Bot Name");
     // Muted: alerts "false" only.
     assert!(is_muted(&conv(json!({"properties": {"alerts": "false"}}))));
     assert!(!is_muted(&conv(json!({"properties": {"alerts": "true"}}))));
@@ -838,6 +849,38 @@ async fn the_command_line_reads_and_sends_through_the_signed_in_profile() {
     // An empty chat reads fine too.
     server.json("GET", &url, 200, json!({"messages": []}));
     read_messages(chat, 10).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_page_past_the_body_cap_is_refused() {
+    let server = MockServer::start();
+    let client = server.sign_in();
+    let chat = "19:read-cap1224@thread.v2";
+    let url = format!(
+        "{CHAT_SVC}/v1/users/ME/conversations/{}/messages",
+        super::super::path_segment(chat)
+    );
+    // Valid JSON, one byte too many: buffered whole, it would be read.
+    let page = |len: usize| {
+        let head = r#"{"messages":[],"pad":""#;
+        let pad = "x".repeat(len - head.len() - 2);
+        format!("{head}{pad}\"}}")
+    };
+    let big = page(crate::net::MAX_BODY + 1);
+    server.on("GET", &url, move |_| Reply::text(200, &big));
+    let Err(e) = read_messages_data(&client, chat, 3).await else {
+        panic!("a page past the cap was read");
+    };
+    assert!(format!("{e:#}").contains("larger than"), "{e:#}");
+    // A page under the cap still reads.
+    let fine = page(1 << 20);
+    server.on("GET", &url, move |_| Reply::text(200, &fine));
+    assert!(
+        read_messages_data(&client, chat, 3)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -1600,8 +1643,9 @@ fn first_page(back: Option<&str>) -> serde_json::Value {
     let live =
         json!({"status": "Active", "expiration": future, "conversationId": "call-list-0531"});
     let mut page = json!({"conversations": [
-        // A one-on-one, muted, unread, its last message someone else's.
-        {"id": one_on_one_id(),
+        // A one-on-one, muted, unread, its last message someone else's;
+        // the topic its other person set doesn't name it.
+        {"id": one_on_one_id(), "threadProperties": {"topic": "The Boss"},
          "properties": {"alerts": "false", "consumptionhorizon": "1;2;3", "isemptyconversation": "false"},
          "lastMessage": {"id": "1794000000000", "imdisplayname": "Someone Else", "content": "<p>Hello &amp; welcome to a message that goes on and on for quite a bit longer than eighty characters</p>",
             "messagetype": "RichText/Html", "originalarrivaltime": "2026-11-20T10:00:00.000Z",

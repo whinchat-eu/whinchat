@@ -4,6 +4,7 @@
 //! People search and 1:1 chat ids.
 
 use crate::instance::Scoped;
+use crate::net::Capped as _;
 use anyhow::{Context, Result};
 
 use super::client::TeamsClient;
@@ -44,7 +45,7 @@ pub async fn search_directory(
     let v: serde_json::Value = client
         .graph_get_with(&path, &[("ConsistencyLevel", "eventual")])
         .await?
-        .json()
+        .json_capped()
         .await
         .context("People search reply")?;
     let me = client.object_id().unwrap_or_default();
@@ -109,7 +110,7 @@ pub async fn privacy_statement_url(client: &TeamsClient) -> String {
             tracing::debug!(status = resp.status().as_u16(), "tenant privacy profile");
             return None;
         }
-        resp.json::<serde_json::Value>().await.ok()
+        resp.json_capped::<serde_json::Value>().await.ok()
     }
     .await;
     profile
@@ -211,7 +212,7 @@ pub async fn user_id_by_mail(client: &TeamsClient, address: &str) -> Result<Stri
     );
     let enc: String = url::form_urlencoded::byte_serialize(address.as_bytes()).collect();
     if let Ok(r) = client.graph_get(&format!("/users/{enc}?$select=id")).await
-        && let Ok(v) = r.json::<serde_json::Value>().await
+        && let Ok(v) = r.json_capped::<serde_json::Value>().await
         && let Some(id) = v["id"].as_str()
     {
         return Ok(id.to_string());
@@ -223,7 +224,7 @@ pub async fn user_id_by_mail(client: &TeamsClient, address: &str) -> Result<Stri
     let v: serde_json::Value = client
         .graph_get(&format!("/users?$filter={q}&$select=id&$top=1"))
         .await?
-        .json()
+        .json_capped()
         .await?;
     v["value"][0]["id"]
         .as_str()
@@ -260,7 +261,7 @@ pub async fn phone_teams_identity(client: &TeamsClient, number: &str) -> Result<
         "Phone number lookup: HTTP {}",
         resp.status().as_u16()
     );
-    let v: serde_json::Value = resp.json().await.context("Phone number lookup")?;
+    let v: serde_json::Value = resp.json_capped().await.context("Phone number lookup")?;
     Ok(teams_identity_mri(&v))
 }
 
@@ -539,8 +540,8 @@ pub async fn photo(
     if !status.is_success() {
         anyhow::bail!("Picture request failed: HTTP {}", status.as_u16());
     }
-    let bytes = resp.bytes().await.context("Picture download")?;
-    Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
+    let bytes = resp.bytes_capped().await.context("Picture download")?;
+    Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 type TflProfiles = std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>;
@@ -847,7 +848,7 @@ pub async fn short_profile_records(
         .await?
         .error_for_status()
         .context("Short profiles")?
-        .json()
+        .json_capped()
         .await?;
     out.extend(
         v["value"]
@@ -901,7 +902,7 @@ async fn personal_profile_records(
             .await?
             .error_for_status()
             .context("Short profiles")?
-            .json()
+            .json_capped()
             .await?;
         out.extend(
             v["value"]
@@ -985,7 +986,7 @@ pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<s
         .await?
         .error_for_status()
         .context("Teams free profiles")?
-        .json()
+        .json_capped()
         .await?;
     let found: Vec<serde_json::Value> = v["resolvedUsers"]
         .as_array()
@@ -1049,7 +1050,7 @@ pub async fn tfl_inviter(
             .send()
             .await?
             .error_for_status()?
-            .json()
+            .json_capped()
             .await?;
             anyhow::Ok(
                 v["resolvedUsers"]

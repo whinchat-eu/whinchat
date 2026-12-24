@@ -389,6 +389,13 @@ pub enum ComfortCommand {
         conversation: String,
         unread: bool,
     },
+    /// Marks every conversation with unread messages or the mark as read: those of the space
+    /// `space` of `account`, else of `account`, else of the area `area` (`""`: all areas).
+    MarkAllRead {
+        account: String,
+        area: String,
+        space: String,
+    },
     /// An emoji was picked: it goes to the front of the recent ones.
     EmojiUsed(String),
 }
@@ -615,10 +622,11 @@ pub enum QuickCommand {
     /// Drops the kept copy of a bookmark, the reference stays.
     BookmarkDropCopy(String),
     BookmarkRemove(String),
-    /// Saves a snippet; an empty `id` adds one.
+    /// Saves a snippet; an empty `id` adds one, an empty `abbr` is none.
     SnippetSave {
         id: String,
         name: String,
+        abbr: String,
         text: String,
     },
     SnippetRemove(String),
