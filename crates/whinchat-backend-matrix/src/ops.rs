@@ -57,6 +57,14 @@ const MAX_ROOMS: usize = 500;
 const MAX_PAGED_ROOMS: usize = 5_000;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
+/// The most bytes of names and ids the member list carries. It crosses to the interface in
+/// one IPC frame of at most 4 MiB, and anybody picks their own name.
+const MAX_MEMBER_BYTES: usize = 1024 * 1024;
+/// The longest user id the member list takes (the specification's limit; the SDK accepts
+/// longer ones from other servers).
+const MAX_USER_ID_BYTES: usize = 255;
+/// The most bytes of names and id one member takes; a longer one is left out.
+const MAX_MEMBER_ENTRY_BYTES: usize = 4 * 1024;
 
 /// A fresh random passphrase for the SDK's encrypted store.
 pub fn new_store_passphrase() -> Result<Secret> {
@@ -188,7 +196,7 @@ fn page_json(
 }
 
 /// Display names of the room's known members by Matrix id.
-pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
+async fn load_names(room: &Room, sync: bool) -> HashMap<String, String> {
     let members = if sync {
         room.members(RoomMemberships::JOIN).await
     } else {
@@ -223,6 +231,40 @@ pub fn unread_of(room: &Room) -> u32 {
     let server = room.unread_notification_counts().notification_count;
     let n = u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX);
     if room.is_marked_unread() { n.max(1) } else { n }
+}
+
+tokio::task_local! {
+    /// The member names of each room loaded while one sync response is taken in.
+    static SYNC_NAMES: std::cell::RefCell<HashMap<String, Arc<HashMap<String, String>>>>;
+}
+
+/// Runs `f`, the taking in of one sync response, with the member names of each room
+/// loaded once: each event and typing notice asks for them, and loading reads every
+/// member of the room from the store.
+pub async fn names_cached<F: std::future::Future>(f: F) -> F::Output {
+    SYNC_NAMES.scope(std::cell::RefCell::default(), f).await
+}
+
+/// Display names of the room's known members by Matrix id; `sync` asks the server
+/// for the full list first. Inside [`names_cached`] the store is read once per room.
+pub async fn names_of(room: &Room, sync: bool) -> Arc<HashMap<String, String>> {
+    if sync {
+        return Arc::new(load_names(room, true).await);
+    }
+    remembered(room.room_id().as_str(), load_names(room, false)).await
+}
+
+async fn remembered(
+    room: &str,
+    load: impl std::future::Future<Output = HashMap<String, String>>,
+) -> Arc<HashMap<String, String>> {
+    if let Ok(Some(names)) = SYNC_NAMES.try_with(|c| c.borrow().get(room).cloned()) {
+        return names;
+    }
+    let names = Arc::new(load.await);
+    // Outside a sync nothing is kept.
+    let _ = SYNC_NAMES.try_with(|c| c.borrow_mut().insert(room.to_string(), names.clone()));
+    names
 }
 
 /// The newest `n` events of a room, newest first.
@@ -373,7 +415,7 @@ impl Inner {
             .sync_once(SyncSettings::new())
             .await
             .map_err(|e| map_err(&e))?;
-        self.absorb(client, own, &resp, true).await;
+        names_cached(self.absorb(client, own, &resp, true)).await;
         lock(&self.state).synced = true;
         self.record("messages", DataCategory::Messages, 0, 0);
         Ok(())
@@ -483,23 +525,7 @@ impl Inner {
             names: &names,
             plain: false,
         };
-        page_json(&page.chunk, room)
-            .iter()
-            .rev()
-            .find_map(|(ev, plain)| {
-                match decode(
-                    ev,
-                    &Ctx {
-                        plain: *plain,
-                        ..ctx
-                    },
-                ) {
-                    Decoded::Message(m) if !m.deleted => {
-                        Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
-                    }
-                    _ => None,
-                }
-            })
+        newest_shown(&page_json(&page.chunk, room), &ctx, crate::client::now_ms())
     }
 
     pub async fn messages(
@@ -883,6 +909,16 @@ impl Inner {
         client: &Client,
         conversation: &ConversationId,
     ) -> Result<Vec<Member>> {
+        Ok(self.list_members_cut(client, conversation).await?.0)
+    }
+
+    /// [`Self::list_members`], and whether someone was left out (past the bounds, or
+    /// with an id or names too long to show).
+    pub async fn list_members_cut(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+    ) -> Result<(Vec<Member>, bool)> {
         let room = room_of(client, conversation)?;
         let encrypted = matches!(room.encryption_state(), EncryptionState::Encrypted);
         let me = client.user_id().map(ToOwned::to_owned);
@@ -890,12 +926,21 @@ impl Inner {
             .members_no_sync(RoomMemberships::JOIN)
             .await
             .map_err(|e| map_err(&e))?;
-        let mut out = Vec::new();
-        for m in members
-            .iter()
-            .filter(|m| Some(m.user_id()) != me.as_deref())
-            .take(MAX_MEMBERS)
-        {
+        let (picked, cut) = fit_members(
+            members
+                .iter()
+                .filter(|m| Some(m.user_id()) != me.as_deref())
+                .map(|m| {
+                    let person = Person {
+                        id: AccountId(m.user_id().to_string()),
+                        display_name: member_name(m),
+                        detail: Some(m.user_id().to_string()),
+                    };
+                    (person, m)
+                }),
+        );
+        let mut out = Vec::with_capacity(picked.len());
+        for (person, m) in picked {
             let verification = if !encrypted {
                 Verification::NotApplicable
             } else if member_verified(client, m.user_id()).await {
@@ -904,15 +949,11 @@ impl Inner {
                 Verification::Unverified
             };
             out.push(Member {
-                person: Person {
-                    id: AccountId(m.user_id().to_string()),
-                    display_name: member_name(m),
-                    detail: Some(m.user_id().to_string()),
-                },
+                person,
                 verification,
             });
         }
-        Ok(out)
+        Ok((out, cut))
     }
 
     pub async fn key_backup_state(&self, client: &Client) -> Result<KeyBackupState> {
@@ -1404,6 +1445,47 @@ fn newest_first(list: &mut [Conversation]) {
     });
 }
 
+/// The time and preview of the newest message shown among `events` (oldest first, each
+/// with whether it came in plain). A time far ahead of `now` counts as only a little ahead.
+fn newest_shown(events: &[(Value, bool)], ctx: &Ctx<'_>, now: i64) -> Option<(i64, String)> {
+    events.iter().rev().find_map(|(ev, plain)| {
+        match decode(
+            ev,
+            &Ctx {
+                plain: *plain,
+                ..*ctx
+            },
+        ) {
+            Decoded::Message(m) if !m.deleted => Some((
+                crate::sync::activity_time(Some(m.sent_at_ms.unwrap_or_default()), now),
+                preview_of(&m.text),
+            )),
+            _ => None,
+        }
+    })
+}
+
+/// The members the list shows, in order, and whether someone was left out. A member with
+/// an id or names too long (anybody picks their own, a server of its own any id) is
+/// skipped, so the others are still shown; [`MAX_MEMBERS`] and [`MAX_MEMBER_BYTES`] bound
+/// the rest.
+fn fit_members<T>(list: impl IntoIterator<Item = (Person, T)>) -> (Vec<(Person, T)>, bool) {
+    let (mut out, mut used, mut cut) = (Vec::new(), 0usize, false);
+    for (p, t) in list {
+        let bytes = p.id.0.len() + p.display_name.len() + p.detail.as_ref().map_or(0, String::len);
+        if p.id.0.len() > MAX_USER_ID_BYTES || bytes > MAX_MEMBER_ENTRY_BYTES {
+            cut = true;
+            continue;
+        }
+        if out.len() >= MAX_MEMBERS || used + bytes > MAX_MEMBER_BYTES {
+            return (out, true);
+        }
+        used += bytes;
+        out.push((p, t));
+    }
+    (out, cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1435,6 +1517,106 @@ mod tests {
         let ids = |l: &[Conversation]| l.iter().map(|c| c.id.0.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&a), ["!c:x", "!a:x", "!b:x", "!m:x", "!n:x"]);
         assert_eq!(ids(&a), ids(&b));
+    }
+
+    /// Names of 64 KB (a server of its own sets any) keep the member list within a frame.
+    #[test]
+    fn the_member_list_stays_within_its_byte_bound() {
+        let person = |id: String, name: String| Person {
+            detail: Some(id.clone()),
+            id: AccountId(id),
+            display_name: name,
+        };
+        let honest = |i: usize| {
+            (
+                person(format!("@u{i}:example.invalid"), format!("U {i}")),
+                i,
+            )
+        };
+        // A few huge names and ids first never hide the honest members after them.
+        let mut list = vec![
+            (person("@big:x".into(), "x".repeat(64 * 1024)), 9000),
+            (
+                person(format!("@{}:x", "i".repeat(60_000)), "Id".into()),
+                9001,
+            ),
+        ];
+        list.extend((0..10).map(honest));
+        let (kept, cut) = fit_members(list);
+        assert!(cut);
+        assert_eq!(
+            kept.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>()
+        );
+        // A list within the bounds is whole and not marked.
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, false));
+        // Past the count it is cut and marked.
+        let (kept, cut) = fit_members((0..=MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, true));
+        // Entries at the size limit stay within the byte bound.
+        let full = |i: usize| {
+            let id = format!("@u{i:03}:x");
+            let name = "n".repeat(MAX_MEMBER_ENTRY_BYTES - 2 * id.len());
+            (person(id, name), i)
+        };
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(full));
+        let bytes: usize = kept
+            .iter()
+            .map(|(p, _)| 2 * p.id.0.len() + p.display_name.len())
+            .sum();
+        assert!(cut && bytes <= MAX_MEMBER_BYTES);
+        assert_eq!(kept.len(), MAX_MEMBER_BYTES / MAX_MEMBER_ENTRY_BYTES);
+    }
+
+    /// The newest message read from the server at start or after a clear cannot freeze the
+    /// room list with a time far ahead either.
+    #[test]
+    fn the_newest_message_of_a_room_counts_at_most_a_little_ahead() {
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@me:x",
+            room: "!r:x",
+            names: &names,
+            plain: false,
+        };
+        let ev = |id: &str, ts: i64| {
+            json!({"type": "m.room.message", "event_id": id, "sender": "@b:x",
+                "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": id}})
+        };
+        let now = 1_700_000_000_000;
+        let events = vec![(ev("old", 5), false), (ev("ahead", i64::MAX), false)];
+        assert_eq!(
+            newest_shown(&events, &ctx, now),
+            Some((now + 300_000, "ahead".to_string()))
+        );
+        assert_eq!(
+            newest_shown(&events[..1], &ctx, now),
+            Some((5, "old".to_string()))
+        );
+    }
+
+    /// A sync response with many events in one room reads its members once.
+    #[tokio::test]
+    async fn member_names_are_loaded_once_per_room_while_a_sync_is_taken_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let loads = AtomicUsize::new(0);
+        let load = || async {
+            loads.fetch_add(1, Ordering::SeqCst);
+            HashMap::from([("@b:x".to_string(), "Bob".to_string())])
+        };
+        names_cached(async {
+            for _ in 0..100 {
+                assert_eq!(remembered("!a:x", load()).await["@b:x"], "Bob");
+            }
+            remembered("!b:x", load()).await;
+        })
+        .await;
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        // Outside a sync every call reads the store, so nothing goes stale.
+        remembered("!a:x", load()).await;
+        remembered("!a:x", load()).await;
+        assert_eq!(loads.load(Ordering::SeqCst), 4);
     }
 
     #[test]

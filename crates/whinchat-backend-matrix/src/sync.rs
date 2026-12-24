@@ -89,6 +89,13 @@ fn presence_named(name: &str) -> Presence {
     }
 }
 
+/// The time a new message counts for in the room list. The sending server sets any time,
+/// and one far ahead would keep the room on top and its preview fixed: at most five
+/// minutes ahead of the own clock are taken.
+pub(crate) fn activity_time(sent: Option<i64>, now: i64) -> i64 {
+    sent.map_or(now, |t| t.min(now.saturating_add(5 * 60 * 1000)))
+}
+
 impl Inner {
     /// Turns a sync response into events and fills the caches. With
     /// `silent` the events are dropped (the first sync of the process).
@@ -135,7 +142,7 @@ impl Inner {
                     if let Change::New(m) = &change
                         && !m.deleted
                     {
-                        let at = m.sent_at_ms.unwrap_or_else(crate::client::now_ms);
+                        let at = activity_time(m.sent_at_ms, crate::client::now_ms());
                         let mut st = lock(&self.state);
                         let slot = st
                             .activity
@@ -279,7 +286,8 @@ pub fn spawn_loop(
             match result {
                 Ok((resp, first)) => {
                     backoff = t.backoff_min;
-                    let events = inner.absorb(&client, &own, &resp, first).await;
+                    let events =
+                        crate::ops::names_cached(inner.absorb(&client, &own, &resp, first)).await;
                     if first {
                         lock(&inner.state).synced = true;
                     }
@@ -320,5 +328,19 @@ async fn wait_stop(stop: &mut watch::Receiver<bool>) {
         if stop.changed().await.is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_time_far_ahead_counts_as_five_minutes_ahead() {
+        let now = 1_700_000_000_000;
+        assert_eq!(activity_time(Some(i64::MAX), now), now + 300_000);
+        assert_eq!(activity_time(Some(now + 1000), now), now + 1000);
+        assert_eq!(activity_time(Some(5), now), 5);
+        assert_eq!(activity_time(None, now), now);
     }
 }

@@ -180,6 +180,12 @@ impl State {
         self.ended_at.is_some()
     }
 
+    /// The event id of the vote `sender` has in, if any.
+    #[must_use]
+    pub fn vote_of(&self, sender: &str) -> Option<&str> {
+        self.votes.get(sender).map(|(_, e, _)| e.as_str())
+    }
+
     fn known(&self, id: &str) -> bool {
         self.spec.answers.iter().any(|(a, _)| a == id)
     }
