@@ -1215,6 +1215,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   other people are followed at once.
 - Matrix: signing in again while the keyring is unavailable no longer deletes the encrypted
   store of the session kept in the keyring.
+- Matrix: in an encrypted room, an edit the server attaches to a message is used only when it
+  came decrypted from a device of its sender, so the server can no longer swap in a different
+  text.
 
 ### Security
 
