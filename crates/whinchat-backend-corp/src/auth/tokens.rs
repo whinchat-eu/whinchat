@@ -80,9 +80,13 @@ impl StoredToken {
         Self { token, expires_at }
     }
 
-    /// Seconds left by the wall clock (None: the expiry isn't known).
-    pub fn secs_left(&self) -> Option<u64> {
-        self.expires_at.map(|exp| exp.saturating_sub(unix_now()))
+    /// The lesser of `monotonic` seconds left and what the wall clock
+    /// leaves (when the expiry is known): after a suspend the monotonic
+    /// clock has more left than the service counts.
+    pub fn secs_left(&self, monotonic: u64) -> u64 {
+        self.expires_at.map_or(monotonic, |exp| {
+            monotonic.min(exp.saturating_sub(unix_now()))
+        })
     }
 
     pub fn is_expired(&self) -> bool {
