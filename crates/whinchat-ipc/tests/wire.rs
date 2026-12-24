@@ -81,6 +81,7 @@ fn message() -> Message {
             kind: AttachmentKind::Document,
             thumbnail_available: true,
         }],
+        failed: true,
         ..Message::default()
     }
 }
