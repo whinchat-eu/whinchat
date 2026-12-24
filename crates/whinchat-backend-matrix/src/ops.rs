@@ -835,10 +835,7 @@ impl Inner {
         {
             let verification = if !encrypted {
                 Verification::NotApplicable
-            } else if let Ok(Some(identity)) =
-                client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            } else if member_verified(client, m.user_id()).await {
                 Verification::Verified
             } else {
                 Verification::Unverified
@@ -1180,8 +1177,10 @@ impl Inner {
     /// `Verified` when all, `Unverified` when none, else `Partial`.
     async fn members_verification(&self, client: &Client, room: &Room) -> Verification {
         let me = client.user_id().map(ToOwned::to_owned);
+        // Invited people count too: the room key goes to them unless the history is for
+        // joined members only.
         let members = room
-            .members_no_sync(RoomMemberships::JOIN)
+            .members_no_sync(RoomMemberships::ACTIVE)
             .await
             .unwrap_or_default();
         let (mut verified, mut total) = (0usize, 0usize);
@@ -1190,9 +1189,7 @@ impl Inner {
             .filter(|m| Some(m.user_id()) != me.as_deref())
         {
             total += 1;
-            if let Ok(Some(identity)) = client.encryption().get_user_identity(m.user_id()).await
-                && identity.is_verified()
-            {
+            if member_verified(client, m.user_id()).await {
                 verified += 1;
             }
         }
@@ -1202,6 +1199,30 @@ impl Inner {
             _ => Verification::Partial,
         }
     }
+}
+
+/// Whether `user`'s keys are verified and each of their devices is signed by
+/// those keys: the room key goes to every device, so one the person did not
+/// sign (a server can add one) leaves them unverified.
+async fn member_verified(client: &Client, user: &matrix_sdk::ruma::UserId) -> bool {
+    let enc = client.encryption();
+    let (Ok(Some(identity)), Ok(devices)) = (
+        enc.get_user_identity(user).await,
+        enc.get_user_devices(user).await,
+    ) else {
+        return false;
+    };
+    all_signed(
+        identity.is_verified(),
+        devices
+            .devices()
+            .filter(|d| !d.is_deleted())
+            .map(|d| d.is_cross_signed_by_owner()),
+    )
+}
+
+fn all_signed(identity_verified: bool, mut devices_signed: impl Iterator<Item = bool>) -> bool {
+    identity_verified && devices_signed.all(|signed| signed)
 }
 
 /// The content of a text message: the text, the quote and the mentions. Checks that something
@@ -1486,6 +1507,14 @@ mod tests {
         );
         // A page without the encryption event is all after it.
         assert_eq!(ids(shown_events(page[2..].to_vec(), true, true)), ["$e2e"]);
+    }
+
+    /// A verified person with a device their keys did not sign is not verified.
+    #[test]
+    fn a_member_is_verified_only_with_every_device_signed() {
+        assert!(all_signed(true, [true, true].into_iter()));
+        assert!(!all_signed(true, [true, false].into_iter()));
+        assert!(!all_signed(false, [true].into_iter()));
     }
 
     /// An encrypted event whose Megolm session belongs to another account than its sender
