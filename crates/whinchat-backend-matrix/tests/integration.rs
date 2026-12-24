@@ -728,9 +728,10 @@ async fn a_verification_can_be_declined() {
     .await;
     b.cancel_verification(&bme, &id).await.unwrap();
     wait_for(&mut sa, |e| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::Cancelled { .. }))).await;
+    // A cancelled flow is no longer followed (verify.rs finishes it): it is gone, not pending.
     assert_eq!(
         a.verification_emojis(&ame, &id).await.unwrap_err().kind(),
-        ErrorKind::Conflict
+        ErrorKind::NotFound
     );
 }
 
