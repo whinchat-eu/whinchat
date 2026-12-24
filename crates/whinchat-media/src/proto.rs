@@ -615,13 +615,11 @@ impl Command {
             Self::AddRemoteCandidate { candidate, .. } if candidate.len() > MAX_CANDIDATE_BYTES => {
                 Err(MediaError::BadCandidate)
             }
-            Self::AddLocalCandidate {
-                socket, candidate, ..
-            } => {
+            Self::AddLocalCandidate { candidate, .. } => {
+                // A socket below EXTERNAL_SOCKET_BASE is the process's: only the engine knows
+                // whether it is the base of this (server-reflexive) candidate, so it checks that.
                 if candidate.len() > MAX_CANDIDATE_BYTES {
                     Err(MediaError::BadCandidate)
-                } else if socket.0 < EXTERNAL_SOCKET_BASE {
-                    Err(MediaError::BadCommand)
                 } else {
                     Ok(())
                 }

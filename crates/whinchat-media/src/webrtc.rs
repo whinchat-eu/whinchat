@@ -33,8 +33,8 @@ use whinchat_protocol::{CallKind, CallSecurity};
 use crate::audio::{Receiver, Sender};
 use crate::engine::{Input, MediaEngine, NetInput};
 use crate::proto::{
-    Event, FrameData, MAX_NET_BYTES, MediaError, MediaFrame, MediaState, MediaStats, PathKind,
-    SdpKind, SessionConfig, SessionId, SocketId, Track,
+    EXTERNAL_SOCKET_BASE, Event, FrameData, MAX_NET_BYTES, MediaError, MediaFrame, MediaState,
+    MediaStats, PathKind, SdpKind, SessionConfig, SessionId, SocketId, Track,
 };
 use crate::proto::{NetFailure, NetTransport};
 use crate::sdp::{Candidate, CandidateType, address_is_allowed};
@@ -562,6 +562,16 @@ impl WebRtcEngine {
             .sessions
             .get_mut(&session)
             .ok_or(MediaError::UnknownSession)?;
+        // Below EXTERNAL_SOCKET_BASE the sockets are the engine's own: the interface may name one
+        // only as the base of a server-reflexive candidate it learnt on that socket.
+        if socket.0 < EXTERNAL_SOCKET_BASE
+            && !(candidate.typ == CandidateType::Srflx
+                && s.sockets.get(&socket).is_some_and(|k| {
+                    !k.external && k.at.is_some() && k.at == related(&candidate.line)
+                }))
+        {
+            return Err(MediaError::BadCommand);
+        }
         if s.config.policy.relay_only && candidate.typ != CandidateType::Relay {
             return Err(MediaError::PolicyViolation);
         }
