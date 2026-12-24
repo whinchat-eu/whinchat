@@ -851,6 +851,9 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   abbreviation or a part of the name; a preview shows the text with its placeholders filled in
   before it goes into the message field, and nothing is ever sent by itself
   (docs/quick-access.md).
+- Catch up quickly: a line "New" above the first unread message, Shift+Page Up or a button to
+  jump to it, and "Mark all as read" for an account, an area (also "All") or a Matrix space,
+  after a question; read receipts follow each account's switch (docs/comfort.md).
 
 ### Changed
 
