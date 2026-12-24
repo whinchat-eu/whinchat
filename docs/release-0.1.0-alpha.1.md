@@ -6,6 +6,11 @@ steps behind each line are in [releasing.md](releasing.md). The workspace versio
 changelog carries the placeholder `YYYY-MM-DD`, the metainfo a draft date). What remains is
 everything that needs the owner: the date, keys, repository, real screenshots, tag.
 
+Release candidate: the final state of the integration branch `feature/p12-extended`, commit
+`<COMMIT>` (set when the branch is frozen). The candidate contains the five comfort features
+catch up quickly, reply later, text snippets, drafts and a status for several accounts, and the
+fixes of the last review round (changelog, sections "Added" and "Fixed").
+
 ## Release notes (draft, English)
 
 > **Whinchat 0.1.0-alpha.1** (pre-release)
@@ -26,6 +31,26 @@ everything that needs the owner: the date, keys, repository, real screenshots, t
 > An encrypted local cache with offline search. Notifications, tray icon, Do not disturb,
 > themes, accessibility settings, a setup assistant and the manual inside the program (F1).
 > English and German (French is machine-translated).
+>
+> **Comfort and quick access.**
+>
+> - **Catch up quickly**: a line "New" above the first unread message, Shift+Page Up or a
+>   button to jump to it, and "Mark all as read" for an account, an area or a Matrix space
+>   (it asks first; read receipts follow each account's switch).
+> - **Reply later**: mark a conversation or a message, with a reminder in 1 or 3 hours, this
+>   evening, tomorrow morning or at a time of your own; a list with snooze and done, a clock in
+>   the conversation list. Reminders follow the pause, quiet hours and "hide content", never
+>   contain message text, and are withdrawn by the panic lock.
+> - **Text snippets** with placeholders (`{date}`, `{time}`, `{name}`, `{me}`) and an optional
+>   abbreviation: type `/` in an empty message field, pick one, see the filled-in preview.
+>   A snippet only goes into the message field; nothing is sent by itself.
+> - **Drafts** per conversation, encrypted on disk with the key in the keyring. They survive a
+>   restart and a crash; the conversation list shows a pencil, never the text. The panic lock
+>   always deletes all drafts together with their key.
+> - **A status for several accounts**: set one status on the accounts you choose, for 30 minutes
+>   up to tomorrow 08:00 (status menu or Ctrl+K). Afterwards each account gets back its previous
+>   status, also after a restart; accounts that cannot show a status are greyed out with the
+>   reason.
 >
 > **Experimental** (tested only against simulated services and local test servers, never
 > against a real account):
@@ -61,13 +86,45 @@ everything that needs the owner: the date, keys, repository, real screenshots, t
 > put the copy back or start with an empty list. A picture address in a message stays a
 > link and is never loaded. What is protected against whom is in docs/threat-model.md.
 >
+> **Hardened before the release.** A last review round looked for ways a hostile or broken
+> server, a lost keyring or a crash could hurt you, and fixed what it found (the full list is
+> in the changelog under "Fixed"):
+>
+> - **Encryption honesty (Matrix)**: a plain message, edit or poll in an encrypted room, or a
+>   message the server moved to another sender, is marked "[Not encrypted]"; a server can no
+>   longer swap in an edited text or reach into another room; a member counts as verified only
+>   when all their devices are signed; a message whose key arrives later replaces its "could not
+>   be decrypted" placeholder without a restart.
+> - **Limits against hostile servers**: answers, histories, reactions, mentions, member lists,
+>   calendar objects and signaling tables are bounded on every service, so a server cannot use
+>   up memory or make a conversation unloadable. An item too large to show arrives as a stand-in
+>   instead of breaking the whole history.
+> - **Names you can trust**: names of people, channels and teams lose control, direction and
+>   zero-width characters; work accounts name senders from the directory, not from what their
+>   client sent; guests, bridged and federated senders on Talk are marked.
+> - **Nothing lost, nothing sent twice**: a Mattermost resync no longer stops at one bad
+>   channel and a late timeout no longer posts a message twice; Telegram shows a refused message
+>   as failed; work accounts no longer miss live messages or lose attachments of edited ones.
+> - **Data at rest and the keyring**: a keyring that starts late or does not answer no longer
+>   costs you a stored database, drafts, contacts, quick lists, scheduled messages or MLS state;
+>   files that cannot be read are set aside and reported instead of being replaced by defaults;
+>   a failed cache key rotation keeps the cache closed until it is finished.
+> - **Calls**: more robust ICE restarts, an audio decoder that a flood of packets cannot keep
+>   busy, and ICE servers the media process would refuse are filtered out instead of failing the
+>   call.
+>
 > **Known limits.** Nothing was tested against a real service, a real relay or a real
 > microphone or camera: only mocks, fakes and local test servers. Calls are not end-to-end
 > encrypted. MLS and OpenPGP are experimental and not externally audited; the provider still
 > sees the metadata. Talk rooms are not end-to-end encrypted. The sandbox needs a Linux kernel
 > with Landlock. Notifications, the tray and the launcher badge have seen little testing on
 > real desktops. When a start is refused (a second start, a newer profile) the reason is
-> printed only in a terminal. The full list is in docs/known-limitations.md.
+> printed only in a terminal. The line "New" is an estimate from the unread count of the
+> service and can sit too high where a service counts thread answers or system events. "Mark
+> all as read" with read receipts off sends nothing on Nextcloud Talk and Telegram, so their
+> unread counts come back at the next reload. On Matrix, messages from devices their owner has
+> not signed are still shown like others. A Telegram database that cannot be opened is reported
+> only with a general error. The full list is in docs/known-limitations.md.
 >
 > **Verify your download.**
 >
@@ -92,7 +149,10 @@ fingerprint (`CC83BA26499923C3DCE94C83FC297F71B3DBAFC6`) in `packaging/release-s
 
 Before the tag:
 
-- [ ] The integration branch merged into `dev`, CI green, `dev` merged into `main`.
+- [ ] The integration branch `feature/p12-extended` (`<COMMIT>`) merged into `dev`, CI green,
+      `dev` merged into `main`.
+- [ ] Hand test with real accounts done (the owner's list), findings fixed or listed under
+      known limits.
 - [ ] Real screenshots of the release build (`<website>/scripts/demo-screenshots.sh` in the
       website repository, synthetic demo data only) at the addresses the metainfo names.
 - [ ] Date: replace the placeholder `YYYY-MM-DD` of `0.1.0-alpha.1` in `CHANGELOG.md`, and the
