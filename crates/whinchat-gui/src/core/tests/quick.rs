@@ -221,6 +221,27 @@ async fn the_panic_lock_takes_the_marks_out_of_memory_and_the_reminder_waits_for
 }
 
 #[tokio::test]
+async fn the_panic_lock_withdraws_a_reminder_that_is_on_the_screen() {
+    for keyring in [true, false] {
+        let r = rig_with(&format!("quick-withdraw-{keyring}"), keyring).await;
+        r.h.send(later("c2", "1h"));
+        until_ok("listed", || later_list(&r).len() == 1).await;
+        r.clock.advance(HOUR + 1_000);
+        r.h.core.quick_tick();
+        until_ok("announced", || !r.sink.sent().is_empty()).await;
+        assert_eq!(r.sink.sent()[0].title, "Demo Charlie");
+        assert!(r.sink.withdrawn().is_empty());
+        r.h.core.panic_lock();
+        // Synchronously, in the first step of the lock.
+        let gone = r.sink.withdrawn();
+        assert!(
+            gone.iter().any(|id| id == "later:corp:p1|c2"),
+            "keyring {keyring}: {gone:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_conversation_that_is_open_is_not_announced() {
     let r = rig("quick-open").await;
     r.h.send(later("c1", "1h"));
@@ -251,6 +272,9 @@ async fn many_reminders_at_once_become_one_notice() {
     r.h.core.quick_tick();
     until_ok("summary", || r.sink.calls() == 1).await;
     assert!(r.sink.sent()[0].body.contains('5'));
+    // The panic lock takes the summary away too.
+    r.h.core.panic_lock();
+    assert!(r.sink.withdrawn().iter().any(|id| id == "later:summary"));
 }
 
 #[tokio::test]

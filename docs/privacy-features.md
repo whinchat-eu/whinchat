@@ -21,7 +21,8 @@ entry "Lock" locks Whinchat at once:
    keyring (or when the file cannot be written) they stay in memory, because they exist
    nowhere else.
 4. Notifications show no content while locked (neither a name nor a text), and the ones that
-   are still on the screen are withdrawn. This holds for the reminders of "reply later" too.
+   are still on the screen are withdrawn at once, before the lists leave the memory. This
+   holds for the reminders of "reply later" too.
 5. Commands from the interface are refused while locked, except what the lock screen needs
    (unlock, window active, show window, pause notifications).
 

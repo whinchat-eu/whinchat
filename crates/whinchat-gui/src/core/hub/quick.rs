@@ -182,6 +182,24 @@ impl Inner {
 
     // ---- reminders ----
 
+    /// The panic lock: the reminders on screen name their conversation, so they go too
+    /// (they are not messages, the notifier does not know them).
+    pub(super) fn quick_withdraw_notices(&self) {
+        let ids: Vec<String> = self.quick.store.read(|d| {
+            d.later
+                .iter()
+                .filter(|l| l.notified)
+                .map(|l| format!("later:{}", l.key()))
+                .collect()
+        });
+        if ids.is_empty() {
+            return;
+        }
+        for id in ids.iter().map(String::as_str).chain(["later:summary"]) {
+            self.notify_withdraw(id);
+        }
+    }
+
     /// Time passed: the reminders that are due are announced, once. A reminder that the
     /// quiet rules hold back (pause, quiet hours, do not disturb) waits and is tried again.
     pub(super) fn quick_tick(self: &Arc<Self>) {
