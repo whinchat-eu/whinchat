@@ -574,6 +574,18 @@ async fn a_member_list_too_long_for_a_frame_arrives_cut_and_marked() {
 }
 
 #[tokio::test]
+async fn a_member_list_the_backend_cut_stays_marked_over_the_wire() {
+    let backend = Arc::new(FakeBackend {
+        members: members(3, 1),
+        members_cut: true,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+    assert_eq!((got.len(), cut), (3, true));
+}
+
+#[tokio::test]
 async fn a_request_the_host_would_refuse_fails_alone_and_keeps_the_connection() {
     let (_backend, r, served) = default_pair().await;
     let generation = r.generation();

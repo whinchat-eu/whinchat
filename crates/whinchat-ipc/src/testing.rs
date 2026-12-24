@@ -55,8 +55,9 @@ pub struct FakeBackend {
     pub nested: usize,
     /// The generated message with this number gets more reactions than one frame holds.
     pub huge_message: Option<usize>,
-    /// What `list_members` answers.
+    /// What `list_members` answers, and whether `list_members_cut` says it was cut.
     pub members: Vec<Member>,
+    pub members_cut: bool,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
     /// Calls of `hang` that were cancelled.
@@ -76,6 +77,7 @@ impl Default for FakeBackend {
             optional: true,
             nested: 0,
             huge_message: None,
+            members_cut: false,
             members: vec![Member {
                 person: Person {
                     id: AccountId("p0@example.invalid".into()),
@@ -786,6 +788,17 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("list_members", self.members.clone())
+        })
+    }
+
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<Member>, bool)>> {
+        Box::pin(async move {
+            let members = self.list_members(account, conversation).await?;
+            Ok((members, self.members_cut))
         })
     }
 

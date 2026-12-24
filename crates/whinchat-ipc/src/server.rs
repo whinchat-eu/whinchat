@@ -754,25 +754,28 @@ impl Ctx {
             Request::ListMembers {
                 account,
                 conversation,
-            } => answer(b.list_members(&account, &conversation).await, |mut v| {
-                // One frame holds MAX_NESTED_ITEMS members and MAX_FRAME_BYTES; the rest is
-                // left out, and the answer says so.
-                let mut bytes = 64;
-                let keep = v
-                    .iter()
-                    .take(MAX_NESTED_ITEMS)
-                    .take_while(|m| {
-                        bytes += encoded_size(*m);
-                        bytes <= MAX_FRAME_BYTES
-                    })
-                    .count();
-                if keep < v.len() {
-                    v.truncate(keep);
-                    Response::MembersCut(v)
-                } else {
-                    Response::Members(v)
-                }
-            }),
+            } => answer(
+                b.list_members_cut(&account, &conversation).await,
+                |(mut v, cut)| {
+                    // One frame holds MAX_NESTED_ITEMS members and MAX_FRAME_BYTES; the rest is
+                    // left out, and the answer says so (as when the backend left people out).
+                    let mut bytes = 64;
+                    let keep = v
+                        .iter()
+                        .take(MAX_NESTED_ITEMS)
+                        .take_while(|m| {
+                            bytes += encoded_size(*m);
+                            bytes <= MAX_FRAME_BYTES
+                        })
+                        .count();
+                    if cut || keep < v.len() {
+                        v.truncate(keep);
+                        Response::MembersCut(v)
+                    } else {
+                        Response::Members(v)
+                    }
+                },
+            ),
             Request::KeyBackupState { account } => {
                 answer(b.key_backup_state(&account).await, Response::KeyBackupState)
             }

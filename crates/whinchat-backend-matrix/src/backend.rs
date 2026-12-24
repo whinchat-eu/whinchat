@@ -777,6 +777,17 @@ impl Backend for MatrixBackend {
         })
     }
 
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<Member>, bool)>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.list_members_cut(&c, conversation).await
+        })
+    }
+
     fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
         Box::pin(async move {
             let (c, _) = self.inner.ready_rooms(account).await?;
