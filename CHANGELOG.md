@@ -847,6 +847,10 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   wire protocol needed no change; what the interface still lacks (verifying other people, a
   notification for an incoming request) is listed in `docs/gui-contract.md`. Tested with a
   scripted fake backend and in the QML tests.
+- Text snippets can have an abbreviation: type / in an empty message field and then the
+  abbreviation or a part of the name; a preview shows the text with its placeholders filled in
+  before it goes into the message field, and nothing is ever sent by itself
+  (docs/quick-access.md).
 
 ### Changed
 
