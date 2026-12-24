@@ -172,6 +172,9 @@ pub struct Rendered {
     /// Ranges in `text` (counted in Unicode scalar values) of the mentions of
     /// people, with their Talk user id (`guest/<hash>` for a guest).
     pub mentions: Vec<Mention>,
+    /// The ids of people mentioned past the cap of `mentions`, each once: a mention of the own
+    /// account is never lost to the cap.
+    pub more: std::collections::BTreeSet<String>,
 }
 
 /// The text of a message with its placeholders (`{mention-user1}`,
@@ -188,10 +191,12 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
             text: "Message deleted".into(),
             attachments: Vec::new(),
             mentions: Vec::new(),
+            more: Default::default(),
         };
     }
     let mut attachments = Vec::new();
     let mut mentions = Vec::new();
+    let mut more = std::collections::BTreeSet::new();
     let mut out = Text::with_capacity(m.message.len());
     let mut rest = m.message.as_str();
     while let Some(open) = rest.find('{') {
@@ -231,12 +236,16 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
                         .and_then(Value::as_str)
                         .is_none_or(str::is_empty);
                     let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
-                    if person && !id.is_empty() && mentions.len() < MAX_PER_MESSAGE {
-                        mentions.push(Mention {
-                            start,
-                            len: out.length - start,
-                            account_or_user_id: AccountId(id.to_string()),
-                        });
+                    if person && !id.is_empty() {
+                        if mentions.len() < MAX_PER_MESSAGE {
+                            mentions.push(Mention {
+                                start,
+                                len: out.length - start,
+                                account_or_user_id: AccountId(id.to_string()),
+                            });
+                        } else if !more.contains(id) {
+                            more.insert(id.to_string());
+                        }
                     }
                 }
                 _ => out.push(name),
@@ -253,11 +262,13 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
     if !attachments.is_empty() && m.message.trim() == "{file}" {
         text.clear();
         mentions.clear();
+        more.clear();
     }
     Rendered {
         text,
         attachments,
         mentions,
+        more,
     }
 }
 
@@ -342,12 +353,14 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         text,
         attachments,
         mentions,
+        more,
     } = render_full(m);
     let deleted = m.is_deleted();
     let is_user = m.actor_type == "users";
     // Talk names the mentioned user in the message parameters: only an id there counts.
-    let mentions_me =
-        !deleted && !me.is_empty() && mentions.iter().any(|x| x.account_or_user_id.0 == me);
+    let mentions_me = !deleted
+        && !me.is_empty()
+        && (mentions.iter().any(|x| x.account_or_user_id.0 == me) || more.contains(me));
     Message {
         id: MessageId(m.id.to_string()),
         conversation: ConversationId(if m.token.is_empty() { token } else { &m.token }.to_string()),
@@ -591,6 +604,22 @@ mod tests {
         assert_eq!(from("users", "Demo Alice"), "Demo Alice");
         assert_eq!(from("users", &"x".repeat(100)), "x".repeat(64));
         assert_eq!(from("guests", "\u{202E}"), "");
+    }
+
+    #[test]
+    fn a_mention_of_me_past_the_cap_still_counts() {
+        let m = msg(json!({
+            "id": 7, "actorType": "users", "actorId": "bob",
+            "message": format!("{}{{mention-user1}}", "{mention-user2} ".repeat(MAX_PER_MESSAGE)),
+            "messageParameters": {
+                "mention-user1": {"type": "user", "id": "alice", "name": "Demo Alice"},
+                "mention-user2": {"type": "user", "id": "carol", "name": "Demo Carol"}
+            }
+        }));
+        let out = message_from(&m, "t", "alice");
+        assert_eq!(out.mentions.len(), MAX_PER_MESSAGE);
+        assert!(out.mentions_me);
+        assert!(!message_from(&m, "t", "dave").mentions_me);
     }
 
     #[test]
