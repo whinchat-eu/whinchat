@@ -306,13 +306,35 @@ fn reply_of(m: &ChatMessage) -> Option<ReplyRef> {
     let (text, attachments) = render(&parent);
     Some(ReplyRef {
         id: MessageId(parent.id.to_string()),
-        sender_name: Some(parent.actor_display_name.clone()).filter(|n| !n.is_empty()),
+        sender_name: Some(sender_name(&parent)).filter(|n| !n.is_empty()),
         preview: if parent.is_deleted() {
             None
         } else {
             preview(&text, &attachments)
         },
     })
+}
+
+/// The name of whoever wrote `m`, as text: no control or direction characters, at most 64. A
+/// guest or a bridged sender picks the name freely, so it says what it is and cannot pass for a
+/// user of the server.
+fn sender_name(m: &ChatMessage) -> String {
+    let name = m
+        .actor_display_name
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .take(64)
+        .collect::<String>();
+    let name = name.trim();
+    match m.actor_type.as_str() {
+        _ if name.is_empty() => String::new(),
+        "guests" => format!("{name} (guest)"),
+        "bridged" => format!("{name} (bridge)"),
+        _ => name.to_string(),
+    }
 }
 
 pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
@@ -331,7 +353,7 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         conversation: ConversationId(if m.token.is_empty() { token } else { &m.token }.to_string()),
         sender: Sender {
             id: (!m.actor_id.is_empty()).then(|| AccountId(m.actor_id.clone())),
-            name: m.actor_display_name.clone(),
+            name: sender_name(m),
         },
         // A tombstone has no text (the interface says "deleted").
         text: if deleted { String::new() } else { text },
@@ -545,6 +567,30 @@ mod tests {
         assert_eq!(render(&m).0, "Message deleted");
         assert!(msg(json!({"id": 1, "systemMessage": "reaction"})).is_noise());
         assert!(!msg(json!({"id": 1, "systemMessage": "user_added"})).is_noise());
+    }
+
+    #[test]
+    fn guests_and_bridged_senders_cannot_pass_for_a_user() {
+        let from = |actor_type: &str, name: &str| {
+            let m = msg(json!({
+                "id": 9, "actorType": actor_type, "actorId": "x", "actorDisplayName": name,
+                "message": "hi", "parent": {"id": 8, "actorType": actor_type, "actorId": "x", "actorDisplayName": name, "message": "a"}
+            }));
+            let out = message_from(&m, "t", "me");
+            assert_eq!(
+                out.reply_to.and_then(|r| r.sender_name),
+                Some(out.sender.name.clone()).filter(|n| !n.is_empty())
+            );
+            out.sender.name
+        };
+        assert_eq!(from("guests", "Demo Alice\u{202E}"), "Demo Alice (guest)");
+        assert_eq!(
+            from("bridged", " Demo\u{200F} Alice\n"),
+            "Demo Alice (bridge)"
+        );
+        assert_eq!(from("users", "Demo Alice"), "Demo Alice");
+        assert_eq!(from("users", &"x".repeat(100)), "x".repeat(64));
+        assert_eq!(from("guests", "\u{202E}"), "");
     }
 
     #[test]
