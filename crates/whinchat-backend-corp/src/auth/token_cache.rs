@@ -36,6 +36,9 @@ pub const MAX_ENTRIES: usize = 64;
 struct Entry<T> {
     value: T,
     until: Instant,
+    /// The expiry by the wall clock too: an `Instant` stops while the
+    /// machine sleeps, the service's clock doesn't.
+    wall: super::StoredToken,
 }
 
 type Slot<T> = Arc<tokio::sync::Mutex<Option<Entry<T>>>>;
@@ -94,6 +97,7 @@ impl<T: Clone> TokenCache<T> {
             && let Some(e) = kept.as_ref()
             && let Some(left) = e.until.checked_duration_since(Instant::now())
             && left > RENEW_BEFORE
+            && !e.wall.is_expired()
         {
             tracing::debug!(
                 target: crate::net::TARGET,
@@ -112,6 +116,7 @@ impl<T: Clone> TokenCache<T> {
                 // (from when it was asked for: it can't last longer)
                 // (clamped and checked: the lifetime comes from the network)
                 until: super::tokens::deadline(asked, secs),
+                wall: super::StoredToken::new(String::new(), Some(secs)),
             });
         Ok((value, lifetime))
     }
@@ -224,6 +229,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(c, "token-2");
+    }
+
+    /// After a suspend the monotonic clock is behind: a token it still
+    /// counts as fresh, but the wall clock past its expiry, is minted again.
+    #[tokio::test]
+    async fn a_token_expired_by_the_wall_clock_is_minted_again() {
+        let calls = AtomicUsize::new(0);
+        let kept = |expires_at| Entry {
+            value: "kept".to_string(),
+            until: Instant::now() + Duration::from_secs(3600),
+            wall: super::super::StoredToken {
+                token: String::new(),
+                expires_at: Some(expires_at),
+            },
+        };
+        let cache = TokenCache::new();
+        *cache.slot("k").lock().await = Some(kept(0));
+        let (t, _) = cache
+            .get("k", false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        assert_eq!(t, "token-1");
+        // Fresh by both clocks: kept.
+        let later = super::super::StoredToken::new(String::new(), Some(3600))
+            .expires_at
+            .unwrap();
+        *cache.slot("k").lock().await = Some(kept(later));
+        let (t, _) = cache
+            .get("k", false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        assert_eq!(t, "kept");
     }
 
     #[tokio::test]
