@@ -1317,6 +1317,18 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
 - A keyring value too large for a frame is refused instead of closing the host's secret channel.
 - A contact whose identity key is too long or holds control characters no longer turns into a
   ghost identity after a restart.
+- One history or conversation-list item too large for a frame (a 5 MiB message or more than 20
+  000 reactions) arrives as a stand-in ("[Message too large to show]", a conversation without
+  its preview) instead of failing the whole list, so the history loads and older messages stay
+  reachable; a live message event that large comes as the same stand-in instead of a resync. The
+  stand-in of an own message cannot be edited, so an edit cannot replace the real text.
+- A spaces list whose spaces alone exceed one answer is cut to what fits instead of leaving the
+  space list empty.
+- A poll's vote total stops at the largest count instead of wrapping to zero.
+- A formatted text too large for one request (a pasted log with a mark in it) is sent as plain
+  text with its marks visible instead of failing.
+- A member list the Matrix backend cut (too many people, or ids and names too long) is marked as
+  cut, and the People dialog says not everyone is shown.
 
 ### Security
 
