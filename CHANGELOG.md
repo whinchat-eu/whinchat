@@ -1286,6 +1286,16 @@ replaces it, and the date in the metainfo, with the day of the tag (`docs/releas
   second bad outbox no longer replaces the first copy.
 - The documented way back to an older folder layout no longer leaves the new layout in place,
   which made later starts of the new version stop the move every time.
+- Telegram: an unreachable keyring no longer deletes the stored Telegram database; the account
+  waits until the keyring answers.
+- Telegram: formatting that would grow past the frame limit is shown as plain text instead of
+  failing the history.
+- Telegram: the reactions of a message are bounded in number and length.
+- Telegram: a queued message that Telegram refuses later shows as failed instead of as sent or
+  not at all, and shows once when the history is loaded again.
+- Telegram: an answer to a message of another chat shows no wrong quote.
+- Telegram: a mention that formatting would hide keeps the text plain, so the mention is not
+  lost.
 
 ### Security
 
