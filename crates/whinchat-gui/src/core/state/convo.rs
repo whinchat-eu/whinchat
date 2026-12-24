@@ -23,7 +23,11 @@ pub struct ConvoBits {
 }
 
 pub fn poll_json(p: &Poll) -> Value {
-    let total: u32 = p.options.iter().map(|o| o.votes).sum();
+    let total = p
+        .options
+        .iter()
+        .map(|o| o.votes)
+        .fold(0, u32::saturating_add);
     json!({
         "question": p.question,
         "multiple": p.multiple,
@@ -267,6 +271,13 @@ mod tests {
             multiple: false,
             closed: false,
         }
+    }
+
+    #[test]
+    fn the_vote_total_stops_at_the_largest_count_instead_of_wrapping() {
+        let mut p = poll();
+        p.options[0].votes = u32::MAX;
+        assert_eq!(poll_json(&p)["total"], u32::MAX);
     }
 
     #[test]
