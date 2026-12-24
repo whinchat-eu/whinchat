@@ -963,6 +963,29 @@ fn a_placeholder_is_replaced_when_the_message_comes_decrypted() {
     assert_eq!(t.get("$2").unwrap().text, UNDECRYPTABLE);
 }
 
+/// The timeline is shared by all rooms: an event of another room with the id and sender of
+/// a placeholder never fills it.
+#[test]
+fn a_placeholder_is_not_filled_from_another_room() {
+    ctx!(c);
+    let b = Ctx {
+        room: "!other:example.invalid",
+        ..c
+    };
+    let mut t = Timeline::new();
+    let sealed = json!({"type": "m.room.encrypted", "event_id": "$1", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    t.apply(&sealed, &c);
+    assert!(t.apply(&msg("$1", BOB, "forged", 3), &b).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, UNDECRYPTABLE);
+    assert_eq!(t.get("$1").unwrap().conversation.0, ROOM);
+    // In its own room it is still filled.
+    assert!(matches!(
+        t.apply(&msg("$1", BOB, "hello", 3), &c)[..],
+        [Change::Edited(_)]
+    ));
+}
+
 /// A message, an edit and a poll that came in plain into an encrypted room are marked;
 /// a deleted one stays empty.
 #[test]

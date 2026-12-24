@@ -558,7 +558,11 @@ impl Timeline {
     fn decrypted_later(&mut self, mut m: Message, ev: &Value, undecryptable: bool) -> Vec<Change> {
         let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
         let placeholder = self.entries.get(&m.id.0).is_some_and(|e| {
-            e.undecryptable && !e.msg.deleted && !e.msg.edited && e.sender == sender
+            e.undecryptable
+                && !e.msg.deleted
+                && !e.msg.edited
+                && e.sender == sender
+                && e.msg.conversation == m.conversation
         });
         if undecryptable || !placeholder {
             return Vec::new();
