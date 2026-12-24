@@ -533,12 +533,8 @@ fn main() {
     };
     // The message cache keeps its keys in the OS keyring only; without one (or with
     // `WHINCHAT_NO_KEYRING`) there is no cache.
-    let key_store =
-        (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none()).then(|| {
-            // Two profiles share the desktop keyring but not the instance lock.
-            let settings = options.settings.as_deref();
-            Arc::new(core::cache::SystemKeyStore::new(settings)) as Arc<dyn core::cache::KeyStore>
-        });
+    let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
+        .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     // The organisation's policy (the demo has none, so screenshots stay the same). Loaded before
     // the crash recorder starts, so a forbidden report is never written, not even by an early panic.
     let policy = if options.demo {
