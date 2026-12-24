@@ -2693,8 +2693,7 @@ impl Core {
         let backup = paths
             .backup
             .as_deref()
-            .and_then(|p| super::fsutil::read_bounded(p, backup::MAX_BYTES * 2))
-            .and_then(|t| Backup::from_text(&t, lang_env.as_deref()));
+            .and_then(|p| Backup::load(p, lang_env.as_deref()));
         let app_version = config
             .app_version
             .as_deref()
