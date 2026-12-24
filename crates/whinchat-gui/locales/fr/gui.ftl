@@ -266,6 +266,7 @@ members-intro = Les personnes vérifiées affichent un bouclier avec une coche. 
 members-loading = Chargement des personnes…
 members-failed = Les personnes n'ont pas pu être chargées.
 members-empty = Aucune autre personne dans cette conversation.
+members-truncated = La liste est trop longue : tout le monde n'est pas affiché.
 members-verified = Clés vérifiées
 members-unverified = Clés non vérifiées
 members-not-applicable = Cette conversation n'est pas chiffrée de bout en bout.

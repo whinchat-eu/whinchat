@@ -176,6 +176,7 @@ async fn the_members_come_with_their_verification_and_refresh_when_one_is_verifi
     h.until("ready", |s| s.members_json.contains(r#""state":"ready""#))
         .await;
     let m = json_of(&h.core.snapshot().members_json);
+    assert_eq!(m["truncated"], false);
     assert_eq!(m["members"][0]["name"], "Demo Bob");
     assert_eq!(m["members"][0]["verification"], "unverified");
     assert_eq!(m["members"][1]["verification"], "verified");
@@ -196,6 +197,27 @@ async fn the_members_come_with_their_verification_and_refresh_when_one_is_verifi
     h.send(Command::Keys(KeyCommand::CloseMembers));
     h.until("idle", |s| s.members_json.contains(r#""state":"idle""#))
         .await;
+}
+
+#[tokio::test]
+async fn a_member_list_the_host_cut_is_shown_as_incomplete() {
+    let (factory, h, _) = rig("keys-members-cut").await;
+    let f = factory.fake("p1");
+    *f.members.lock().unwrap() = vec![member(
+        "@bob:x.invalid",
+        "Demo Bob",
+        Verification::Unverified,
+    )];
+    f.members_cut.store(true, Ordering::Relaxed);
+    h.send(Command::Keys(KeyCommand::LoadMembers {
+        account: "corp:p1".into(),
+        conversation: "c1".into(),
+    }));
+    h.until("ready", |s| s.members_json.contains(r#""state":"ready""#))
+        .await;
+    let m = json_of(&h.core.snapshot().members_json);
+    assert_eq!(m["truncated"], true);
+    assert_eq!(m["members"][0]["name"], "Demo Bob");
 }
 
 #[tokio::test]

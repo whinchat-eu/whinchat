@@ -11,7 +11,7 @@ AppDialog {
     id: root
     property string accountId: ""
     property string convId: ""
-    readonly property var view: Util.parseObject(App.membersJson) || { state: "idle", account: "", conversation: "", members: [], error: "" }
+    readonly property var view: Util.parseObject(App.membersJson) || { state: "idle", account: "", conversation: "", members: [], truncated: false, error: "" }
     // Only the answer for this conversation counts.
     readonly property bool mine: view.account === accountId && view.conversation === convId
     readonly property string phase: mine ? view.state : "loading"
@@ -51,6 +51,13 @@ AppDialog {
         visible: root.phase === "failed" && root.view.error !== ""
         text: root.view.error
         color: Theme.danger
+        Layout.fillWidth: true
+    }
+    Txt {
+        visible: root.phase === "ready" && !!root.view.truncated
+        text: App.tr("members-truncated", App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true
     }
     Txt {

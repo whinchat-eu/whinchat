@@ -99,7 +99,7 @@ impl Inner {
         let (inner, conversation) = (self.clone(), ConversationId(conversation.to_string()));
         self.spawn(async move {
             let result = instance
-                .list_members(&account, &conversation)
+                .list_members_cut(&account, &conversation)
                 .await
                 .map_err(|e| e.kind());
             inner.update(|s| s.members_loaded(seq, result));

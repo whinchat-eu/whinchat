@@ -523,6 +523,50 @@ async fn a_list_with_many_reactions_comes_in_smaller_chunks_and_keeps_the_connec
     assert_eq!(r.conversations(&acct(), 3).await.unwrap().len(), 3);
 }
 
+fn members(n: usize, name_len: usize) -> Vec<Member> {
+    (0..n)
+        .map(|i| Member {
+            person: Person {
+                id: AccountId(format!("p{i}@example.invalid")),
+                display_name: "x".repeat(name_len),
+                detail: None,
+            },
+            verification: Verification::Unverified,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_member_list_too_long_for_a_frame_arrives_cut_and_marked() {
+    for (list, most) in [
+        // More people than one frame may hold elements.
+        (members(MAX_NESTED_ITEMS + 5, 1), MAX_NESTED_ITEMS),
+        // Few people, but more bytes than one frame.
+        (members(100, 64 * 1024), MAX_FRAME_BYTES / (64 * 1024)),
+    ] {
+        let backend = Arc::new(FakeBackend {
+            members: list,
+            ..FakeBackend::default()
+        });
+        let (r, _s) = pair(backend, ServeOptions::default()).await;
+        let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+        assert!(cut);
+        assert!(!got.is_empty() && got.len() <= most, "{}", got.len());
+        assert_eq!(
+            r.list_members(&acct(), &conv()).await.unwrap().len(),
+            got.len()
+        );
+    }
+    // A list that fits is whole and not marked.
+    let backend = Arc::new(FakeBackend {
+        members: members(MAX_NESTED_ITEMS, 1),
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let (got, cut) = r.list_members_cut(&acct(), &conv()).await.unwrap();
+    assert_eq!((got.len(), cut), (MAX_NESTED_ITEMS, false));
+}
+
 #[tokio::test]
 async fn a_request_the_host_would_refuse_fails_alone_and_keeps_the_connection() {
     let (_backend, r, served) = default_pair().await;

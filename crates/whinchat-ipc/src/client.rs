@@ -1557,12 +1557,24 @@ impl Backend for RemoteBackend {
         account: &'a AccountId,
         conversation: &'a ConversationId,
     ) -> BoxFuture<'a, Result<Vec<Member>>> {
+        Box::pin(async move {
+            let (v, _) = self.list_members_cut(account, conversation).await?;
+            Ok(v)
+        })
+    }
+
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<Member>, bool)>> {
         let request = Request::ListMembers {
             account: account.clone(),
             conversation: conversation.clone(),
         };
         Box::pin(self.shared.unary_as(request, |r| match r {
-            Response::Members(v) => Some(v),
+            Response::Members(v) => Some((v, false)),
+            Response::MembersCut(v) => Some((v, true)),
             _ => None,
         }))
     }

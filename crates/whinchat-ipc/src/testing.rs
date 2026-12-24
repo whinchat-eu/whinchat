@@ -55,6 +55,8 @@ pub struct FakeBackend {
     pub nested: usize,
     /// The generated message with this number gets more reactions than one frame holds.
     pub huge_message: Option<usize>,
+    /// What `list_members` answers.
+    pub members: Vec<Member>,
     /// Calls seen, as `name` or `name:argument`.
     pub calls: Mutex<Vec<String>>,
     /// Calls of `hang` that were cancelled.
@@ -74,6 +76,14 @@ impl Default for FakeBackend {
             optional: true,
             nested: 0,
             huge_message: None,
+            members: vec![Member {
+                person: Person {
+                    id: AccountId("p0@example.invalid".into()),
+                    display_name: "Demo Person 0".into(),
+                    detail: None,
+                },
+                verification: Verification::Unverified,
+            }],
             calls: Mutex::new(Vec::new()),
             cancelled: Arc::new(AtomicUsize::new(0)),
             privacy: Mutex::new(None),
@@ -775,17 +785,7 @@ impl Backend for FakeBackend {
         self.note("list_members");
         Box::pin(async move {
             self.check(account)?;
-            self.optional(
-                "list_members",
-                vec![Member {
-                    person: Person {
-                        id: AccountId("p0@example.invalid".into()),
-                        display_name: "Demo Person 0".into(),
-                        detail: None,
-                    },
-                    verification: Verification::Unverified,
-                }],
-            )
+            self.optional("list_members", self.members.clone())
         })
     }
 

@@ -970,6 +970,8 @@ struct Fake {
     verification_error: Mutex<Option<ErrorKind>>,
     /// The people `list_members` knows, the key backup state and the key it hands out.
     members: Mutex<Vec<whinchat_protocol::Member>>,
+    /// Whether `list_members_cut` says the list was cut.
+    members_cut: std::sync::atomic::AtomicBool,
     backup: Mutex<whinchat_protocol::KeyBackupState>,
     /// What the spaces methods and the sign-in options answer, and the loopback address
     /// `begin_sso_sign_in` was given.
@@ -1074,6 +1076,7 @@ impl Fake {
             inputs: Mutex::new(Vec::new()),
             verification_error: Mutex::new(None),
             members: Mutex::new(Vec::new()),
+            members_cut: std::sync::atomic::AtomicBool::new(false),
             backup: Mutex::new(whinchat_protocol::KeyBackupState::Disabled),
             spaces: Mutex::new(Vec::new()),
             space_rooms: Mutex::new(Vec::new()),
@@ -1403,6 +1406,16 @@ impl Backend for Fake {
             self.log(format!("list_members {conversation}"));
             self.verification_result()?;
             Ok(self.members.lock().unwrap().clone())
+        })
+    }
+    fn list_members_cut<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<(Vec<whinchat_protocol::Member>, bool)>> {
+        Box::pin(async move {
+            let members = self.list_members(account, conversation).await?;
+            Ok((members, self.members_cut.load(Ordering::Relaxed)))
         })
     }
     fn sso_options(&self) -> BoxFuture<'_, Result<whinchat_protocol::SsoOptions>> {

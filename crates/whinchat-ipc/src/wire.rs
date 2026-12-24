@@ -569,6 +569,9 @@ pub enum Response {
     IceServers(Vec<IceServer>),
     // --- appended in wire version 8: a page of the conversation list ---
     ConversationPage(ConversationPage),
+    // --- appended in wire version 8 ---
+    /// `Members` cut to what one frame holds: some people are left out.
+    MembersCut(Vec<Member>),
 }
 
 /// What the event stream carries besides backend events.
@@ -698,7 +701,7 @@ impl Frame {
                 Response::Strings(v) => v.len(),
                 Response::Accounts(v) => v.len(),
                 Response::VerificationEmojis(v) => v.len(),
-                Response::Members(v) => v.len(),
+                Response::Members(v) | Response::MembersCut(v) => v.len(),
                 Response::Calendars(v) => v.len(),
                 Response::Spaces(v) => {
                     v.len()

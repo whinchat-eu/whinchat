@@ -265,6 +265,7 @@ members-intro = Verified people show a shield with a check mark. Verify a person
 members-loading = Loading the people…
 members-failed = The people could not be loaded.
 members-empty = No other people in this conversation.
+members-truncated = The list is too long: not everyone is shown.
 members-verified = Keys verified
 members-unverified = Keys not verified
 members-not-applicable = This conversation is not end-to-end encrypted.

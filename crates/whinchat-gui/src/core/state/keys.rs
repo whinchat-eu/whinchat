@@ -18,6 +18,8 @@ pub struct MembersView {
     /// `""` (nothing asked), `loading`, `ready` or `failed`.
     pub state: &'static str,
     pub members: Vec<Member>,
+    /// The host cut the list to what one answer holds: some people are missing.
+    pub truncated: bool,
     pub error: &'static str,
     /// Names the request an answer belongs to; a later request wins.
     seq: u64,
@@ -63,13 +65,14 @@ impl State {
         seq
     }
 
-    pub fn members_loaded(&mut self, seq: u64, result: Result<Vec<Member>, ErrorKind>) {
+    pub fn members_loaded(&mut self, seq: u64, result: Result<(Vec<Member>, bool), ErrorKind>) {
         if self.members.seq != seq {
             return;
         }
         match result {
-            Ok(list) => {
+            Ok((list, truncated)) => {
                 self.members.members = list;
+                self.members.truncated = truncated;
                 self.members.state = "ready";
             }
             Err(kind) => {
@@ -107,6 +110,7 @@ impl State {
                 "detail": x.person.detail,
                 "verification": verification_name(x.verification),
             })).collect::<Vec<_>>(),
+            "truncated": m.truncated,
             "error": if m.error.is_empty() { String::new() } else { self.tr(m.error, None) },
         })
         .to_string()
