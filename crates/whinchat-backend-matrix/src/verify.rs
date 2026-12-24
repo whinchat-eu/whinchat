@@ -49,9 +49,10 @@ impl<E> Verifications<E> {
     }
 
     /// Whether an incoming request with `flow` is followed: one not known
-    /// yet, while fewer than [`MAX_OPEN`] are open.
-    pub fn admits(&self, flow: &str) -> bool {
-        !self.knows(flow) && self.map.len() < MAX_OPEN
+    /// yet, while fewer than [`MAX_OPEN`] are open; one of the own account
+    /// (another device) always.
+    pub fn admits(&self, flow: &str, own_account: bool) -> bool {
+        !self.knows(flow) && (own_account || self.map.len() < MAX_OPEN)
     }
 
     fn finish(&mut self, flow: &str) {
@@ -379,13 +380,15 @@ mod tests {
         let mut v = Verifications::<()>::default();
         for i in 0..MAX_OPEN {
             let flow = format!("t{i}");
-            assert!(v.admits(&flow));
+            assert!(v.admits(&flow, false));
             v.map.insert(flow, ());
         }
-        assert!(!v.admits("t0"), "a known flow is followed once");
-        assert!(!v.admits("new"), "no more than MAX_OPEN at once");
+        assert!(!v.admits("t0", false), "a known flow is followed once");
+        assert!(!v.admits("new", false), "no more than MAX_OPEN at once");
+        assert!(v.admits("mine", true), "another own device is always heard");
+        assert!(!v.admits("t0", true));
         v.finish("t0");
         assert!(!v.knows("t0"));
-        assert!(v.admits("new"));
+        assert!(v.admits("new", false));
     }
 }

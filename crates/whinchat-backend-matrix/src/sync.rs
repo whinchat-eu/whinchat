@@ -210,7 +210,7 @@ impl Inner {
             .filter_map(|e| serde_json::from_str(e.to_raw().json().get()).ok())
             .collect();
         for (user, flow) in incoming_requests(&to_device, &room_events) {
-            let admitted = lock(&self.verifications).admits(&flow);
+            let admitted = lock(&self.verifications).admits(&flow, user == own);
             if !admitted {
                 continue;
             }
