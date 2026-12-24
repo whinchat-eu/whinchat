@@ -542,7 +542,7 @@ pub fn recording_summary(content: &str, organizer: Option<&str>) -> Option<Strin
         Some(head[i..j].to_string())
     };
     let name_of = |mri: Option<String>| {
-        mri.and_then(|m| super::messages::cached_name(&m))
+        mri.and_then(|m| super::messages::shown_name(&m))
             .filter(|n| !n.is_empty())
     };
     use crate::i18n::{fill, tr_id};
@@ -676,15 +676,21 @@ pub fn strip_html(html: &str) -> String {
 /// whoever they like; it's named after the other person instead.
 fn topic(conv: &Conversation) -> Option<&str> {
     let props = conv.thread_properties.as_ref()?;
-    let one_on_one = conv
-        .id
-        .as_deref()
-        .is_some_and(|id| id.ends_with("@unq.gbl.spaces"))
-        || is_one_on_one_thread(&props.extra);
     props
         .topic
         .as_deref()
-        .filter(|t| !t.is_empty() && !one_on_one)
+        .filter(|t| !t.is_empty() && !one_on_one(conv))
+}
+
+/// Whether a chat is a 1:1: its id says so, or its thread does.
+fn one_on_one(conv: &Conversation) -> bool {
+    conv.id
+        .as_deref()
+        .is_some_and(|id| id.ends_with("@unq.gbl.spaces"))
+        || conv
+            .thread_properties
+            .as_ref()
+            .is_some_and(|p| is_one_on_one_thread(&p.extra))
 }
 
 /// Display name for a conversation.
@@ -692,12 +698,25 @@ fn conversation_name(conv: &Conversation) -> String {
     if let Some(topic) = topic(conv) {
         return topic.to_string();
     }
-    // Fall back to last message sender or the thread ID
+    // Fall back to last message sender or the thread ID. (Not in a 1:1 with
+    // a person: the name a message came with is the sender's to pick; the
+    // chat is named after the other person's profile, until then unknown.)
     if let Some(ref msg) = conv.last_message
         && let Some(ref name) = msg.im_display_name
         && !name.is_empty()
     {
-        return name.clone();
+        let bot = msg
+            .from
+            .as_deref()
+            .and_then(|f| f.rsplit('/').next())
+            .is_some_and(|f| f.starts_with("28:"));
+        if one_on_one(conv) && !bot {
+            return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
+        }
+        return crate::call_hint::clean_name(name);
+    }
+    if one_on_one(conv) {
+        return crate::i18n::tr_id("Unknown", "messaging:k7k6gmhup");
     }
     conv.id.as_deref().unwrap_or("[unknown]").to_string()
 }
@@ -1448,8 +1467,8 @@ fn sender_name_unless(conv: &serde_json::Value, me: &str) -> Option<String> {
     (!me.is_empty() && !from.ends_with(&me.to_ascii_lowercase()))
         .then(|| conv["lastMessage"]["imdisplayname"].as_str())
         .flatten()
-        .filter(|n| !n.trim().is_empty())
-        .map(str::to_string)
+        .map(crate::call_hint::clean_name)
+        .filter(|n| !n.is_empty())
 }
 
 /// The last message's sender name when `mri` sent it.
@@ -1458,8 +1477,8 @@ fn sender_name_if(conv: &serde_json::Value, mri: &str) -> Option<String> {
     from.ends_with(&mri.to_ascii_lowercase())
         .then(|| conv["lastMessage"]["imdisplayname"].as_str())
         .flatten()
-        .filter(|n| !n.trim().is_empty())
-        .map(str::to_string)
+        .map(crate::call_hint::clean_name)
+        .filter(|n| !n.is_empty())
 }
 
 /// A person's name from the chat names' profiles, if read lately.
@@ -3276,7 +3295,10 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 .as_deref()
                 .or(msg.compose_time.as_deref())
                 .map(String::from);
-            let sender = msg.im_display_name.clone();
+            let sender = msg
+                .im_display_name
+                .as_deref()
+                .map(crate::call_hint::clean_name);
             let (preview, system) = row_preview(
                 msg.content.as_deref().unwrap_or_default(),
                 msg.messagetype.as_deref().unwrap_or_default(),

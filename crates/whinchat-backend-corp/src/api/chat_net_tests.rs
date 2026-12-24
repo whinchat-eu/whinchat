@@ -168,6 +168,17 @@ fn a_conversation_is_named_by_its_topic_then_sender_then_id() {
     let bare = conv(json!({"id": "19:c@thread.v2", "lastMessage": {"imdisplayname": ""}}));
     assert_eq!(conversation_name(&bare), "19:c@thread.v2");
     assert_eq!(conversation_name(&conv(json!({}))), "[unknown]");
+    // A sent name is cleaned; a 1:1 with a person isn't named by one (its
+    // profile names it), a bot's 1:1 is.
+    let bidi = conv(json!({"id": "19:d@thread.v2",
+        "lastMessage": {"imdisplayname": "Sam\u{202E} Sender\u{7}"}}));
+    assert_eq!(conversation_name(&bidi), "Sam Sender");
+    let one = conv(json!({"id": "19:x_y@unq.gbl.spaces",
+        "lastMessage": {"imdisplayname": "The Boss", "from": "https://x/contacts/8:orgid:y"}}));
+    assert_eq!(conversation_name(&one), "Unknown");
+    let bot = conv(json!({"id": "19:x_b@unq.gbl.spaces",
+        "lastMessage": {"imdisplayname": "Bot Name", "from": "https://x/contacts/28:b"}}));
+    assert_eq!(conversation_name(&bot), "Bot Name");
     // Muted: alerts "false" only.
     assert!(is_muted(&conv(json!({"properties": {"alerts": "false"}}))));
     assert!(!is_muted(&conv(json!({"properties": {"alerts": "true"}}))));

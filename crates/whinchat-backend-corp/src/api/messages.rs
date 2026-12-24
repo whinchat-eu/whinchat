@@ -2463,8 +2463,9 @@ pub fn meeting_policy_text(value: &str) -> String {
     }
 }
 
-/// People's display names by MRI, learnt from messages, events and Graph
-/// and kept for the session (Teams resolves names from its person store).
+/// People's display names by MRI, as lookups found them (their short
+/// profile, Graph) and kept for the session (Teams resolves names from its
+/// person store).
 fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     use std::sync::Mutex;
     static NAMES: Scoped<Mutex<std::collections::HashMap<String, String>>> =
@@ -2472,9 +2473,32 @@ fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String
     &NAMES
 }
 
+/// The names messages and events came with, by MRI: what the sending client
+/// put there, so only shown when no lookup knows the person, and never
+/// taken for a name a lookup found.
+fn sent_names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    use std::sync::Mutex;
+    static SENT: Scoped<Mutex<std::collections::HashMap<String, String>>> =
+        Scoped::new(Default::default);
+    &SENT
+}
+
 /// Forget every name kept.
 pub(crate) fn forget_names() {
     names().lock().unwrap().clear();
+    sent_names().lock().unwrap().clear();
+}
+
+/// A person's name to show: the one a lookup found, else the one their
+/// messages came with (cleaned), else none.
+pub fn shown_name(mri: &str) -> Option<String> {
+    cached_name(mri).or_else(|| {
+        sent_names()
+            .lock()
+            .unwrap()
+            .get(mri)
+            .map(|n| crate::call_hint::clean_name(n))
+    })
 }
 
 /// A person's display name if already known.
@@ -2512,19 +2536,22 @@ pub async fn name_events(client: &TeamsClient, chat_id: &str, out: &mut [Message
     let cache = names();
     let mut wanted: Vec<String> = Vec::new();
     {
-        let mut c = cache.lock().unwrap();
+        // (Sent names are a fallback only: see `sent_names`.)
+        let mut sent = sent_names().lock().unwrap();
         for m in out.iter() {
             if !m.sender_mri.is_empty() && !m.sender.is_empty() {
-                c.entry(m.sender_mri.clone())
+                sent.entry(m.sender_mri.clone())
                     .or_insert_with(|| m.sender.clone());
+            }
+        }
+        for e in out.iter().filter_map(|m| m.event.as_ref()) {
+            for (id, n) in &e.names {
+                sent.entry(id.clone()).or_insert_with(|| n.clone());
             }
         }
     }
     for e in out.iter().filter_map(|m| m.event.as_ref()) {
-        let mut c = cache.lock().unwrap();
-        for (id, n) in &e.names {
-            c.entry(id.clone()).or_insert_with(|| n.clone());
-        }
+        let c = cache.lock().unwrap();
         for id in std::iter::once(&e.actor).chain(e.targets.iter()) {
             if crate::identity::work_object_id(id).is_some()
                 && !c.contains_key(id)
@@ -2568,18 +2595,18 @@ pub async fn name_events(client: &TeamsClient, chat_id: &str, out: &mut [Message
         .flat_map(|m| m.reactions.iter_mut())
         .flat_map(|r| r.users.iter_mut())
     {
-        u.name = cached_name(&u.mri)
+        u.name = shown_name(&u.mri)
             .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
     }
     for f in out.iter_mut().filter_map(|m| m.forward.as_mut()) {
         if f.sender_name.is_empty() {
-            f.sender_name = cached_name(&f.sender_mri)
+            f.sender_name = shown_name(&f.sender_mri)
                 .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
         }
     }
     let meeting = chat_id.starts_with("19:meeting_");
     let name = |id: &str| {
-        cached_name(id).unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"))
+        shown_name(id).unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"))
     };
     let backroom = super::chat::backroom_of(chat_id);
     mark_agent_adds(out);
@@ -5537,7 +5564,7 @@ pub async fn reaction_users(
     Ok(mris
         .into_iter()
         .map(|mri| Reactor {
-            name: cached_name(&mri)
+            name: shown_name(&mri)
                 .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4")),
             me: mri == me,
             key: key.to_string(),
