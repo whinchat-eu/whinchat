@@ -868,22 +868,32 @@ impl Scheduled {
             return Err(RotateError::Failed);
         }
         // 3. The blobs take their places, then the key entry follows.
-        for (from, to) in &made {
-            let _ = std::fs::rename(to, from);
-        }
+        let placed = made
+            .iter()
+            .fold(true, |ok, (from, to)| rename_blob(to, from).is_ok() && ok);
         // The files are under the new key now, so memory follows even if the keyring entry
         // does not (a later write must use the key that opens the files).
         inner.key = Some(fresh);
         inner.counter = counter;
         inner.dirty = false;
         inner.status = Status::Stored;
-        if keys.store(KEY_NAME, &record).is_err() {
+        // A blob still waits under the new key: the next key stays, so `open` places it at the
+        // next start (the index opens under that key).
+        if !placed || keys.store(KEY_NAME, &record).is_err() {
             // `open` finishes this at the next start (the next key is still there).
             return Err(RotateError::Failed);
         }
         let _ = keys.delete(NEXT_KEY_NAME);
         Ok(())
     }
+}
+
+fn rename_blob(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::FAIL_RENAME.with(std::cell::Cell::get) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    std::fs::rename(from, to)
 }
 
 /// Deletes the files of the blob folder that no item points to (what a crash left).

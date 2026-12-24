@@ -5,6 +5,11 @@ use std::sync::atomic::Ordering;
 use super::super::cache::MemoryKeyStore;
 use super::*;
 
+thread_local! {
+    /// Makes the rename of a rotated blob fail (on this test's thread only).
+    pub(super) static FAIL_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn dir(name: &str) -> crate::core::settings::TempDir {
     crate::core::settings::temp_dir(&format!("sched-{name}"))
 }
@@ -801,5 +806,23 @@ fn an_index_whose_key_is_out_of_sight_is_set_aside_with_its_blobs() {
     let c = open_in(&d, &keys);
     assert_eq!(c.status(), Status::Stored);
     assert_eq!(restored(&c, &f).unwrap(), plain);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_rotated_blob_that_cannot_take_its_place_is_placed_at_the_next_start() {
+    let d = dir("rotate-rename-fails");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    let (_, f, plain) = with_file(&a, &d, "a.bin", 100);
+    assert!(a.flush());
+    FAIL_RENAME.with(|c| c.set(true));
+    let rotated = a.rotate_key();
+    FAIL_RENAME.with(|c| c.set(false));
+    assert!(rotated.is_err());
+    drop(a);
+    let b = open_in(&d, &keys);
+    assert_eq!(b.status(), Status::Stored);
+    assert_eq!(restored(&b, &f).unwrap(), plain);
     let _ = std::fs::remove_dir_all(d);
 }
