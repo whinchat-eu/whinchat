@@ -50,9 +50,11 @@ impl<E> Verifications<E> {
 
     /// Whether an incoming request with `flow` is followed: one not known
     /// yet, while fewer than [`MAX_OPEN`] are open; one of the own account
-    /// (another device) always.
+    /// (another device) while fewer than twice that are open.
     pub fn admits(&self, flow: &str, own_account: bool) -> bool {
-        !self.knows(flow) && (own_account || self.map.len() < MAX_OPEN)
+        // The server names the sender: the own account's requests have a bound of their own.
+        let max = if own_account { 2 * MAX_OPEN } else { MAX_OPEN };
+        !self.knows(flow) && self.map.len() < max
     }
 
     fn finish(&mut self, flow: &str) {
@@ -390,5 +392,19 @@ mod tests {
         v.finish("t0");
         assert!(!v.knows("t0"));
         assert!(v.admits("new", false));
+    }
+
+    #[test]
+    fn requests_in_the_own_name_have_a_bound_too() {
+        // The server names the sender: a flood "from another own device" stays bounded.
+        let mut v = Verifications::<()>::default();
+        for i in 0..1000 {
+            let flow = format!("own{i}");
+            if v.admits(&flow, true) {
+                v.map.insert(flow, ());
+            }
+        }
+        assert!(v.map.len() <= 2 * MAX_OPEN);
+        assert!(!v.admits("other", false));
     }
 }
