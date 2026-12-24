@@ -402,6 +402,27 @@ fn the_store_keeps_order_areas_and_choices_also_of_stopped_accounts() {
 }
 
 #[test]
+fn unread_sums_stop_at_the_largest_count_instead_of_wrapping() {
+    let (mut s, a, b) = two_accounts();
+    let mut c1 = conv("c1", "One", Some(1_000));
+    c1.unread = u32::MAX;
+    let mut c2 = conv("c2", "Two", Some(900));
+    c2.unread = 1;
+    s.set_conversations(&a, vec![c1, c2]);
+    let mut c3 = conv("c3", "Three", Some(800));
+    c3.unread = 1;
+    s.set_conversations(&b, vec![c3]);
+    assert_eq!(s.unread_total(), u32::MAX);
+    assert_eq!(s.snapshot().all_unread, u32::MAX);
+    let row = s
+        .accounts_rows()
+        .into_iter()
+        .find(|r| r.account_id == a)
+        .unwrap();
+    assert_eq!(row.unread, u32::MAX);
+}
+
+#[test]
 fn unread_counts_from_the_backend_events_and_the_selection() {
     let (mut s, a, b) = two_accounts();
     let mut c = conv("c1", "Old", Some(1_000));

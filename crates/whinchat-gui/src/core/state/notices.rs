@@ -9,7 +9,10 @@ use crate::core::notify::Incoming;
 impl State {
     /// Unread messages of all accounts (muted conversations not counted).
     pub fn unread_total(&self) -> u32 {
-        self.slots.iter().map(|s| self.account_unread(s)).sum()
+        self.slots
+            .iter()
+            .map(|s| self.account_unread(s))
+            .fold(0, u32::saturating_add)
     }
 
     /// The facts about a new message for `core::notify`; `None` for an account that is gone.
