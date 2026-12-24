@@ -15,6 +15,9 @@ use whinchat_protocol::{
     Mention, Message, MessageId, Presence, Reaction, Sender, sanitize_filename,
 };
 
+/// The most different reactions, mentions and files one message keeps; more are dropped.
+const MAX_ITEMS: usize = 100;
+
 /// `null` is as good as missing.
 fn nn<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -37,15 +40,19 @@ pub struct User {
 
 impl User {
     /// What people see: the full name when the profile has one, else the nickname, else the user name.
+    /// Without control or direction characters.
     pub fn display(&self) -> String {
-        let full = format!("{} {}", self.first_name.trim(), self.last_name.trim());
-        let full = full.trim();
+        let full = clean(&format!(
+            "{} {}",
+            clean(&self.first_name),
+            clean(&self.last_name)
+        ));
         if !full.is_empty() {
-            full.to_string()
-        } else if !self.nickname.trim().is_empty() {
-            self.nickname.trim().to_string()
+            full
+        } else if !clean(&self.nickname).is_empty() {
+            clean(&self.nickname)
         } else {
-            self.username.clone()
+            clean(&self.username)
         }
     }
 }
@@ -267,24 +274,25 @@ pub fn conversation_from(
     let title = match kind {
         ConversationKind::Direct => other_of_direct(&ch.name, own)
             .and_then(names)
-            .or_else(|| (!ch.display_name.is_empty()).then(|| ch.display_name.clone()))
+            .or_else(|| Some(clean(&ch.display_name)).filter(|n| !n.is_empty()))
             .unwrap_or_else(|| "Direct message".to_string()),
         ConversationKind::Group => {
-            if ch.display_name.is_empty() {
+            let name = clean(&ch.display_name);
+            if name.is_empty() {
                 "Group message".to_string()
             } else {
-                ch.display_name.clone()
+                name
             }
         }
         _ => {
-            let base = if ch.display_name.is_empty() {
+            let base = clean(if ch.display_name.is_empty() {
                 &ch.name
             } else {
                 &ch.display_name
-            };
-            match team {
+            });
+            match team.map(clean) {
                 Some(t) if !t.is_empty() => format!("{base} ({t})"),
-                _ => base.clone(),
+                _ => base,
             }
         }
     };
@@ -338,33 +346,33 @@ pub fn attachment_from(f: &FileInfo) -> Attachment {
     }
 }
 
-/// The reactions of a post, one entry per emoji in the order they first appear.
+/// The reactions of a post, one entry per emoji in the order they first appear (at most
+/// [`MAX_ITEMS`] emoji).
 pub fn reactions_from(list: &[PostReaction], own: &str) -> Vec<Reaction> {
     let mut out: Vec<Reaction> = Vec::new();
     for r in list {
         let emoji = crate::emoji::glyph(&r.emoji_name);
-        match out.iter_mut().find(|x| x.emoji == emoji) {
-            Some(x) => {
-                x.count += 1;
-                x.mine |= r.user_id == own;
-            }
-            None => out.push(Reaction {
+        if let Some(x) = out.iter_mut().find(|x| x.emoji == emoji) {
+            x.count += 1;
+            x.mine |= r.user_id == own;
+        } else if out.len() < MAX_ITEMS {
+            out.push(Reaction {
                 emoji,
                 count: 1,
                 mine: r.user_id == own,
-            }),
+            });
         }
     }
     out
 }
 
 /// The `@user` mentions of `text` that name a known user (`ids` maps user name to id).
-/// Positions count characters. An address like `a@b.c` is no mention.
+/// Positions count characters. An address like `a@b.c` is no mention. At most [`MAX_ITEMS`].
 pub fn find_mentions(text: &str, ids: &HashMap<String, String>) -> Vec<Mention> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
+    while i < chars.len() && out.len() < MAX_ITEMS {
         let after_word = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
         if chars[i] == '@' && !after_word {
             let mut j = i + 1;
@@ -404,13 +412,25 @@ pub struct Ctx<'a> {
     pub usernames: &'a HashMap<String, String>,
 }
 
+/// A control or direction character: it has no place in a name.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// A name from the server (a person's, a channel's, a team's), as text: without hidden characters.
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !hidden(*c))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// A name a post brings along, as text: no control or direction characters, at most 64.
 fn shown_name(s: &str) -> String {
     s.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-        })
+        .filter(|c| !hidden(*c))
         .take(64)
         .collect::<String>()
         .trim()
@@ -424,7 +444,7 @@ pub fn message_from(p: &Post, ctx: &Ctx, mentions_me: bool) -> Message {
     let files: Vec<&FileInfo> = p
         .metadata
         .as_ref()
-        .map_or_else(Vec::new, |m| m.files.iter().collect());
+        .map_or_else(Vec::new, |m| m.files.iter().take(MAX_ITEMS).collect());
     let reactions = p
         .metadata
         .as_ref()
@@ -583,6 +603,82 @@ mod tests {
         let m = find_mentions("@Bob and @bob_", &ids);
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].start, m[0].len), (0, 4));
+    }
+
+    #[test]
+    fn a_message_keeps_at_most_a_hundred_reactions_mentions_and_files() {
+        let reactions: Vec<PostReaction> = (0..20_000)
+            .map(|i| PostReaction {
+                user_id: "u2".into(),
+                post_id: String::new(),
+                emoji_name: format!("e{i}"),
+            })
+            .collect();
+        let files = vec![
+            FileInfo {
+                name: "f".into(),
+                ..FileInfo::default()
+            };
+            30_000
+        ];
+        let p = Post {
+            id: "p".into(),
+            message: "@bob ".repeat(1000),
+            metadata: Some(Metadata { files, reactions }),
+            ..Post::default()
+        };
+        let ids = HashMap::from([("bob".to_string(), "u2".to_string())]);
+        let ctx = Ctx {
+            own: "u1",
+            names: &names,
+            usernames: &ids,
+        };
+        let started = std::time::Instant::now();
+        let m = message_from(&p, &ctx, false);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(m.reactions.len(), 100);
+        assert_eq!((m.attachments.len(), m.attachment_info.len()), (100, 100));
+        assert_eq!(m.mentions.len(), 100);
+    }
+
+    #[test]
+    fn names_of_people_channels_and_teams_lose_control_and_direction_characters() {
+        let u = User {
+            first_name: "Al\u{202E}ice\nX".into(),
+            last_name: "\u{2066}".into(),
+            ..User::default()
+        };
+        assert_eq!(u.display(), "AliceX");
+        let spaced = User {
+            first_name: "Alice ".into(),
+            last_name: "Bob".into(),
+            ..User::default()
+        };
+        assert_eq!(spaced.display(), "Alice Bob");
+        let nick = User {
+            nickname: "\u{200B}Bo\u{202E}b".into(),
+            ..User::default()
+        };
+        assert_eq!(nick.display(), "Bob");
+        let open = Channel {
+            id: "b".repeat(26),
+            kind: "O".into(),
+            display_name: "Town\u{202E} Square\n".into(),
+            ..Channel::default()
+        };
+        let c = conversation_from(&open, None, "u1", &names, Some("De\u{2066}mo")).unwrap();
+        assert_eq!(c.title, "Town Square (Demo)");
+        let group = Channel {
+            kind: "G".into(),
+            display_name: "a,\u{202E} b".into(),
+            ..open
+        };
+        assert_eq!(
+            conversation_from(&group, None, "u1", &names, None)
+                .unwrap()
+                .title,
+            "a, b"
+        );
     }
 
     #[test]

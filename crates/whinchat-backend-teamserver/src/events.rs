@@ -65,6 +65,9 @@ struct Pump {
     emitted: HashMap<String, i64>,
     /// The latest moment of any post reported (server time).
     last_seen: i64,
+    /// Channels a resync could not read, with the moment their own missed posts start: the next
+    /// resync reads them again from there (at most `RESYNC_CHANNELS`).
+    behind: HashMap<String, i64>,
     typing: Vec<(Instant, String, String)>,
 }
 
@@ -90,6 +93,7 @@ pub fn spawn(
         based: false,
         emitted: HashMap::new(),
         last_seen: 0,
+        behind: HashMap::new(),
         typing: Vec::new(),
     };
     tokio::spawn(pump.run());
@@ -288,7 +292,7 @@ impl Pump {
                 self.pin_check(&post).await?;
             }
             Item::Deleted { channel, post } => {
-                self.emitted.insert(post.clone(), i64::MAX);
+                self.remember(&post, i64::MAX);
                 self.send(Event::MessageDeleted {
                     conversation: ConversationId(channel),
                     message: MessageId(post),
@@ -334,7 +338,11 @@ impl Pump {
                 });
             }
             Item::Unread { channel } => {
-                let (count, _) = self.inner.channel_state(&channel).await?;
+                let count = match self.inner.channel_state(&channel).await {
+                    Ok((count, _)) => count,
+                    Err(e) if gone(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                };
                 self.send(Event::Unread {
                     conversation: ConversationId(channel),
                     count,
@@ -394,7 +402,12 @@ impl Pump {
         };
         let count = match known {
             Some(n) => n,
-            None => self.inner.channel_state(&post.channel_id).await?.0,
+            None => match self.inner.channel_state(&post.channel_id).await {
+                Ok((n, _)) => n,
+                // The account was taken out of the channel again: nothing to count.
+                Err(e) if gone(&e) => return Ok(()),
+                Err(e) => return Err(e),
+            },
         };
         self.send(Event::Unread {
             conversation: ConversationId(post.channel_id.clone()),
@@ -487,14 +500,23 @@ impl Pump {
         let mut order: Vec<(&String, i64)> =
             after.iter().map(|(id, c)| (id, c.last_post_at)).collect();
         order.sort_by_key(|a| std::cmp::Reverse(a.1));
-        let wanted: Vec<String> = order
+        let mut wanted: Vec<String> = order
             .iter()
             .enumerate()
             .filter(|(i, (_, at))| *at >= since || *i < RESYNC_CHANNELS / 2)
             .take(RESYNC_CHANNELS)
             .map(|(_, (id, _))| (*id).clone())
             .collect();
+        // The channels an earlier resync could not read come along in any case.
+        let behind: Vec<String> = self
+            .behind
+            .keys()
+            .filter(|c| !wanted.contains(c))
+            .cloned()
+            .collect();
+        wanted.extend(behind);
         for channel in wanted {
+            let since = self.behind.get(&channel).map_or(since, |b| (*b).min(since));
             let list: PostList = match self
                 .inner
                 .fetch(
@@ -509,12 +531,24 @@ impl Pump {
             {
                 Ok(list) => list,
                 // A channel that is gone or closed to the account must not stop the others.
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+                Err(e) if gone(&e) => {
+                    self.behind.remove(&channel);
+                    continue;
+                }
+                // Nor one whose answer is too large or not understood (it would stop every later
+                // resync); the next resync tries it again from the same moment.
+                Err(e) if e.kind() == ErrorKind::Service => {
+                    if self.behind.len() < RESYNC_CHANNELS || self.behind.contains_key(&channel) {
+                        self.behind.entry(channel).or_insert(since);
+                    }
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             for post in list.oldest_first().into_iter().cloned() {
+                if !api::valid_id(&post.id) {
+                    continue;
+                }
                 let kind = if self.emitted.contains_key(&post.id) || post.create_at <= since {
                     Kind::Edited
                 } else {
@@ -522,9 +556,15 @@ impl Pump {
                 };
                 self.report(post, kind, false).await?;
             }
+            self.behind.remove(&channel);
         }
         Ok(())
     }
+}
+
+/// The channel is gone or closed to the account.
+fn gone(e: &Error) -> bool {
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -549,5 +589,39 @@ mod tests {
             w = n.min(max);
         }
         assert!(w >= Duration::from_secs(50));
+    }
+
+    #[tokio::test]
+    async fn deletions_without_new_posts_keep_the_reported_ids_bounded() {
+        let m = crate::mock::Mock::http().await;
+        let b = crate::tests::signed_in(&m);
+        let NewStream { tx, rx, stop, .. } = b.inner.start_stream();
+        let mut pump = Pump {
+            inner: b.inner.clone(),
+            session: Session {
+                user_id: crate::tests::me(),
+                display_name: String::new(),
+                token: crate::secret::Secret::new("t"),
+                personal: false,
+            },
+            generation: 0,
+            tx,
+            stop,
+            state: AtomicU8::new(UNKNOWN),
+            based: true,
+            emitted: HashMap::new(),
+            last_seen: 0,
+            behind: HashMap::new(),
+            typing: Vec::new(),
+        };
+        for i in 0..EMITTED_MAX + 1000 {
+            let item = Item::Deleted {
+                channel: crate::tests::town(),
+                post: format!("{i:026}"),
+            };
+            assert!(pump.handle(item).await.is_ok());
+        }
+        assert!(pump.emitted.len() <= EMITTED_MAX, "{}", pump.emitted.len());
+        drop(rx);
     }
 }
