@@ -495,9 +495,18 @@ impl Timeline {
         }
     }
 
+    /// Whether the message `id` is known and belongs to `room`. The timeline is
+    /// shared by all rooms; an event of another room that names it is ignored.
+    fn in_room(&self, id: &str, room: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.msg.conversation.0 == room)
+    }
+
     fn fill_reply(&self, m: &mut Message) {
         if let Some(r) = &mut m.reply_to
             && let Some(q) = self.entries.get(&r.id.0)
+            && q.msg.conversation == m.conversation
         {
             r.sender_name = Some(q.msg.sender.name.clone());
             r.preview = Some(preview_of(&q.msg.text));
@@ -546,6 +555,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 // Only the author may edit; anything else is ignored.
                 if e.sender != sender || e.msg.deleted {
                     return Vec::new();
@@ -568,6 +580,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 if e.reactions.iter().any(|(i, ..)| i == &id) {
                     return Vec::new();
                 }
@@ -598,6 +613,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 let Some(p) = e.poll.as_mut() else {
                     return Vec::new();
                 };
@@ -618,6 +636,9 @@ impl Timeline {
                 let Some(e) = self.entries.get_mut(&target) else {
                     return vec![Change::NeedsTarget(target)];
                 };
+                if e.msg.conversation.0 != ctx.room {
+                    return Vec::new();
+                }
                 let Some(p) = e.poll.as_mut() else {
                     return Vec::new();
                 };
@@ -633,7 +654,15 @@ impl Timeline {
                 }]
             }
             Decoded::Redaction { target } => {
-                if let Some(owner) = self.vote_target.remove(&target)
+                let here = |owners: &HashMap<String, String>| {
+                    owners
+                        .get(&target)
+                        .is_some_and(|o| self.in_room(o, ctx.room))
+                };
+                let (vote_here, reaction_here) =
+                    (here(&self.vote_target), here(&self.reaction_target));
+                if vote_here
+                    && let Some(owner) = self.vote_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                     && let Some(p) = e.poll.as_mut()
                     && p.retract(&target)
@@ -646,7 +675,8 @@ impl Timeline {
                         poll,
                     }];
                 }
-                if let Some(owner) = self.reaction_target.remove(&target)
+                if reaction_here
+                    && let Some(owner) = self.reaction_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                 {
                     e.reactions.retain(|(i, ..)| i != &target);
@@ -658,6 +688,7 @@ impl Timeline {
                     }];
                 }
                 match self.entries.get_mut(&target) {
+                    Some(e) if e.msg.conversation.0 != ctx.room => Vec::new(),
                     Some(e) if !e.msg.deleted => {
                         e.msg.deleted = true;
                         e.msg.text.clear();

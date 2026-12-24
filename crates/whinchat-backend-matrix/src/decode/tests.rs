@@ -386,6 +386,60 @@ fn redacting_a_message_leaves_a_tombstone() {
     ));
 }
 
+/// The timeline is shared by all rooms: an event of another room that names a message, a
+/// reaction or a vote of this one (any room member picks the ids) changes nothing here.
+#[test]
+fn events_of_another_room_never_touch_this_rooms_messages() {
+    ctx!(a);
+    let b = Ctx {
+        room: "!other:example.invalid",
+        ..a
+    };
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "secret", 1), &a);
+    t.apply(&react("$r1", ME, "$1", "👍"), &a);
+    t.apply(&poll_start("$p", BOB, 10), &a);
+    t.apply(&poll_vote("$v", ME, "$p", &["a1"], 11), &a);
+    let before = (t.get("$1").cloned(), t.get("$p").cloned());
+    for ev in [
+        redact("$d1", "$1"),
+        redact("$d2", "$r1"),
+        redact("$d3", "$v"),
+        redact("$d4", "$p"),
+        react("$r2", BOB, "$1", "👎"),
+        edit("$e", BOB, "$1", "forged"),
+        poll_vote("$v2", BOB, "$p", &["a2"], 12),
+        poll_end("$end", BOB, "$p", 13),
+    ] {
+        // At most the id is reported deleted in the other room, where nobody knows it.
+        let ch = t.apply(&ev, &b);
+        assert!(
+            ch.iter()
+                .all(|c| matches!(c, Change::Deleted { conversation, .. }
+                if conversation.0 == b.room)),
+            "{ev}: {ch:?}"
+        );
+    }
+    assert_eq!((t.get("$1").cloned(), t.get("$p").cloned()), before);
+    // A quote of another room's message gets neither its sender nor its text.
+    let ev = json!({"type": "m.room.message", "event_id": "$a", "sender": ME,
+        "content": {"msgtype": "m.text", "body": "noon",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$1"}}}});
+    let Change::New(m) = t.apply(&ev, &b).remove(0) else {
+        panic!()
+    };
+    assert_eq!(m.reply_to.unwrap().preview, None);
+    // In its own room the reaction and the vote are still taken back.
+    assert!(matches!(
+        &t.apply(&redact("$d5", "$r1"), &a)[..],
+        [Change::Reactions { .. }]
+    ));
+    assert!(matches!(
+        &t.apply(&redact("$d6", "$v"), &a)[..],
+        [Change::Poll { .. }]
+    ));
+}
+
 #[test]
 fn a_reply_gets_the_name_and_preview_of_the_quoted_message() {
     ctx!(c);
