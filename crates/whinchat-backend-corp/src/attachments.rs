@@ -156,6 +156,11 @@ fn check_host(guard: &Guard, url: &str) -> Result<()> {
 /// The longest attachment id read back.
 const MAX_ID: usize = 8192;
 
+/// Whether `ext` is a file ending an attachment id may carry.
+fn ext_ok(ext: &str) -> bool {
+    ext.len() <= 16 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// What an attachment id stands for.
 #[derive(Debug, PartialEq, Eq)]
 struct Target {
@@ -192,11 +197,7 @@ impl Target {
         else {
             return Err(bad());
         };
-        if source.is_empty()
-            || ext.len() > 16
-            || !ext.chars().all(|c| c.is_ascii_alphanumeric())
-            || id.0.len() > MAX_ID
-        {
+        if source.is_empty() || !ext_ok(ext) || id.0.len() > MAX_ID {
             return Err(bad());
         }
         Ok(Self {
@@ -238,11 +239,7 @@ pub fn infos(files: &[FileAttachment]) -> Vec<Attachment> {
             let mut target = Target {
                 source: source.clone(),
                 preview: f.preview_url.clone(),
-                ext: if ext.len() <= 16 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-                    ext
-                } else {
-                    String::new()
-                },
+                ext: if ext_ok(&ext) { ext } else { String::new() },
             };
             if target.preview.contains('\n') || target.id().0.len() > MAX_ID {
                 target.preview.clear();
@@ -251,7 +248,7 @@ pub fn infos(files: &[FileAttachment]) -> Vec<Attachment> {
                 return None;
             }
             let office = matches!(
-                f.file_type.to_ascii_lowercase().as_str(),
+                target.ext.as_str(),
                 "pdf" | "docx" | "xlsx" | "pptx" | "doc" | "xls" | "ppt"
             );
             Some(Attachment {
