@@ -130,7 +130,14 @@ impl Inner {
                     reply_to: Some(reply_to).filter(|r| !r.is_empty()),
                     at: now_ms(),
                 };
-                self.drafts.set(&conv_key(&account, &conversation), draft);
+                let key = conv_key(&account, &conversation);
+                let had = self.drafts.has(&key);
+                self.drafts.set(&key, draft);
+                // The list marks conversations with a draft: only a draft that comes or goes
+                // changes the view, not every key press.
+                if had != self.drafts.has(&key) {
+                    (self.on_change)();
+                }
             }
             MessageCommand::FlushDrafts => self.drafts.flush(),
         }
@@ -595,6 +602,17 @@ impl Inner {
     }
 
     pub(super) fn messaging_view(&self) -> MessagingView {
+        // Which conversations have a draft, never which text; nothing while locked.
+        let marks: serde_json::Map<String, Value> = if self.is_locked() {
+            serde_json::Map::new()
+        } else {
+            self.drafts
+                .keys()
+                .into_iter()
+                .map(|k| (k, Value::Bool(true)))
+                .collect()
+        };
+        let draft_keys_json = Value::Object(marks).to_string();
         self.read(|s| MessagingView {
             // No call buttons where no call could be carried (no media engine).
             caps_json: s.caps_json(self.calls.has_engine()),
@@ -603,6 +621,7 @@ impl Inner {
             people_json: s.people_json(),
             people_query: s.people_query(),
             drafts_status: self.drafts.status().name().to_string(),
+            draft_keys_json,
         })
     }
 }

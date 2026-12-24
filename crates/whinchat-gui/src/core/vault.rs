@@ -340,6 +340,15 @@ impl Drafts {
         lock(&self.inner).drafts.get(key).cloned()
     }
 
+    pub fn has(&self, key: &str) -> bool {
+        lock(&self.inner).drafts.contains_key(key)
+    }
+
+    /// The conversation keys that have a draft (no texts), for the mark in the list.
+    pub fn keys(&self) -> Vec<String> {
+        lock(&self.inner).drafts.keys().cloned().collect()
+    }
+
     /// Keeps `draft` for `key`; an empty one removes it. Returns whether
     /// anything changed.
     pub fn set(&self, key: &str, mut draft: Draft) -> bool {
@@ -505,6 +514,9 @@ impl Drafts {
     /// Forgets everything: the drafts, the file and the key in the keyring.
     pub fn destroy(&self) {
         let mut inner = lock(&self.inner);
+        for d in inner.drafts.values_mut() {
+            zeroize::Zeroize::zeroize(&mut d.text);
+        }
         inner.drafts.clear();
         inner.dirty = false;
         inner.key = None;
@@ -997,6 +1009,43 @@ mod tests {
         a.destroy();
         assert!(keys.counter(KEY_NAME).is_none() && !path.exists());
         assert!(a.get("a|c").is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_keys_name_the_conversations_with_a_draft() {
+        let a = Drafts::open(None, None);
+        assert!(a.keys().is_empty());
+        a.set("a|c1", draft("x"));
+        a.set("a|c2", draft("y"));
+        let mut k = a.keys();
+        k.sort();
+        assert_eq!(k, ["a|c1", "a|c2"]);
+        assert!(a.has("a|c1"));
+        a.set("a|c1", draft(" "));
+        assert_eq!(a.keys(), ["a|c2"]);
+        assert!(!a.has("a|c1"));
+    }
+
+    /// The panic lock: destroyed, then locked; the unlock finds nothing,
+    /// and a new draft gets a new key and a new file.
+    #[test]
+    fn destroyed_at_the_lock_comes_back_empty_and_works_again() {
+        let d = dir("destroy-lock");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        a.set("a|c", draft("x"));
+        a.flush();
+        a.destroy();
+        a.lock_keys();
+        assert!(a.is_locked() && !path.exists() && keys.counter(KEY_NAME).is_none());
+        a.unlock();
+        assert_eq!((a.status(), a.len()), (Status::Stored, 0));
+        a.set("a|c", draft("new"));
+        a.flush();
+        let b = Drafts::open(Some(path), Some(keys));
+        assert_eq!(b.get("a|c").unwrap().text, "new");
         let _ = std::fs::remove_dir_all(d);
     }
 }

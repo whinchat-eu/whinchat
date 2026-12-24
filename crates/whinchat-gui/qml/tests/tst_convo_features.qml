@@ -31,7 +31,7 @@ Item {
             App.selectConversation("corp:alpha", "c2")
             wait(80)
         }
-        function cleanup() { view.actionMenu.close(); App.setUi("formatBar", "true") }
+        function cleanup() { view.actionMenu.close(); App.setUi("formatBar", "true"); Privacy.locked = false }
         function caps(extra) { Messaging.capsOverride = ({ "corp:alpha": extra }) }
         function bubble(id) {
             const list = view.messageList
@@ -253,6 +253,18 @@ Item {
             panel.closeRequested.connect(() => closed++)
             press(find(panel, "threadClose"))
             compare(closed, 1)
+        }
+        function test_the_lock_empties_the_answer_field() {
+            Convo.threadJson = JSON.stringify({ accountId: "corp:alpha", convId: "c2", rootId: "rich1",
+                root: { id: "rich1", sender: "Demo Delta", text: "The root", html: "The root", sentAtMs: 1000, fromMe: false },
+                count: 0, replies: [] })
+            tryVerify(() => panel.visible)
+            const input = find(panel, "threadInput")
+            input.text = "half an answer"
+            Privacy.locked = true
+            compare(input.text, "", "the lock leaves no text behind")
+            Privacy.locked = false
+            compare(input.text, "", "and the unlock brings none back")
         }
         function test_a_root_that_is_not_loaded_says_so() {
             Convo.threadJson = JSON.stringify({ accountId: "corp:alpha", convId: "c2", rootId: "old",

@@ -118,6 +118,8 @@ Rectangle {
         focusInput()
     }
     function startEdit(id, text, people) {
+        // A save still waiting would otherwise fire during the edit and keep the edited text as the draft.
+        flushPending()
         if (!editing)
             stashedText = input.text
         replyInfo = null
@@ -155,12 +157,38 @@ Rectangle {
         loadedKey = convId === "" ? "" : draftKey
         loadedAccount = accountId
         loadedConv = convId
-        const d = loadedKey === "" ? null : Util.parseObject(Messaging.draftOf(accountId, convId))
+        loadDraft()
+    }
+    // The draft of the loaded conversation from the core into the field.
+    function loadDraft() {
+        const d = loadedKey === "" ? null : Util.parseObject(Messaging.draftOf(loadedAccount, loadedConv))
         picked = d && d.picked ? d.picked : []
         // The quote comes back with its sender and preview (the core keeps them with the draft).
         const q = d && d.replyTo ? Util.parseObject(d.replyTo) : null
         replyInfo = q && q.id ? { id: String(q.id), sender: String(q.sender || ""), preview: String(q.preview || "") } : null
         setText(d ? d.text : "")
+    }
+    function saveDraftNow() {
+        Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), replyJson())
+    }
+    // What was typed in the last moment before the program ends goes to the core before its last write.
+    function flushPending() {
+        if (draftTimer.running) {
+            draftTimer.stop()
+            saveDraftNow()
+        }
+    }
+    // The panic lock: the field forgets the text, the quote and an edit under way, also in a chat
+    // window, which is only hidden. Nothing is saved: the core deletes the drafts at the lock.
+    function lockClear() {
+        loading = true
+        editId = ""
+        stashedText = ""
+        replyInfo = null
+        picked = []
+        input.text = ""
+        loading = false
+        draftTimer.stop()
     }
     // The quote as the core keeps it with the draft: `""` for none.
     function replyJson() {
@@ -318,6 +346,21 @@ Rectangle {
     onReplyInfoChanged: saveSoon()
     onDraftKeyChanged: swapDraft()
     Component.onCompleted: swapDraft()
+    // A chat window that closes takes its composer with it: a save still waiting goes out first.
+    Component.onDestruction: flushPending()
+    Connections {
+        target: Privacy
+        function onLockedChanged() {
+            if (Privacy.locked)
+                root.lockClear()
+            else if (root.loadedKey !== "")
+                root.loadDraft()
+        }
+    }
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() { root.flushPending() }
+    }
 
     color: Theme.panel
     implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height + recorder.height + formatArea.height
@@ -347,7 +390,7 @@ Rectangle {
     Timer {
         id: draftTimer
         interval: 600
-        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), root.replyJson())
+        onTriggered: root.saveDraftNow()
     }
     Timer {
         id: mentionTimer

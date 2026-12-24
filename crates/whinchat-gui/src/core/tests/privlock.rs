@@ -66,6 +66,7 @@ async fn rig(name: &str) -> Rig {
     let (k, s, t, c) = (keys.clone(), sink.clone(), tray.clone(), clock.clone());
     let h = start_with(name, &factory, move |config, dir| {
         config.paths.cache_dir = Some(dir.join("data").join("cache"));
+        config.paths.drafts = Some(dir.join("drafts.bin"));
         config.key_store = Some(k);
         config.notify_sink = Some(s as Arc<dyn NotificationSink>);
         config.tray = Some(t as Arc<dyn TrayHost>);
@@ -575,6 +576,59 @@ async fn locking_can_delete_the_cache_and_disconnect_the_accounts() {
             .json
             .contains("\"wipeCacheOnLock\":true")
     );
+}
+
+#[tokio::test]
+async fn the_panic_lock_always_deletes_the_drafts_and_their_key() {
+    let r = rig("priv-drafts").await;
+    let path = r.h.dir.join("drafts.bin");
+    let save = |conv: &str, text: &str| {
+        r.h.send(Command::Message(crate::core::MessageCommand::SaveDraft {
+            account: "corp:p1".into(),
+            conversation: conv.into(),
+            text: text.into(),
+            picked_json: "[]".into(),
+            reply_to: String::new(),
+        }));
+        r.h.send(Command::Message(crate::core::MessageCommand::FlushDrafts));
+    };
+    let draft = |conv: &str| r.h.core.draft_of("corp:p1", conv);
+    let unlocked = || async {
+        cmd(&r, PrivacyCommand::Unlock(pw("")));
+        until_ok("unlocked", || !r.h.core.privacy_view().locked).await;
+    };
+    // There is no choice to keep them: the removed flag is not taken and not shown.
+    cmd(
+        &r,
+        PrivacyCommand::SetFlag {
+            name: "wipeDraftsOnLock".into(),
+            on: false,
+        },
+    );
+    assert!(view(&r).get("wipeDraftsOnLock").is_none());
+    save("c1", "gone at the lock");
+    until_ok("written", || path.exists()).await;
+    assert!(r.keys.counter("drafts-v1").is_some());
+    r.h.core.panic_lock();
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    keys_dropped(&r).await;
+    assert!(!path.exists());
+    assert_eq!(r.keys.counter("drafts-v1"), None);
+    assert_eq!(draft("c1"), "");
+    unlocked().await;
+    assert_eq!(draft("c1"), "");
+    assert_eq!(r.h.core.messaging_view().draft_keys_json, "{}");
+    // A new draft gets a new key and a new file, and the next lock deletes them again.
+    save("c2", "after the lock");
+    until_ok("written again", || path.exists()).await;
+    assert!(r.keys.counter("drafts-v1").is_some());
+    assert!(draft("c2").contains("after the lock"));
+    r.h.core.panic_lock();
+    keys_dropped(&r).await;
+    assert!(!path.exists());
+    assert_eq!(r.keys.counter("drafts-v1"), None);
+    unlocked().await;
+    assert_eq!(draft("c2"), "");
 }
 
 #[tokio::test]

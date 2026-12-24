@@ -17,6 +17,8 @@ Item {
     signal markAllReadRequested(string accountId, string name)
     // The conversations marked "reply later": {conversationKey: "set" | "due"}.
     readonly property var laterMarks: Util.parseObject(Quick.marksJson) || ({})
+    // The conversations with a draft: {conversationKey: true}.
+    readonly property var draftMarks: Util.parseObject(Messaging.draftKeysJson) || ({})
 
     // The rows that pass the filter, in list order (key, accountId, convId, unread, muted), built
     // when a key needs them (`shownRows()`), not on every change of the model: reading thousands
@@ -148,6 +150,7 @@ Item {
             markedUnread: model.markedUnread === true
             showAccount: root.multiAccount
             later: root.laterMarks[key] || ""
+            hasDraft: root.draftMarks[key] === true
             selected: key === App.currentKey || key === root.secondKey
             focused: view.activeFocus && ListView.isCurrentItem
             onActivated: {

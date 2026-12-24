@@ -44,9 +44,11 @@ groupes comme Travail et Privé.
 ## Conversations, fils, sondages et recherche
 
 - **Lire et écrire.** Choisis une conversation dans la liste. Entrée envoie, Maj+Entrée commence une
-  nouvelle ligne (les paramètres peuvent les inverser). Les boutons à côté du champ joignent des
-  fichiers, enregistrent un message vocal, créent un sondage, programment un message (« envoyer plus
-  tard ») et ouvrent la barre de mise en forme.
+  nouvelle ligne (les paramètres peuvent les inverser). Ce que tu n'envoies pas reste en brouillon
+  de cette conversation, même après un redémarrage ; la liste affiche un crayon sur les
+  conversations qui ont un brouillon. Les boutons à côté du champ joignent des fichiers,
+  enregistrent un message vocal, créent un sondage, programment un message (« envoyer plus tard »)
+  et ouvrent la barre de mise en forme.
 - **Messages vocaux.** Le micro n'est allumé que pendant l'enregistrement. L'enregistrement se met
   en pause, et il est gardé, quand tu réduis ou caches la fenêtre ou quand l'écran se verrouille ;
   **Reprendre** continue, **Supprimer** le jette.
@@ -98,7 +100,7 @@ de données liste chaque serveur.
   paramètres de pistage sont retirés des liens.
 - **Verrou de panique :** Ctrl+Alt+L (tu peux changer la touche) couvre la fenêtre et vide les vues ;
   le menu de la zone de notification a aussi « Verrouiller maintenant ». Le micro et la caméra
-  s'arrêtent aussitôt.
+  s'arrêtent aussitôt. Le verrouillage supprime aussi tous les brouillons.
 - **Cache chiffré** des messages, avec la durée de conservation que tu choisis, et des brouillons
   scellés eux aussi.
 - **Sauvegarde :** Paramètres > Sauvegarde exporte les réglages dans un fichier fermé par une phrase

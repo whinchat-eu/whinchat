@@ -118,6 +118,29 @@ Item {
             verify(cl.nextUnread())
             compare(cl.lastConv, "c1")
         }
+        function test_a_conversation_with_a_draft_shows_a_pencil_except_when_it_is_open() {
+            App.setConversations([row(0, "a1"), row(1, "a2"), row(2, "a1")])
+            Messaging.drafts = ({ "a2|c1": { text: "later", picked: [], replyTo: "" },
+                                  "a1|c2": { text: "open one", picked: [], replyTo: "" } })
+            App.currentKey = "a1|c2"
+            wait(50)
+            const plain = listView().itemAtIndex(0), drafted = listView().itemAtIndex(1), open = listView().itemAtIndex(2)
+            verify(drafted.hasDraft, Messaging.draftKeysJson)
+            verify(findChild(drafted, "draftMark").visible)
+            verify(drafted.Accessible.name.indexOf("Draft") >= 0, drafted.Accessible.name)
+            verify(drafted.Accessible.name.indexOf("later") < 0, "the text of the draft is not in the list")
+            verify(!plain.hasDraft && !findChild(plain, "draftMark").visible)
+            verify(plain.Accessible.name.indexOf("Draft") < 0)
+            // The open conversation shows its draft in the composer, not as a mark.
+            verify(open.hasDraft && open.selected)
+            verify(!findChild(open, "draftMark").visible)
+            // The draft is sent or emptied: the mark goes.
+            Messaging.saveDraft("a2", "c1", "", "[]", "")
+            wait(20)
+            verify(!findChild(drafted, "draftMark").visible)
+            Messaging.drafts = ({})
+            App.currentKey = ""
+        }
         function test_the_menu_marks_as_unread_or_read_and_mutes_for_a_time() {
             Comfort.reset()
             const r = row(1, "a2"); r.unread = 3

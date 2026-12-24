@@ -225,4 +225,26 @@ mod tests {
         std::fs::write(&path, " ".repeat(70_000)).unwrap();
         assert_eq!(PrivPrefs::load(&path), PrivPrefs::default());
     }
+
+    /// A file of an earlier F4 build may still hold the removed choice `wipeDraftsOnLock` (the
+    /// panic lock now always deletes the drafts): it loads with the rest kept, and the next save
+    /// drops the key.
+    #[test]
+    fn a_file_with_the_removed_drafts_choice_still_loads() {
+        let dir = super::super::settings::temp_dir("privprefs-old");
+        let path = dir.join("privacy.json");
+        std::fs::write(
+            &path,
+            r#"{"version":1,"panicShortcut":"Ctrl+Alt+K","wipeCacheOnLock":true,"wipeDraftsOnLock":true,"rotateOnUnlock":false,"disconnectOnLock":true,"stripTracking":true,"stripDisplay":false,"trackerParams":null,"passphrase":null}"#,
+        )
+        .unwrap();
+        let p = PrivPrefs::load(&path);
+        assert_ne!(p, PrivPrefs::default());
+        assert!(p.wipe_cache_on_lock && p.disconnect_on_lock);
+        assert_eq!(p.panic_shortcut, "Ctrl+Alt+K");
+        p.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("wipeDraftsOnLock"), "{text}");
+        assert_eq!(PrivPrefs::load(&path), p);
+    }
 }

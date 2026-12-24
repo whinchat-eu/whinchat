@@ -23,7 +23,8 @@ out in the list menu when all are used (a chat that has a window can still be ch
 
 Closing the main window quits the program, also while chat windows are open, unless the
 program stays in the tray (then the chat windows stay too). The panic lock hides the chat
-windows and empties them; they come back with their messages after the unlock.
+windows and empties them, the message field too; they come back with their messages after
+the unlock, without the draft, which the lock deletes.
 
 ## What a window holds
 

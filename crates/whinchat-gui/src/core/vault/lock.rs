@@ -1,5 +1,6 @@
-//! The panic lock's side of the drafts: the key and the texts leave the memory (after one last
-//! write), and come back from the file and the keyring when the lock is lifted.
+//! The panic lock's side of the drafts. The lock deletes them first ([`Drafts::destroy`]), then
+//! the key and the texts leave the memory here; the unlock reads the file again, which the lock
+//! removed, so the drafts start empty with a new key.
 
 use zeroize::Zeroize;
 
@@ -11,8 +12,8 @@ impl Drafts {
     pub fn lock_keys(&self) {
         self.flush();
         let mut inner = lock(&self.inner);
-        // Drafts that could not be written (no keyring, a full disk, an unread file) stay in
-        // memory: wiping them would lose what the person typed.
+        // Drafts still waiting to be written stay in memory and the store stays unlocked. At the
+        // panic lock that is only a save that came after `destroy`; the unlock deletes it.
         if inner.dirty {
             return;
         }
@@ -35,7 +36,6 @@ impl Drafts {
         *lock(&self.inner) = inner;
     }
 
-    #[cfg(test)]
     pub fn is_locked(&self) -> bool {
         lock(&self.inner).locked
     }

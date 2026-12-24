@@ -94,7 +94,7 @@ The microphone button sits in the composer. It is shown only where the account's
    off" and "Resume", "Cancel" and "Send"; only "Resume" opens the microphone
    again. Other conversations say that a paused voice message waits elsewhere and offer
    "Discard". During the lock the paused recording (at most 5 minutes of PCM) stays in the
-   interface's memory, like a draft, so that it is still there after the unlock.
+   interface's memory, so that it is still there after the unlock.
 3. Send encodes the recording to Opus in Ogg **in the decoder process** (`EncodeVoice`, 20 kbit/s
    voice profile, so five minutes stay below 1 MiB) and sends it as an inline attachment with
    the length and a waveform. Nothing is written to disk: not the PCM, not the Ogg, not the

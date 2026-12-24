@@ -30,6 +30,14 @@ Rectangle {
         Convo.sendInThread(thread.accountId, thread.convId, thread.rootId, text, "[]")
         field.clear()
     }
+    // The panic lock: the answer typed here is not kept anywhere, so it goes with the lock.
+    Connections {
+        target: Privacy
+        function onLockedChanged() {
+            if (Privacy.locked)
+                field.clear()
+        }
+    }
 
     Rectangle {
         anchors.left: parent.left

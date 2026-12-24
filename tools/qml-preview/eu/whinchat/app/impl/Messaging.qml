@@ -32,6 +32,15 @@ QtObject {
     property string peopleQuery: ""
     property string draftsStatus: "stored"
     property var drafts: ({})
+    // Grows when `saveDraft` changes `drafts` in place; the list marks follow it.
+    property int draftsRevision: 0
+    readonly property string draftKeysJson: {
+        draftsRevision
+        const marks = {}
+        for (const k of Object.keys(drafts))
+            marks[k] = true
+        return JSON.stringify(marks)
+    }
     property var thumbs: ({})
     property var calls: []
     property int nextTransfer: 1
@@ -186,6 +195,7 @@ QtObject {
             delete drafts[k]
         else
             drafts[k] = { text: text, picked: JSON.parse(pickedJson || "[]"), replyTo: replyTo }
+        draftsRevision++
     }
     function draftOf(accountId, convId) {
         const d = drafts[accountId + "|" + convId]

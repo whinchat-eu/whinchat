@@ -20,6 +20,7 @@ pub mod qobject {
         #[qproperty(QString, people_json, cxx_name = "peopleJson")]
         #[qproperty(QString, people_query, cxx_name = "peopleQuery")]
         #[qproperty(QString, drafts_status, cxx_name = "draftsStatus")]
+        #[qproperty(QString, draft_keys_json, cxx_name = "draftKeysJson")]
         type Messaging = super::MessagingRust;
 
         #[qinvokable]
@@ -158,6 +159,7 @@ pub struct MessagingRust {
     people_json: QString,
     people_query: QString,
     drafts_status: QString,
+    draft_keys_json: QString,
 }
 
 fn send(c: MessageCommand) {
@@ -189,6 +191,7 @@ impl qobject::Messaging {
         self.as_mut().set_people_json(q(&v.people_json));
         self.as_mut().set_people_query(q(&v.people_query));
         self.as_mut().set_drafts_status(q(&v.drafts_status));
+        self.as_mut().set_draft_keys_json(q(&v.draft_keys_json));
     }
 
     pub fn send_message(
