@@ -23,7 +23,7 @@ use whinchat_protocol::{
 use crate::backend::{TelegramBackend, TelegramFactory};
 use crate::core::{Env, Timing};
 use crate::fake::{
-    ALICE, CHAT, CODE, Fake, Media, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring,
+    ALICE, CHAT, CODE, Fake, ME, Media, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring,
 };
 use crate::secret::{
     CredentialSource, Credentials, FixedCredentials, MemoryStore, SecretStore as _,
@@ -725,6 +725,47 @@ async fn offline_a_message_is_queued_and_arrives_when_sent() {
         tokio::time::timeout(Duration::from_millis(100), next_content(&mut events))
             .await
             .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_queued_message_that_fails_later_shows_as_failed() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    rig.fake.world().knobs.offline = true;
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    b.send_message(&acc, &conv, "later").await.unwrap();
+    // Back online, Telegram refuses it (the person was restricted meanwhile).
+    rig.fake.push(
+        &json!({"@type": "updateMessageSendFailed", "old_message_id": 77,
+        "error": {"code": 403, "message": "CHAT_WRITE_FORBIDDEN"},
+        "message": {"@type": "message", "id": 78, "chat_id": CHAT, "date": 1_700_000_000,
+            "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": ME},
+            "sending_state": {"@type": "messageSendingStateFailed"},
+            "content": {"@type": "messageText", "text": {"@type": "formattedText",
+                "text": "later", "entities": []}}}}),
+    );
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("the failed message")
+    };
+    assert!(m.failed && m.from_me && m.text == "later");
+    assert_eq!(
+        rig.fake.requests_of("sendMessage").len(),
+        1,
+        "never sent again"
+    );
+}
+
+#[tokio::test]
+async fn a_message_that_failed_at_once_is_an_error() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    rig.fake.world().knobs.failed_at_once = true;
+    let conv = ConversationId(CHAT.to_string());
+    assert_eq!(
+        kind(b.send_message(&acc, &conv, "hi").await),
+        ErrorKind::PermissionDenied
     );
 }
 

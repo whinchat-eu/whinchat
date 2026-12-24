@@ -202,6 +202,7 @@ impl Msg {
             from_me: m.from_me,
             edited: m.edited,
             deleted: m.deleted,
+            failed: m.failed,
             reply: m.reply_to.clone(),
             reactions: m.reactions.clone(),
             attachments: m.attachment_info.clone(),

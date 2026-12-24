@@ -671,6 +671,7 @@ pub fn message(
         mentions,
         mentions_me,
         poll,
+        failed: kind(&m["sending_state"]) == "messageSendingStateFailed",
         ..Message::default()
     })
 }
@@ -834,6 +835,19 @@ mod tests {
         assert!(bad(0, 0, "1").is_none());
         assert!(bad(0, 2, "bob").is_none());
         assert!(bad(0, 2, "-5").is_none());
+    }
+
+    #[test]
+    fn a_message_telegram_refused_is_failed_not_sent() {
+        let mut m = json!({
+            "@type": "message", "id": 1048576, "chat_id": 99, "date": 1_700_000_000,
+            "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 1},
+            "content": {"@type": "messageText", "text": {"@type": "formattedText", "text": "x",
+                "entities": []}}
+        });
+        assert!(!message(&m, Some(1), &names).unwrap().failed);
+        m["sending_state"] = json!({"@type": "messageSendingStateFailed"});
+        assert!(message(&m, Some(1), &names).unwrap().failed);
     }
 
     #[test]

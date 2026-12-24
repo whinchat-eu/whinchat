@@ -39,6 +39,8 @@ pub struct Knobs {
     pub offline: bool,
     /// Sending fails with this TDLib error.
     pub reject_send: Option<(i64, &'static str)>,
+    /// `sendMessage` answers with a message that already failed.
+    pub failed_at_once: bool,
     /// Any request of this type fails with this error.
     pub fail: HashMap<String, (i64, &'static str)>,
     /// The version `getOption` reports.
@@ -586,6 +588,11 @@ impl World {
                 pending["sending_state"] = json!({"@type": "messageSendingStatePending"});
                 self.push(&json!({"@type": "updateNewMessage", "message": pending}));
                 if self.knobs.offline {
+                    return Some(pending);
+                }
+                if self.knobs.failed_at_once {
+                    pending["sending_state"] = json!({"@type": "messageSendingStateFailed",
+                        "error": {"code": 403, "message": "CHAT_WRITE_FORBIDDEN"}});
                     return Some(pending);
                 }
                 if let Some((code, msg)) = self.knobs.reject_send {

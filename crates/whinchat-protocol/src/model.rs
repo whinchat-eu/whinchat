@@ -142,6 +142,10 @@ pub struct Message {
     /// The poll this message is (`Capabilities::polls`); `text` then holds the question.
     #[serde(default)]
     pub poll: Option<Poll>,
+    /// An own message that did not reach the service: its send failed after the call
+    /// that sent it had returned (Telegram sends a queued message later).
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// A poll as a message shows it.

@@ -627,7 +627,15 @@ impl Core {
                     return;
                 };
                 let err = decode::td_error(&v["error"]);
-                Self::finish_send(&mut self.st(), old, Err(err));
+                let mut st = self.st();
+                // Nobody waits any more (the call returned it as queued): the person
+                // sees the message as failed, not as sent.
+                if !Self::finish_send(&mut st, old, Err(err))
+                    && let Some(mut m) = Self::convert(&mut st, &v["message"])
+                {
+                    m.failed = true;
+                    Self::emit(&mut st, &Event::Message(m));
+                }
             }
             "updateMessageEdited" => {
                 let (Some(chat), Some(msg)) = (num(&v["chat_id"]), num(&v["message_id"])) else {
@@ -710,14 +718,17 @@ impl Core {
         }
     }
 
-    fn finish_send(st: &mut State, old: i64, result: Result<()>) {
+    /// Hands the outcome of a send to its waiting call; `false` when nobody waits.
+    fn finish_send(st: &mut State, old: i64, result: Result<()>) -> bool {
         if let Some(tx) = st.sends.remove(&old) {
             let _ = tx.send(result);
+            true
         } else {
             st.done.push_back((old, result));
             while st.done.len() > 256 {
                 st.done.pop_front();
             }
+            false
         }
     }
 
@@ -1367,6 +1378,9 @@ impl Core {
     /// arrives as an event.
     async fn deliver(&self, request: Value, wait: Duration) -> Result<bool> {
         let sent = self.call(request).await?;
+        if kind(&sent["sending_state"]) == "messageSendingStateFailed" {
+            return Err(decode::td_error(&sent["sending_state"]["error"]));
+        }
         let (Some(temp), true) = (
             num(&sent["id"]),
             kind(&sent["sending_state"]) == "messageSendingStatePending",
