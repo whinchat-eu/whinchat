@@ -859,9 +859,12 @@ fn a_crossed_invitation_from_another_key_is_never_a_silent_key_change() {
     assert_eq!(a.set_level(CONV, "verified"), Ok(None));
     let first = a.identities().1[0].1["fingerprint"].clone();
     b.row(CONV, &a.end(CONV).unwrap(), false);
-    let _ = a.start(CONV).unwrap();
     let mut crossed = false;
     for _ in 0..64 {
+        // A fresh own invitation each round: its reference against a fresh foreign one is a coin
+        // toss, so all 64 rounds lose with 2^-64. One own reference for all rounds lost them all
+        // in about 1 of 65 runs (a reference near zero is smaller than nearly every other).
+        let _ = a.start(CONV).unwrap();
         let m = mls(None, None);
         a.row(CONV, &m.start(CONV).unwrap(), false);
         assert_ne!(a.plan(CONV), Plan::Plain);
