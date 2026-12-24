@@ -279,7 +279,7 @@ impl Drafts {
 
     /// After [`Drafts::forget_memory`]: reads the drafts from the file again. Until then the
     /// drafts are empty and a save would replace the file by what was typed since.
-    #[allow(dead_code)] // tests only: the panic lock uses `lock_keys` and `unlock` (vault/lock.rs)
+    #[cfg(test)] // the panic lock uses `lock_keys` and `unlock` (vault/lock.rs)
     pub fn reload(&self) {
         let fresh = Self::read_state(self.path.as_deref(), self.keys.as_deref());
         *lock(&self.inner) = fresh;
@@ -505,7 +505,7 @@ impl Drafts {
     /// first, then the texts are zeroised and the key is dropped. The file and the keyring
     /// entry stay. Call [`Drafts::reload`] before the next save, or the file is replaced by
     /// what is typed afterwards.
-    #[allow(dead_code)] // tests only: the panic lock uses `lock_keys` (vault/lock.rs)
+    #[cfg(test)] // the panic lock uses `lock_keys` (vault/lock.rs)
     pub fn forget_memory(&self) {
         self.flush();
         let mut inner = lock(&self.inner);
