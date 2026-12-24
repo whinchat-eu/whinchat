@@ -65,30 +65,33 @@ impl SystemKeyStore {
 /// Sets the platform's default credential store when nobody did yet (the
 /// backends do the same).
 pub(crate) fn init_store() -> bool {
-    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STORE.get_or_init(|| {
-        if keyring_core::get_default_store().is_some() {
-            return true;
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new();
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        if let Ok(store) = store {
-            keyring_core::set_default_store(store);
-            true
-        } else {
-            false
-        }
-        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        false
-    })
+    static STORE: whinchat_keyring::Reopen<()> =
+        whinchat_keyring::Reopen::new(whinchat_keyring::OPEN_RETRY);
+    STORE.get(open_default_store).is_some()
+}
+
+fn open_default_store() -> Option<()> {
+    if keyring_core::get_default_store().is_some() {
+        return Some(());
+    }
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new();
+    #[cfg(target_os = "windows")]
+    let store = windows_native_keyring_store::Store::new();
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    let store = dbus_secret_service_keyring_store::Store::new();
+    #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
+    if let Ok(store) = store {
+        keyring_core::set_default_store(store);
+        Some(())
+    } else {
+        None
+    }
+    #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
+    None
 }
 
 impl KeyStore for SystemKeyStore {

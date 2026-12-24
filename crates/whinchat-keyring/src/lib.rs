@@ -7,16 +7,56 @@
 //! command line, the in-process debug mode and the tests. A backend host never
 //! links it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use whinchat_protocol::secrets::{
     MAX_VALUE_BYTES, SERVICE, SecretError, SecretErrorKind, SecretStore, SecretValue, valid_key,
 };
 
+/// How long a keyring that did not open is left alone before the next try.
+pub const OPEN_RETRY: Duration = Duration::from_secs(60);
+
+/// Keeps what opened; a failed open is tried again after a pause. A keyring
+/// that starts after Whinchat (`KeePassXC`, a late login keyring) or a D-Bus
+/// timeout must not leave the whole run without it.
+pub struct Reopen<T> {
+    retry: Duration,
+    state: Mutex<(Option<T>, Option<Instant>)>,
+}
+
+impl<T: Clone> Reopen<T> {
+    #[must_use]
+    pub const fn new(retry: Duration) -> Self {
+        Self {
+            retry,
+            state: Mutex::new((None, None)),
+        }
+    }
+
+    /// The opened value, or `open`'s answer when nothing opened yet and the
+    /// last failed try is older than the pause.
+    pub fn get(&self, open: impl FnOnce() -> Option<T>) -> Option<T> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(v) = &state.0 {
+            return Some(v.clone());
+        }
+        if state.1.is_some_and(|failed| failed.elapsed() < self.retry) {
+            return None;
+        }
+        state.0 = open();
+        state.1 = state.0.is_none().then(Instant::now);
+        state.0.clone()
+    }
+}
+
 /// The platform's credential store, opened on first use.
 pub struct DirectStore {
-    store: OnceLock<Option<Arc<CredentialStore>>>,
+    store: Reopen<Arc<CredentialStore>>,
 }
 
 impl Default for DirectStore {
@@ -29,7 +69,7 @@ impl DirectStore {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            store: OnceLock::new(),
+            store: Reopen::new(OPEN_RETRY),
         }
     }
 
@@ -66,11 +106,7 @@ impl DirectStore {
 
     fn entry(&self, key: &str) -> Result<Entry, SecretError> {
         check_key(key)?;
-        let store = self
-            .store
-            .get_or_init(Self::open)
-            .as_ref()
-            .ok_or_else(unavailable)?;
+        let store = self.store.get(Self::open).ok_or_else(unavailable)?;
         store.build(SERVICE, key, None).map_err(|e| failed(&e))
     }
 }
@@ -124,6 +160,30 @@ impl SecretStore for DirectStore {
     }
 
     fn available(&self) -> bool {
-        self.store.get_or_init(Self::open).is_some()
+        self.store.get(Self::open).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_open_is_tried_again_after_the_pause_and_a_success_is_kept() {
+        let calls = std::cell::Cell::new(0);
+        let open = |ok: bool| {
+            calls.set(calls.get() + 1);
+            ok.then_some(7)
+        };
+        let now = Reopen::new(Duration::ZERO);
+        assert_eq!(now.get(|| open(false)), None);
+        assert_eq!(now.get(|| open(true)), Some(7));
+        assert_eq!(now.get(|| open(false)), Some(7));
+        assert_eq!(calls.get(), 2);
+
+        let later = Reopen::new(Duration::from_secs(3600));
+        assert_eq!(later.get(|| open(false)), None);
+        assert_eq!(later.get(|| open(true)), None, "within the pause");
+        assert_eq!(calls.get(), 3);
     }
 }
