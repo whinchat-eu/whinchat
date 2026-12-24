@@ -85,7 +85,7 @@ pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option
 }
 
 /// Display names of the room's known members by Matrix id.
-pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
+async fn load_names(room: &Room, sync: bool) -> HashMap<String, String> {
     let members = if sync {
         room.members(RoomMemberships::JOIN).await
     } else {
@@ -104,6 +104,40 @@ pub fn unread_of(room: &Room) -> u32 {
     let server = room.unread_notification_counts().notification_count;
     let n = u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX);
     if room.is_marked_unread() { n.max(1) } else { n }
+}
+
+tokio::task_local! {
+    /// The member names of each room loaded while one sync response is taken in.
+    static SYNC_NAMES: std::cell::RefCell<HashMap<String, Arc<HashMap<String, String>>>>;
+}
+
+/// Runs `f`, the taking in of one sync response, with the member names of each room
+/// loaded once: each event and typing notice asks for them, and loading reads every
+/// member of the room from the store.
+pub async fn names_cached<F: std::future::Future>(f: F) -> F::Output {
+    SYNC_NAMES.scope(std::cell::RefCell::default(), f).await
+}
+
+/// Display names of the room's known members by Matrix id; `sync` asks the server
+/// for the full list first. Inside [`names_cached`] the store is read once per room.
+pub async fn names_of(room: &Room, sync: bool) -> Arc<HashMap<String, String>> {
+    if sync {
+        return Arc::new(load_names(room, true).await);
+    }
+    remembered(room.room_id().as_str(), load_names(room, false)).await
+}
+
+async fn remembered(
+    room: &str,
+    load: impl std::future::Future<Output = HashMap<String, String>>,
+) -> Arc<HashMap<String, String>> {
+    if let Ok(Some(names)) = SYNC_NAMES.try_with(|c| c.borrow().get(room).cloned()) {
+        return names;
+    }
+    let names = Arc::new(load.await);
+    // Outside a sync nothing is kept.
+    let _ = SYNC_NAMES.try_with(|c| c.borrow_mut().insert(room.to_string(), names.clone()));
+    names
 }
 
 /// The newest `n` events of a room, newest first.
@@ -250,7 +284,7 @@ impl Inner {
             .sync_once(SyncSettings::new())
             .await
             .map_err(|e| map_err(&e))?;
-        self.absorb(client, own, &resp, true).await;
+        names_cached(self.absorb(client, own, &resp, true)).await;
         lock(&self.state).synced = true;
         self.record("messages", DataCategory::Messages, 0, 0);
         Ok(())
@@ -1298,6 +1332,29 @@ mod tests {
             .collect();
         fit_members(&mut small);
         assert_eq!(small.len(), MAX_MEMBERS);
+    }
+
+    /// A sync response with many events in one room reads its members once.
+    #[tokio::test]
+    async fn member_names_are_loaded_once_per_room_while_a_sync_is_taken_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let loads = AtomicUsize::new(0);
+        let load = || async {
+            loads.fetch_add(1, Ordering::SeqCst);
+            HashMap::from([("@b:x".to_string(), "Bob".to_string())])
+        };
+        names_cached(async {
+            for _ in 0..100 {
+                assert_eq!(remembered("!a:x", load()).await["@b:x"], "Bob");
+            }
+            remembered("!b:x", load()).await;
+        })
+        .await;
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        // Outside a sync every call reads the store, so nothing goes stale.
+        remembered("!a:x", load()).await;
+        remembered("!a:x", load()).await;
+        assert_eq!(loads.load(Ordering::SeqCst), 4);
     }
 
     #[test]

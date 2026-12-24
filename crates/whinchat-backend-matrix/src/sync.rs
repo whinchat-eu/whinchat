@@ -286,7 +286,8 @@ pub fn spawn_loop(
             match result {
                 Ok((resp, first)) => {
                     backoff = t.backoff_min;
-                    let events = inner.absorb(&client, &own, &resp, first).await;
+                    let events =
+                        crate::ops::names_cached(inner.absorb(&client, &own, &resp, first)).await;
                     if first {
                         lock(&inner.state).synced = true;
                     }
