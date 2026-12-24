@@ -138,6 +138,16 @@ impl Store {
         }
     }
 
+    /// A file exists but the keyring did not answer when it was opened.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
+    /// The file and the keyring, to open them again.
+    pub fn place(&self) -> (Option<PathBuf>, Option<Arc<dyn KeyStore>>) {
+        (self.path.clone(), self.keys.clone())
+    }
+
     /// No file, and the keyring did not answer at the start: asks it again before a send.
     /// `true` when it now tells of a state that was written (a lost one).
     pub fn recheck(&mut self) -> bool {

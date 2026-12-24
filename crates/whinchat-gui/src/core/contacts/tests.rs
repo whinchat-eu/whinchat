@@ -271,3 +271,27 @@ fn the_view_and_the_search_show_the_unified_list() {
     assert!(find(&all, "  ").is_empty() && find(&all, "zzz").is_empty());
     assert_eq!(find(&all, "ADA L.").len(), 1);
 }
+
+#[test]
+fn an_identity_is_kept_only_under_a_key_the_stored_form_gives_back() {
+    let long = format!("dm:{}", "x".repeat(300));
+    let mut seeds = vec![
+        seed("matrix:m", &long, "Long"),
+        seed("talk:b", "dm:2", "Ada"),
+    ];
+    seeds[1].detail = Some(" +49 \u{7}123 ".into());
+    let mut book = Book::default();
+    book.set_notes(&IdKey::new("matrix:m", &long).entry_id(), "notes", &seeds);
+    assert!(book.set_notes(&IdKey::new("talk:b", "dm:2").entry_id(), "notes", &seeds));
+    let back = Book::from_slice(&book.to_vec()).unwrap();
+    let (now, later) = (book.directory(&seeds), back.directory(&seeds));
+    assert_eq!(now.len(), later.len(), "no ghost identity after a restart");
+    for (a, b) in now.iter().zip(&later) {
+        assert_eq!((a.saved, &a.name), (b.saved, &b.name));
+    }
+    let c = back.contact_of("talk:b", &["dm:2".into()]).unwrap();
+    assert_eq!(
+        c.parts[0].detail,
+        book.contact(&c.id).unwrap().parts[0].detail
+    );
+}

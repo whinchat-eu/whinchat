@@ -5,6 +5,11 @@ use std::sync::atomic::Ordering;
 use super::super::cache::MemoryKeyStore;
 use super::*;
 
+thread_local! {
+    /// Makes the rename of a rotated blob fail (on this test's thread only).
+    pub(super) static FAIL_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn dir(name: &str) -> crate::core::settings::TempDir {
     crate::core::settings::temp_dir(&format!("sched-{name}"))
 }
@@ -774,4 +779,50 @@ fn a_rotation_cut_off_after_the_blobs_moved_but_before_the_key_is_finished() {
     assert_eq!(restored(&b, &c.f).unwrap(), c.plain);
     assert!(c.keys.load(NEXT_KEY_NAME).unwrap().is_none());
     let _ = std::fs::remove_dir_all(&c.d);
+}
+
+#[test]
+fn an_index_whose_key_is_out_of_sight_is_set_aside_with_its_blobs() {
+    let d = dir("key-out-of-sight");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    let (_, f, plain) = with_file(&a, &d, "a.bin", 100);
+    assert!(a.flush());
+    drop(a);
+    let old = keys.load(KEY_NAME).unwrap().unwrap();
+    keys.delete(KEY_NAME).unwrap();
+    // The keyring answers but does not show the entry: set aside, not written over.
+    let b = open_in(&d, &keys);
+    assert_eq!(b.status(), Status::Unreadable);
+    b.insert(item("new", 1)).unwrap();
+    assert!(b.flush());
+    drop(b);
+    drop(open_in(&d, &keys));
+    // The key comes back: the old index and its blob are still there.
+    let aside = crate::core::profilecheck::asides_of(&d.join(INDEX_NAME));
+    assert_eq!(aside.len(), 1);
+    std::fs::rename(&aside[0], d.join(INDEX_NAME)).unwrap();
+    keys.store(KEY_NAME, &old).unwrap();
+    let c = open_in(&d, &keys);
+    assert_eq!(c.status(), Status::Stored);
+    assert_eq!(restored(&c, &f).unwrap(), plain);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_rotated_blob_that_cannot_take_its_place_is_placed_at_the_next_start() {
+    let d = dir("rotate-rename-fails");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = open_in(&d, &keys);
+    let (_, f, plain) = with_file(&a, &d, "a.bin", 100);
+    assert!(a.flush());
+    FAIL_RENAME.with(|c| c.set(true));
+    let rotated = a.rotate_key();
+    FAIL_RENAME.with(|c| c.set(false));
+    assert!(rotated.is_err());
+    drop(a);
+    let b = open_in(&d, &keys);
+    assert_eq!(b.status(), Status::Stored);
+    assert_eq!(restored(&b, &f).unwrap(), plain);
+    let _ = std::fs::remove_dir_all(d);
 }

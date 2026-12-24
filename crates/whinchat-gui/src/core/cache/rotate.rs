@@ -189,6 +189,8 @@ impl Cache {
                     for (_, j) in &ready[k..] {
                         guards[*j].slot = Slot::Idle;
                     }
+                    // Not even reopened (and given a new key) before the journal is finished.
+                    self.0.rotation_pending.store(true, Ordering::SeqCst);
                 };
             }
             if let Err(e) = budget.step() {
@@ -201,7 +203,6 @@ impl Cache {
                     // Cannot happen after a verified prepare; the journal stays and the next
                     // start finishes or reports. The cache stays closed until then.
                     close_rest!();
-                    self.0.rotation_pending.store(true, Ordering::SeqCst);
                     return Err(RotateError::Failed);
                 }
                 Err(e) => {

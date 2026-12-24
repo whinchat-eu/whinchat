@@ -263,6 +263,12 @@ impl Book {
             return Some(i);
         }
         let key = IdKey::from_entry_id(entry_id)?;
+        // A key the stored form would not give back (too long, control characters, spaces at
+        // the ends) would leave the contact on a ghost identity after the next start.
+        let stable = |t: &str| clean(t, MAX_FIELD_CHARS, false) == t;
+        if !stable(&key.account) || !stable(&key.person) {
+            return None;
+        }
         // A stale id of an identity that has joined a contact since means that contact.
         if let Some(i) = self
             .contacts
@@ -278,7 +284,11 @@ impl Book {
         let part = Part {
             key,
             name: clean(&seed.name, MAX_NAME_CHARS, false),
-            detail: seed.detail.clone(),
+            detail: seed
+                .detail
+                .as_deref()
+                .map(|d| clean(d, MAX_FIELD_CHARS, false))
+                .filter(|d| !d.is_empty()),
             notes: String::new(),
         };
         let id = self.fresh_id();

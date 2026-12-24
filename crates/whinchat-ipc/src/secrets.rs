@@ -24,7 +24,7 @@
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -121,11 +121,17 @@ fn write_frame<T: Serialize>(w: &mut impl Write, value: &T) -> io::Result<()> {
 /// Reads one payload; `None` at a clean end of the stream. The buffer grows
 /// with what arrives, not with what the peer claims.
 fn read_payload(r: &mut impl Read) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-    let mut head = [0u8; 4];
-    match r.read(&mut head[..1])? {
-        0 => return Ok(None),
-        _ => r.read_exact(&mut head[1..])?,
+    let mut first = [0u8; 1];
+    match r.read(&mut first)? {
+        0 => Ok(None),
+        _ => read_rest(r, first[0]).map(Some),
     }
+}
+
+/// The rest of a payload whose first byte was read.
+fn read_rest(r: &mut impl Read, first: u8) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut head = [first, 0, 0, 0];
+    r.read_exact(&mut head[1..])?;
     let len = u32::from_be_bytes(head) as usize;
     if len == 0 || len > MAX_SECRET_FRAME {
         return Err(bad("secret frame size"));
@@ -135,7 +141,7 @@ fn read_payload(r: &mut impl Read) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     if got < len {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    Ok(Some(payload))
+    Ok(payload)
 }
 
 // --- the interface's side --------------------------------------------------
@@ -255,6 +261,10 @@ impl Broker {
             SecretRequest::Get { key } => match self.key_check(SecretOp::Get, &key) {
                 Err(r) => r,
                 Ok(()) => match self.store.get(&key) {
+                    // Written by another program: it would not fit a frame and end the channel.
+                    Ok(Some(v)) if v.expose().len() > MAX_VALUE_BYTES => {
+                        self.refuse(SecretErrorKind::TooLarge, "the secret is too large")
+                    }
                     Ok(v) => SecretReply::Value(v),
                     Err(e) => SecretReply::Err(e),
                 },
@@ -314,25 +324,95 @@ pub fn spawn(stream: UnixStream, broker: Broker) -> Option<std::thread::JoinHand
 
 // --- the host's side -------------------------------------------------------
 
+/// The host's end of the channel and how many answers of timed-out requests
+/// are still to come.
+struct Channel {
+    stream: UnixStream,
+    stale: usize,
+}
+
+impl Channel {
+    /// The first byte of an answer, when it arrives within `wait` (`None`: only what is there
+    /// already). `Ok(None)`: nothing came, and nothing was consumed.
+    fn first_byte(&mut self, wait: Option<Duration>) -> io::Result<Option<u8>> {
+        match wait {
+            Some(w) => self.stream.set_read_timeout(Some(w))?,
+            None => self.stream.set_nonblocking(true)?,
+        }
+        let mut b = [0u8; 1];
+        let got = self.stream.read(&mut b);
+        self.stream.set_nonblocking(false)?;
+        match got {
+            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) => Ok(Some(b[0])),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn read_reply(&mut self, first: u8) -> io::Result<SecretReply> {
+        // The rest of a frame the interface wrote whole.
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(30)))?;
+        decode_reply(&read_rest(&mut self.stream, first)?)
+    }
+
+    /// One request and its answer. `Ok(None)`: no answer in time, the channel
+    /// stays usable; `Err`: the channel is broken.
+    fn exchange(
+        &mut self,
+        request: &SecretRequest,
+        wait: Duration,
+    ) -> io::Result<Option<SecretReply>> {
+        while self.stale > 0 {
+            let Some(first) = self.first_byte(None)? else {
+                return Ok(None);
+            };
+            self.read_reply(first)?;
+            self.stale -= 1;
+        }
+        write_frame(&mut self.stream, request)?;
+        let Some(first) = self.first_byte(Some(wait))? else {
+            self.stale += 1;
+            return Ok(None);
+        };
+        self.read_reply(first).map(Some)
+    }
+}
+
 /// The host's [`SecretStore`]: asks the interface. One request at a time; a
-/// broken or timed-out channel stays broken (the answer could arrive late and
-/// be taken for the next one), so later calls fail with `Unavailable` and the
-/// backend keeps its secret in memory.
+/// broken channel stays broken, so later calls fail with `Unavailable` and the
+/// backend keeps its secret in memory. A timed-out request (an unlock prompt
+/// left open) keeps the channel: its late answer is read and dropped before the
+/// next request, as answers come in order.
 pub struct BrokerClient {
-    stream: Mutex<Option<UnixStream>>,
-    available: OnceLock<bool>,
+    stream: Mutex<Option<Channel>>,
+    wait: Duration,
+    /// Only a yes is kept: a keyring that opens later must still be found.
+    available: AtomicBool,
 }
 
 impl BrokerClient {
     /// Takes over the host's end of the secret channel.
     #[must_use]
     pub fn new(stream: UnixStream) -> Self {
+        Self::with_wait(stream, ANSWER_WAIT)
+    }
+
+    fn with_wait(stream: UnixStream, wait: Duration) -> Self {
         let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(ANSWER_WAIT));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         Self {
-            stream: Mutex::new(Some(stream)),
-            available: OnceLock::new(),
+            stream: Mutex::new(Some(Channel { stream, stale: 0 })),
+            wait,
+            available: AtomicBool::new(false),
         }
     }
 
@@ -348,16 +428,14 @@ impl BrokerClient {
             .stream
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stream = guard.as_mut().ok_or_else(Self::unavailable)?;
-        let result = write_frame(stream, request)
-            .and_then(|()| read_payload(stream))
-            .and_then(|p| p.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof)))
-            .and_then(|p| decode_reply(&p));
-        if let Ok(reply) = result {
-            Ok(reply)
-        } else {
-            *guard = None;
-            Err(Self::unavailable())
+        let ch = guard.as_mut().ok_or_else(Self::unavailable)?;
+        match ch.exchange(request, self.wait) {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) => Err(Self::unavailable()),
+            Err(_) => {
+                *guard = None;
+                Err(Self::unavailable())
+            }
         }
     }
 
@@ -414,12 +492,15 @@ impl SecretStore for BrokerClient {
     }
 
     fn available(&self) -> bool {
-        *self.available.get_or_init(|| {
-            matches!(
-                self.call(&SecretRequest::Status),
-                Ok(SecretReply::Available(true))
-            )
-        })
+        if self.available.load(Ordering::Relaxed) {
+            return true;
+        }
+        let yes = matches!(
+            self.call(&SecretRequest::Status),
+            Ok(SecretReply::Available(true))
+        );
+        self.available.store(yes, Ordering::Relaxed);
+        yes
     }
 
     fn is_brokered(&self) -> bool {
@@ -570,6 +651,103 @@ mod tests {
         assert!(l.allow(t0) && l.allow(t0) && !l.allow(t0));
         assert!(l.allow(t0 + Duration::from_secs(1)));
         assert!(!l.allow(t0 + Duration::from_secs(1)));
+    }
+
+    /// A keyring whose reads take a while (an unlock prompt left open).
+    #[derive(Default)]
+    struct SlowStore {
+        inner: MemoryStore,
+        slow: AtomicBool,
+    }
+
+    impl SecretStore for SlowStore {
+        fn get(&self, key: &str) -> Result<Option<SecretValue>, SecretError> {
+            if self.slow.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &SecretValue) -> Result<(), SecretError> {
+            self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), SecretError> {
+            self.inner.delete(key)
+        }
+    }
+
+    #[test]
+    fn a_timed_out_answer_is_dropped_and_the_channel_keeps_working() {
+        let store = Arc::new(SlowStore::default());
+        store
+            .inner
+            .set("talk:a1", &SecretValue::new("old"))
+            .unwrap();
+        let (host, ui) = UnixStream::pair().unwrap();
+        let broker = Broker::new(store.clone(), "talk", "a1");
+        std::thread::spawn(move || serve(ui, &broker));
+        let c = BrokerClient::with_wait(host, Duration::from_millis(100));
+        store.slow.store(true, Ordering::SeqCst);
+        let e = c.get("talk:a1").unwrap_err();
+        assert_eq!(e.kind, SecretErrorKind::Unavailable);
+        // The late answer is not there yet: no new request, no long wait.
+        assert_eq!(
+            c.get("talk:a1").unwrap_err().kind,
+            SecretErrorKind::Unavailable
+        );
+        store.slow.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(800));
+        c.set("talk:a1", &SecretValue::new("new")).unwrap();
+        assert_eq!(c.get("talk:a1").unwrap().unwrap().expose(), "new");
+    }
+
+    /// A keyring that answers "no" until `up` is set (one that starts late).
+    #[derive(Default)]
+    struct LateStore {
+        inner: MemoryStore,
+        up: AtomicBool,
+    }
+
+    impl SecretStore for LateStore {
+        fn get(&self, key: &str) -> Result<Option<SecretValue>, SecretError> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &SecretValue) -> Result<(), SecretError> {
+            self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), SecretError> {
+            self.inner.delete(key)
+        }
+        fn available(&self) -> bool {
+            self.up.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_comes_up_later_is_found() {
+        let store = Arc::new(LateStore::default());
+        let c = pair(store.clone(), "talk", "a1");
+        assert!(!c.available());
+        store.up.store(true, Ordering::SeqCst);
+        assert!(c.available());
+    }
+
+    #[test]
+    fn a_value_too_large_for_a_frame_is_refused_and_the_channel_stays() {
+        let store = Arc::new(MemoryStore::default());
+        // Written by another program (the fake takes any size, as the keyring does).
+        store
+            .set(
+                "talk:a1",
+                &SecretValue::new("x".repeat(MAX_VALUE_BYTES + 2048)),
+            )
+            .unwrap();
+        let c = pair(store.clone(), "talk", "a1");
+        assert_eq!(
+            c.get("talk:a1").unwrap_err().kind,
+            SecretErrorKind::TooLarge
+        );
+        c.set("talk:a1", &SecretValue::new("small")).unwrap();
+        assert_eq!(c.get("talk:a1").unwrap().unwrap().expose(), "small");
     }
 
     #[test]

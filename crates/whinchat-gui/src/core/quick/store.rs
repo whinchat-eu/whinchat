@@ -151,33 +151,34 @@ impl QuickStore {
                 .as_ref()
                 .and_then(|r| attempt(r).map(|f| (f, false)))
                 .or_else(|| next.as_ref().and_then(|r| attempt(r).map(|f| (f, true))));
-            match found {
-                Some((file, used_next)) => {
-                    if used_next {
-                        // Finish the change: the new key takes its place.
-                        let r = next.clone().expect("the second key opened the file");
-                        let promoted = KeyRecord {
-                            key: r.key,
-                            counter: record
-                                .as_ref()
-                                .map_or(0, |o| o.counter)
-                                .max(file.generation),
-                        };
-                        if keys.store(KEY_NAME, &promoted).is_ok() {
-                            let _ = keys.delete(NEXT_KEY_NAME);
-                        }
-                        record = Some(promoted);
+            if let Some((file, used_next)) = found {
+                if used_next {
+                    // Finish the change: the new key takes its place.
+                    let r = next.clone().expect("the second key opened the file");
+                    let promoted = KeyRecord {
+                        key: r.key,
+                        counter: record
+                            .as_ref()
+                            .map_or(0, |o| o.counter)
+                            .max(file.generation),
+                    };
+                    if keys.store(KEY_NAME, &promoted).is_ok() {
+                        let _ = keys.delete(NEXT_KEY_NAME);
                     }
-                    let known = record.as_ref().map_or(0, |r| r.counter);
-                    if file.generation < known {
-                        inner.status = Status::RolledBack;
-                        inner.generation = known;
-                    } else {
-                        inner.data = file.data;
-                        inner.generation = file.generation;
-                    }
+                    record = Some(promoted);
                 }
-                None => inner.status = Status::Unreadable,
+                let known = record.as_ref().map_or(0, |r| r.counter);
+                if file.generation < known {
+                    inner.status = Status::RolledBack;
+                    inner.generation = known;
+                } else {
+                    inner.data = file.data;
+                    inner.generation = file.generation;
+                }
+            } else {
+                // Set aside, not written over: the key may come back.
+                inner.status = Status::Unreadable;
+                crate::core::profilecheck::move_aside(path);
             }
         } else if std::fs::symlink_metadata(path).is_ok() {
             // There but not readable (no permission, too big): never written over; a later

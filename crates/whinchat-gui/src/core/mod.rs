@@ -1254,6 +1254,7 @@ impl LocalPaths {
         let mut v = Vec::new();
         if let Some(d) = self.sched_dir() {
             v.extend([d.join("scheduled.bin"), d.join("scheduled")]);
+            v.extend(profilecheck::asides_of(&d.join("scheduled.bin")));
         }
         if let Some(r) = self.rules_file() {
             v.extend(profilecheck::asides_tagged(&r, "rejected"));

@@ -401,6 +401,70 @@ fn body_of(stored: &str) -> Body {
     )
 }
 
+/// Reads the state from the file (see [`Mls::new`]).
+fn read(path: Option<PathBuf>, keys: Option<Arc<dyn KeyStore>>) -> Inner {
+    let (store, plain, mut status) = store::Store::open(path, keys);
+    let parsed = plain.map(|p| serde_json::from_slice::<File>(&p).ok().filter(|f| f.v == 1));
+    // A seal that opens around content this version does not read is a lost state too.
+    if matches!(parsed, Some(None)) {
+        status = Status::Unreadable;
+    }
+    // So is an older copy put back: the sessions begun after it (and its switch) are unknown.
+    let rolled = status == Status::RolledBack;
+    if rolled {
+        status = Status::Unreadable;
+    }
+    let file = parsed.flatten().unwrap_or_default();
+    let mut convs = HashMap::new();
+    for (k, f) in file.convs {
+        let mut c = Conv::new();
+        match B64
+            .decode(&f.session)
+            .ok()
+            .and_then(|b| Session::load(&Zeroizing::new(b)))
+        {
+            Some(s) => c.s = s,
+            // A session this version does not load would read as idle (plain text).
+            None => status = Status::Unreadable,
+        }
+        c.pin = f.pin.and_then(|p| B64.decode(p).ok());
+        c.trust = f.trust;
+        c.key_changed = f.key_changed;
+        c.history = f.history;
+        for (id, v) in f.shown {
+            c.remember(id, v);
+        }
+        c.origin = f
+            .origin
+            .into_iter()
+            .filter(|(id, _)| c.shown.contains_key(id))
+            .collect();
+        for (id, marked) in f.local {
+            c.see(&id, marked);
+        }
+        c.start = f.start;
+        if rolled {
+            // An older copy: no secret of it is ever used again.
+            c.s.mark_restored();
+        }
+        convs.insert(k, c);
+    }
+    let identity = file
+        .identity
+        .and_then(|i| B64.decode(i).ok())
+        .and_then(|b| Identity::from_bytes(&Zeroizing::new(b)));
+    Inner {
+        store,
+        status,
+        // The switch was in the lost file: assumed on, so the sessions it may have held refuse
+        // plain text and the bar offers "start again".
+        enabled: file.enabled || status == Status::Unreadable,
+        rule: Rule::Free,
+        identity,
+        convs,
+    }
+}
+
 pub struct Mls {
     g: Mutex<Inner>,
     notify: Arc<dyn Fn() + Send + Sync>,
@@ -412,66 +476,7 @@ impl Mls {
         keys: Option<Arc<dyn KeyStore>>,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
-        let (store, plain, mut status) = store::Store::open(path, keys);
-        let parsed = plain.map(|p| serde_json::from_slice::<File>(&p).ok().filter(|f| f.v == 1));
-        // A seal that opens around content this version does not read is a lost state too.
-        if matches!(parsed, Some(None)) {
-            status = Status::Unreadable;
-        }
-        // So is an older copy put back: the sessions begun after it (and its switch) are unknown.
-        let rolled = status == Status::RolledBack;
-        if rolled {
-            status = Status::Unreadable;
-        }
-        let file = parsed.flatten().unwrap_or_default();
-        let mut convs = HashMap::new();
-        for (k, f) in file.convs {
-            let mut c = Conv::new();
-            match B64
-                .decode(&f.session)
-                .ok()
-                .and_then(|b| Session::load(&Zeroizing::new(b)))
-            {
-                Some(s) => c.s = s,
-                // A session this version does not load would read as idle (plain text).
-                None => status = Status::Unreadable,
-            }
-            c.pin = f.pin.and_then(|p| B64.decode(p).ok());
-            c.trust = f.trust;
-            c.key_changed = f.key_changed;
-            c.history = f.history;
-            for (id, v) in f.shown {
-                c.remember(id, v);
-            }
-            c.origin = f
-                .origin
-                .into_iter()
-                .filter(|(id, _)| c.shown.contains_key(id))
-                .collect();
-            for (id, marked) in f.local {
-                c.see(&id, marked);
-            }
-            c.start = f.start;
-            if rolled {
-                // An older copy: no secret of it is ever used again.
-                c.s.mark_restored();
-            }
-            convs.insert(k, c);
-        }
-        let identity = file
-            .identity
-            .and_then(|i| B64.decode(i).ok())
-            .and_then(|b| Identity::from_bytes(&Zeroizing::new(b)));
-        let inner = Inner {
-            store,
-            status,
-            // The switch was in the lost file: assumed on, so the sessions it may have held refuse
-            // plain text and the bar offers "start again".
-            enabled: file.enabled || status == Status::Unreadable,
-            rule: Rule::Free,
-            identity,
-            convs,
-        };
+        let inner = read(path, keys);
         Arc::new(Self {
             g: Mutex::new(inner),
             notify,
@@ -544,9 +549,31 @@ impl Mls {
         self.changed();
     }
 
+    /// The keyring did not answer at the start (locked): the file is read once it does, as long
+    /// as nothing was begun in memory instead (`act` refuses to begin while it is blocked).
+    /// `true` when the state was read.
+    fn reread_blocked(&self) -> bool {
+        let mut g = self.lock();
+        if !g.store.is_blocked() || g.status != Status::Unreadable {
+            return false;
+        }
+        let (path, keys) = g.store.place();
+        let fresh = read(path, keys);
+        if fresh.store.is_blocked() {
+            return false;
+        }
+        let rule = g.rule;
+        *g = fresh;
+        g.rule = rule;
+        true
+    }
+
     /// What a send in `conv` must do. While a session exists (or this side waits for one), the
     /// text is encrypted or not sent at all.
     pub fn plan(&self, conv: &str) -> Plan {
+        if self.reread_blocked() {
+            self.changed();
+        }
         let mut g = self.lock();
         // A keyring that did not answer at the start may tell of a lost state now.
         if g.store.recheck() {
@@ -724,6 +751,13 @@ impl Mls {
             let ending = value == "s:own-end" && g.convs.get(conv).is_some_and(|c| c.s.protects());
             if !g.on() && !ending {
                 return Err("error-mls-off");
+            }
+            // The file is read once the keyring answers: a session begun now would be lost then.
+            if g.status == Status::Unreadable
+                && g.store.is_blocked()
+                && matches!(value.as_str(), "s:own-invite" | "s:own-accept")
+            {
+                return Err("error-mls-unreadable");
             }
             let id = g.identity().map(|i| Identity::from_bytes(&i.to_bytes()));
             let Some(Some(id)) = id else {

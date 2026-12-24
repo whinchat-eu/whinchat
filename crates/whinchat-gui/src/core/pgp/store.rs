@@ -367,8 +367,11 @@ impl Store {
         let before = file.counter;
         file.counter = before.max(self.counter) + 1;
         let plain = Zeroizing::new(serde_json::to_vec(file).unwrap_or_default());
-        let written = seal(&key, &plain)
-            .is_some_and(|bytes| fsutil::write_private_atomic(&path, &bytes).is_ok());
+        // A file `reload` would not read back is not written: the last one stays.
+        let written = seal(&key, &plain).is_some_and(|bytes| {
+            bytes.len() as u64 <= MAX_FILE_BYTES
+                && fsutil::write_private_atomic(&path, &bytes).is_ok()
+        });
         if !written {
             file.counter = before;
             return Status::Memory;
