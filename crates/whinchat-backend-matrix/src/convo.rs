@@ -174,6 +174,7 @@ impl Inner {
             own: &s.user,
             room: room.room_id().as_str(),
             names: &names,
+            plain: false,
         };
         let mut out = Vec::new();
         for id in ids.into_iter().take(MAX_PINS) {
@@ -184,9 +185,11 @@ impl Inner {
                 let Ok(ev) = room.event(&event_id(&id)?, None).await else {
                     continue;
                 };
-                trusted_json_of(&ev, &room).and_then(|v| match decode(&v, &ctx) {
-                    Decoded::Message(m) => Some(m),
-                    _ => None,
+                trusted_json_of(&ev, &room).and_then(|(v, plain)| {
+                    match decode(&v, &Ctx { plain, ..ctx }) {
+                        Decoded::Message(m) => Some(m),
+                        _ => None,
+                    }
                 })
             };
             if let Some(m) = message.filter(|m| !m.deleted) {

@@ -22,6 +22,8 @@ use whinchat_protocol::{
 
 /// The text shown for a message that could not be decrypted (no keys yet).
 pub const UNDECRYPTABLE: &str = "[This message could not be decrypted]";
+/// The mark before the text of a message that came in plain into an encrypted room.
+pub const NOT_ENCRYPTED: &str = "[Not encrypted] ";
 /// The most messages a [`Timeline`] remembers.
 pub const MAX_ENTRIES: usize = 4000;
 /// The longest text kept in a preview of a quoted message.
@@ -38,6 +40,9 @@ pub struct Ctx<'a> {
     pub room: &'a str,
     /// Display names by Matrix id; unknown ids show their local part.
     pub names: &'a HashMap<String, String>,
+    /// The event came in plain into an encrypted room: its text is marked with
+    /// [`NOT_ENCRYPTED`]. Set by the caller per event, never from the event itself.
+    pub plain: bool,
 }
 
 impl Ctx<'_> {
@@ -198,7 +203,7 @@ fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
         return None;
     }
     let new = c.get("m.new_content")?;
-    let text = crate::rich::text_of(new)?;
+    let text = marked(ctx, crate::rich::text_of(new)?);
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
     Some((text, mentions, mentions_own_id(new, ctx)))
@@ -268,6 +273,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -319,6 +325,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if ev.pointer("/unsigned/redacted_because").is_some() || content.is_null() {
                 return Decoded::Message(Message {
                     deleted: true,
+                    text: String::new(),
                     ..base(ev, ctx, String::new())
                 });
             }
@@ -373,8 +380,18 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
     }
 }
 
+/// `text` with the mark of a plain event in an encrypted room.
+fn marked(ctx: &Ctx<'_>, text: String) -> String {
+    if ctx.plain {
+        format!("{NOT_ENCRYPTED}{text}")
+    } else {
+        text
+    }
+}
+
 fn base(ev: &Value, ctx: &Ctx<'_>, text: String) -> Message {
     let sender = s(ev, "sender").unwrap_or_default();
+    let text = marked(ctx, text);
     Message {
         id: MessageId(s(ev, "event_id").unwrap_or_default().to_string()),
         conversation: ConversationId(ctx.room.to_string()),

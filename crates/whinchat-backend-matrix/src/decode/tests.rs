@@ -44,6 +44,7 @@ macro_rules! ctx {
             own: ME,
             room: ROOM,
             names: &$n,
+            plain: false,
         };
     };
 }
@@ -231,6 +232,7 @@ fn mentions_me_comes_from_the_mention_ids_only() {
         own: "",
         room: ROOM,
         names: &n,
+        plain: false,
     };
     assert!(!message(decode(&with("hi", json!({"user_ids": [""]})), &anon)).mentions_me);
 }
@@ -751,6 +753,7 @@ fn an_outgoing_edit_carries_the_html_in_both_copies() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$e", "sender": BOB, "content": c });
     let Decoded::Edit { text, .. } = decode(&ev, &t) else {
@@ -765,6 +768,7 @@ fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
         own: BOB,
         room: "!r:example.invalid",
         names: &HashMap::new(),
+        plain: false,
     };
     let ev = json!({ "type": "m.room.message", "event_id": "$m", "sender": BOB, "content": {
         "msgtype": "m.text",
@@ -810,4 +814,28 @@ fn a_placeholder_is_replaced_when_the_message_comes_decrypted() {
     t.apply(&sealed2, &c);
     assert!(t.apply(&msg("$2", ME, "spoof", 4), &c).is_empty());
     assert_eq!(t.get("$2").unwrap().text, UNDECRYPTABLE);
+}
+
+/// A message, an edit and a poll that came in plain into an encrypted room are marked;
+/// a deleted one stays empty.
+#[test]
+fn a_plain_event_in_an_encrypted_room_is_marked() {
+    let n = names();
+    let c = Ctx {
+        own: ME,
+        room: ROOM,
+        names: &n,
+        plain: true,
+    };
+    let m = message(decode(&msg("$1", BOB, "hi", 1), &c));
+    assert_eq!(m.text, format!("{NOT_ENCRYPTED}hi"));
+    match decode(&edit("$2", BOB, "$1", "two"), &c) {
+        Decoded::Edit { text, .. } => assert_eq!(text, format!("{NOT_ENCRYPTED}two")),
+        other => panic!("{other:?}"),
+    }
+    let p = message(decode(&poll_start("$p", BOB, 2), &c));
+    assert!(p.text.starts_with(NOT_ENCRYPTED), "{}", p.text);
+    let gone = json!({"type": "m.room.message", "event_id": "$3", "sender": BOB,
+        "content": {}, "unsigned": {"redacted_because": {}}});
+    assert_eq!(message(decode(&gone, &c)).text, "");
 }

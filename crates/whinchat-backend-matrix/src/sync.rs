@@ -115,7 +115,7 @@ impl Inner {
                 .filter_map(|ev| Some((json_of(ev)?, sealed(ev))))
                 .collect();
             let room_encrypted = room.encryption_state().is_encrypted();
-            for (v, encrypted) in shown_events(events, room_encrypted, false) {
+            for (v, encrypted, plain) in shown_events(events, room_encrypted) {
                 if v.get("type")
                     .and_then(Value::as_str)
                     .is_some_and(crate::call::is_call_type)
@@ -131,7 +131,7 @@ impl Inner {
                         pinned: pinned.into_iter().map(MessageId).collect(),
                     });
                 }
-                for change in self.apply_event(&room, own, &v).await {
+                for change in self.apply_event(&room, own, &v, plain).await {
                     if let Change::New(m) = &change
                         && !m.deleted
                     {
