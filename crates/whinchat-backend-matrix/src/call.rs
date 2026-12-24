@@ -191,6 +191,10 @@ fn age_ms(ev: &Value, now_ms: i64) -> i64 {
         .map_or(0, |ts| (now_ms - ts).max(0))
 }
 
+fn sdp_fits(sdp: &str) -> bool {
+    !sdp.is_empty() && sdp.len() <= MAX_SDP_BYTES
+}
+
 /// The `a=mid` value of the first media section of an SDP, `"0"` when it has none.
 fn mid_of(sdp: &str) -> String {
     sdp.lines()
@@ -409,12 +413,14 @@ impl Calls {
         self.expire(now_ms);
         let call = self.calls.get_mut(id).ok_or_else(gone)?;
         let bad = || Error::new(ErrorKind::InvalidInput, "Not what this call is waiting for");
+        if let CallSignal::Offer(sdp) | CallSignal::Answer(sdp) = signal
+            && !sdp_fits(sdp)
+        {
+            return Err(bad());
+        }
         let mut actions = Vec::new();
         match signal {
             CallSignal::Offer(sdp) if !call.incoming && call.phase == Phase::Pending => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.mid = mid_of(sdp);
                 call.phase = Phase::Invited;
                 call.until_ms = now_ms + INVITE_LIFETIME_MS;
@@ -430,9 +436,6 @@ impl Calls {
                 actions.extend(call.flush(id));
             }
             CallSignal::Answer(sdp) if call.incoming && call.phase == Phase::Accepted => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.mid = mid_of(sdp);
                 call.phase = Phase::Answered;
                 actions.push(call.send(
@@ -444,16 +447,10 @@ impl Calls {
             }
             // A new offer on a running call (an ICE restart) and the answer to the peer's.
             CallSignal::Offer(sdp) if call.established() => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.awaiting_answer = true;
                 actions.push(call.negotiate(id, "offer", sdp));
             }
             CallSignal::Answer(sdp) if call.owe_answer && call.established() => {
-                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
-                    return Err(bad());
-                }
                 call.owe_answer = false;
                 actions.push(call.negotiate(id, "answer", sdp));
             }
@@ -654,7 +651,7 @@ impl Calls {
             .get("offer")
             .filter(|o| text(o, "type") == Some("offer"))
             .and_then(|o| text(o, "sdp"))
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
         else {
             return out;
         };
@@ -741,7 +738,7 @@ impl Calls {
             .get("answer")
             .filter(|a| text(a, "type") == Some("answer"))
             .and_then(|a| text(a, "sdp"))
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
         else {
             return Vec::new();
         };
@@ -802,7 +799,7 @@ impl Calls {
             return Vec::new();
         };
         let Some(sdp) = text(description, "sdp")
-            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .filter(|s| sdp_fits(s))
             .map(str::to_string)
         else {
             return Vec::new();
