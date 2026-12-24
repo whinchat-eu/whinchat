@@ -1207,6 +1207,7 @@ impl Actor {
     /// The SDP of the other side without the candidates the interface refuses; the addresses of
     /// the others become peers of the session in the pump.
     fn admit_sdp(&mut self, session: SessionId, sdp: &str, private_ok: bool) -> String {
+        self.pump.peer_round(session, sdp);
         let (sdp, peers) = super::calls_net::peers::admit_sdp(sdp, private_ok);
         for addr in peers {
             let _ = self.pump.allow_peer(session, addr);

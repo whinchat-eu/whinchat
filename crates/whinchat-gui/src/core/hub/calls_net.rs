@@ -102,7 +102,8 @@ pub const MAX_SOCKETS: usize = 16;
 /// TLS), as browsers do. With only two, a `turns:` listed after a `turn:?transport=tcp` was never
 /// tried, and TLS (often on port 443) is what passes a firewall that blocks the TURN ports.
 pub const MAX_RELAYS: usize = 3;
-/// The most peer addresses one session may send to (one SDP carries at most 64 candidates).
+/// The most peer addresses of one ICE round (one SDP carries at most 64 candidates). The round
+/// before an ICE restart keeps its own until the next restart.
 pub const MAX_PEERS: usize = 256;
 /// What the media process may send per call and second: packets, and bytes. Audio is about
 /// 50 packets of 100 bytes; a video at 2.5 Mbit/s with its retransmissions about 300 packets.
@@ -252,6 +253,11 @@ struct Session {
     gate: Gate,
     /// The addresses datagrams may go to (canonical IP and port).
     peers: HashSet<SocketAddr>,
+    /// The peers of the round before the last ICE restart: the old route carries the call while
+    /// the new one is found.
+    old_peers: HashSet<SocketAddr>,
+    /// The ICE username fragment of the other side's last SDP: a new one is an ICE restart.
+    ice_ufrag: Option<String>,
     limit: Arc<Mutex<Limit>>,
     dropped: Dropped,
     relays: Vec<Server>,
@@ -389,6 +395,8 @@ impl Pump {
             stun,
             allowed,
             peers: HashSet::new(),
+            old_peers: HashSet::new(),
+            ice_ufrag: None,
             limit: Arc::new(Mutex::new(Limit::new())),
             dropped: Dropped::default(),
             sockets: HashMap::new(),
@@ -641,7 +649,7 @@ impl Pump {
         // The rules first (they name a reason), then: only to a peer, only within the budget.
         if let Some(to) = to {
             s.gate.datagram(to.ip(), matches!(sock.tx, Tx::Relay(_)))?;
-            if !s.peers.contains(&to) {
+            if !s.peers.contains(&to) && !s.old_peers.contains(&to) {
                 if s.dropped.stranger == 0 {
                     tracing::warn!(target: "whinchat::calls", "the media process sent to an address that is no peer of the call: dropped");
                 }
@@ -684,7 +692,7 @@ impl Pump {
 
     /// An address the interface accepted as a candidate of the other side (or of the media
     /// server): datagrams of the session may go there. `false` when the session is unknown or
-    /// holds [`MAX_PEERS`] already.
+    /// holds [`MAX_PEERS`] of this ICE round already.
     pub fn allow_peer(&mut self, session: SessionId, addr: SocketAddr) -> bool {
         let Some(s) = self.sessions.get_mut(&session) else {
             return false;
@@ -695,6 +703,25 @@ impl Pump {
         }
         s.peers.insert(addr);
         true
+    }
+
+    /// An SDP of the other side arrived. New ICE credentials (an ICE restart) start a new round
+    /// of peers: [`MAX_PEERS`] counts afresh, and the peers of the round before stay until the
+    /// next restart. Without that, a few restarts filled the session and no new route came.
+    pub fn peer_round(&mut self, session: SessionId, sdp: &str) {
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let ufrag = sdp
+            .lines()
+            .find_map(|l| l.trim_end().strip_prefix("a=ice-ufrag:"));
+        if ufrag.is_none() || s.ice_ufrag.as_deref() == ufrag {
+            return;
+        }
+        if s.ice_ufrag.is_some() {
+            s.old_peers = std::mem::take(&mut s.peers);
+        }
+        s.ice_ufrag = ufrag.map(str::to_string);
     }
 
     /// A datagram arrived for the session. An ICE check (a STUN Binding request) from an address
