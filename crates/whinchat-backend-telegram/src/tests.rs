@@ -1364,6 +1364,21 @@ async fn an_unreadable_keyring_leaves_the_database_alone() {
     assert_eq!(rig.fake.world().clients, 0);
 }
 
+#[tokio::test]
+async fn a_missing_keyring_keeps_a_stored_database() {
+    let rig = Rig::new();
+    crate::profile::write_marker(&rig.dir.0, "acct-1").unwrap();
+    let db = crate::core::profile_data(&rig.dir.0, "acct-1");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("td.binlog"), b"x").unwrap();
+    // No keyring: the database key comes from a memory store.
+    let b = TelegramBackend::with_env("acct-1", rig.env(true, false), SecurityPolicy::default())
+        .unwrap();
+    assert_eq!(b.accounts().await.unwrap_err().kind(), ErrorKind::Service);
+    assert!(db.join("td.binlog").is_file(), "nothing was deleted");
+    assert_eq!(rig.fake.world().clients, 0);
+}
+
 // ---- files (EXPERIMENTAL) ----
 
 const MIB: usize = 1024 * 1024;

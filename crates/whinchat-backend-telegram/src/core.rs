@@ -382,11 +382,20 @@ impl Core {
 
     /// The database key of this profile and whether it is memory only. With a
     /// key in the keyring the database is reused; without one nothing can be
-    /// opened, so what is on disk is removed and a new key is made.
+    /// opened, so what is on disk is removed and a new key is made. A stored
+    /// sign-in without a reachable keyring keeps the database closed.
     fn database_key(&self, dir: &Path) -> Result<(String, bool)> {
         let store = &self.env.key_store;
         match store.get() {
             Ok(Some(key)) if store.is_keyring() && dir.is_dir() => return Ok((key, false)),
+            // A marker is written only with the key in the keyring: the key is
+            // there, the keyring is just not reachable now.
+            Ok(_) if !store.is_keyring() && self.has_stored_sign_in() => {
+                return Err(word(
+                    ErrorKind::Service,
+                    "The keyring is not available; the Telegram database stays closed",
+                ));
+            }
             Ok(_) => {}
             Err(_) => {
                 return Err(word(
