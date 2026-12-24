@@ -526,6 +526,30 @@ async fn a_thread_answer_goes_into_the_thread_and_shows_at_once() {
 }
 
 #[tokio::test]
+async fn the_thread_panel_hides_while_its_conversation_is_not_shown() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.threads = true));
+    let h = start("convo-thread-away", &factory);
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    until_ok("open", || thread(&h).is_some()).await;
+    // Another conversation: an answer typed in the panel could not be sent, so it is not there.
+    h.select("corp:p1", "c2");
+    until_ok("hidden", || thread(&h).is_none()).await;
+    h.select("corp:p1", "c1");
+    until_ok("back", || thread(&h).is_some()).await;
+}
+
+#[tokio::test]
 async fn without_threads_the_answer_is_a_plain_quote_and_no_thread_opens() {
     let factory = FakeFactory::new(&["p1"]);
     *factory.setup.lock().unwrap() = Some(caps_with(|c| c.replies = true));
