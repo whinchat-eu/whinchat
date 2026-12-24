@@ -649,21 +649,56 @@ fn message_nested(m: &Message) -> usize {
         + m.poll.as_ref().map_or(0, |p| p.options.len())
 }
 
+/// The text of a message that stands in for one too large for a frame.
+pub const STAND_IN_TEXT: &str = "[Message too large to show]";
+
 /// What one item of a list chunk adds to the elements [`MAX_NESTED_ITEMS`] bounds, so the
 /// server can close a chunk before the client would refuse it.
-pub(crate) trait ListItem {
+pub(crate) trait ListItem: Sized {
     fn nested(&self) -> usize {
         1
     }
+
+    /// A small item that keeps the place of this one when it is too large for a frame on
+    /// its own (a shorter list would look like its end); `None` leaves it out.
+    fn stand_in(&self) -> Option<Self> {
+        None
+    }
 }
 
-impl ListItem for Conversation {}
 impl ListItem for CalendarEvent {}
 impl ListItem for Person {}
+
+impl ListItem for Conversation {
+    fn stand_in(&self) -> Option<Self> {
+        Some(Conversation {
+            id: self.id.clone(),
+            title: self.title[..self.title.floor_char_boundary(1024)].to_string(),
+            kind: self.kind,
+            last_activity_ms: self.last_activity_ms,
+            preview: None,
+            muted: self.muted,
+            unread: self.unread,
+        })
+    }
+}
 
 impl ListItem for Message {
     fn nested(&self) -> usize {
         message_nested(self) + 1
+    }
+
+    fn stand_in(&self) -> Option<Self> {
+        Some(Message {
+            id: self.id.clone(),
+            conversation: self.conversation.clone(),
+            sender: self.sender.clone(),
+            sent_at_ms: self.sent_at_ms,
+            from_me: self.from_me,
+            thread_root: self.thread_root.clone(),
+            text: STAND_IN_TEXT.into(),
+            ..Message::default()
+        })
     }
 }
 

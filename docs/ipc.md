@@ -166,8 +166,14 @@ future. A call that finishes before its `Cancel` arrives is harmless.
 one value. The server sends `Data` frames of at most 100 items (and well below
 the frame limit, by encoded size), then `Response::Done { total }`. An item
 that does not fit into a frame on its own (more than 4 MiB, or more than
-`MAX_NESTED_ITEMS` nested elements) is left out; the rest of the list still
-arrives, and `total` counts what was sent. The client
+`MAX_NESTED_ITEMS` nested elements) does not cost the rest of the list: a
+message goes as a stand-in (same id, conversation, sender, time, `from_me` and
+thread, the text `[Message too large to show]`, nothing else) and a conversation
+without its preview and with its title cut to 1 KiB, so the count stays (a
+shorter answer would look like the start of the history). A person or a
+calendar event, or a stand-in that is still too large, is left out. `total`
+counts what was sent. A message event too large for a frame goes as the same
+stand-in; any other such event becomes a `Resync`. The client
 rejects more items than it asked for (capped at 100 000). The trait still
 returns a `Vec`; `RemoteBackend` has the chunk-aware helpers
 `conversations_chunked` and `messages_chunked`, which return a `Stream` of

@@ -847,8 +847,10 @@ impl Ctx {
 
     /// Sends a list as chunks, then `Done`. Chunks hold at most
     /// `chunk_items` items and stay below the frame limit and the element
-    /// limit the client checks. An item above a limit on its own is left
-    /// out, so it does not cost the rest of the list.
+    /// limit the client checks. An item above a limit on its own does not
+    /// cost the rest of the list: a message or conversation goes as its
+    /// stand-in (`ListItem::stand_in`), so the count stays; a person or
+    /// calendar event, or a stand-in still too large, is left out.
     async fn send_list<T: serde::Serialize + ListItem>(
         &self,
         id: u64,
@@ -861,11 +863,20 @@ impl Ctx {
         let mut chunk = Vec::new();
         let mut bytes = 0;
         let mut nested = 0;
-        for item in items {
-            let size = encoded_size(&item);
-            let n = item.nested();
-            if size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS {
-                continue;
+        let too_large = |size: usize, n: usize| size + 64 > MAX_FRAME_BYTES || n > MAX_NESTED_ITEMS;
+        for mut item in items {
+            let mut size = encoded_size(&item);
+            let mut n = item.nested();
+            if too_large(size, n) {
+                let Some(small) = item.stand_in() else {
+                    continue;
+                };
+                item = small;
+                size = encoded_size(&item);
+                n = item.nested();
+                if too_large(size, n) {
+                    continue;
+                }
             }
             if !chunk.is_empty()
                 && (chunk.len() >= self.opts.chunk_items
@@ -981,7 +992,17 @@ impl Ctx {
                     } else {
                         continue;
                     };
-                    let frame = Frame::Data { id, data: Data::Event(event) };
+                    let mut frame = Frame::Data { id, data: Data::Event(event) };
+                    // A message too large to send goes as its stand-in, like in a list.
+                    if encode_checked(&frame).is_err()
+                        && let Frame::Data {
+                            data: Data::Event(WireEvent::Event(Event::Message(m) | Event::MessageEdited(m))),
+                            ..
+                        } = &mut frame
+                        && let Some(small) = m.stand_in()
+                    {
+                        *m = small;
+                    }
                     if encode_checked(&frame).is_err() {
                         // An event too large to send, or one the client would refuse:
                         // tell the client to fetch. Nothing went out, so the permit
@@ -1035,7 +1056,39 @@ fn active(accounts: &[Account]) -> Option<&AccountId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use whinchat_protocol::ConversationId;
+    use whinchat_protocol::{Conversation, ConversationId, ConversationKind};
+
+    #[test]
+    fn a_conversation_too_large_for_a_frame_has_a_small_stand_in() {
+        let big = Conversation {
+            id: ConversationId("c1".into()),
+            title: "é".repeat(3 * 1024 * 1024),
+            kind: ConversationKind::Group,
+            last_activity_ms: Some(5),
+            preview: Some("p".repeat(1024 * 1024)),
+            muted: true,
+            unread: 3,
+        };
+        let small = big.stand_in().unwrap();
+        assert!(small.title.len() <= 1024 && big.title.starts_with(&small.title));
+        assert_eq!(small.preview, None);
+        assert_eq!(
+            (
+                &small.id,
+                small.kind,
+                small.last_activity_ms,
+                small.muted,
+                small.unread
+            ),
+            (
+                &big.id,
+                big.kind,
+                big.last_activity_ms,
+                big.muted,
+                big.unread
+            )
+        );
+    }
 
     #[test]
     fn a_spaces_answer_is_cut_to_the_bytes_of_one_frame() {
