@@ -85,7 +85,10 @@ struct Sess {
     host_pending: usize,
     pump_done: bool,
     end_sent: bool,
+    /// The trickled candidates of the peer since its ICE credentials last changed.
     remote_count: usize,
+    /// The peer's ICE credentials of the last SDP accepted ([`ice_creds`]).
+    remote_ice: Option<String>,
     external_count: usize,
     muted: bool,
     ice_up: bool,
@@ -222,6 +225,23 @@ fn rtc_error(_: str0m::RtcError) -> MediaError {
 }
 
 /// The `raddr` and `rport` of a candidate line.
+/// The ICE credentials of an SDP (its first `a=ice-ufrag` and `a=ice-pwd`), which str0m compares
+/// to see an ICE restart.
+fn ice_creds(sdp: &str) -> Option<String> {
+    let at = |p: &str| sdp.lines().find_map(|l| l.trim_end().strip_prefix(p));
+    Some(format!("{}:{}", at("a=ice-ufrag:")?, at("a=ice-pwd:")?))
+}
+
+/// After an SDP of the peer was accepted: str0m drops the peer's candidates when its credentials
+/// changed (an ICE restart), so the count of trickled ones starts again.
+fn note_remote_ice(s: &mut Sess, sdp: &str) {
+    let creds = ice_creds(sdp);
+    if s.remote_ice.is_some() && creds != s.remote_ice {
+        s.remote_count = 0;
+    }
+    s.remote_ice = creds;
+}
+
 fn related(line: &str) -> Option<SocketAddr> {
     let f: Vec<&str> = line.split(' ').collect();
     let at = |name: &str| f.iter().position(|w| *w == name).and_then(|i| f.get(i + 1));
@@ -535,7 +555,9 @@ impl WebRtcEngine {
             }
             SdpKind::Answer => {
                 let offer = s.remote_offer.take().ok_or(MediaError::BadState)?;
+                let offered = offer.to_sdp_string();
                 let answer = s.rtc.sdp_api().accept_offer(offer).map_err(rtc_error)?;
+                note_remote_ice(s, &offered);
                 s.negotiated = true;
                 let sdp = own_msids(&anonymous(&answer.to_sdp_string()), &mut s.msids);
                 debug_assert!(crate::sdp::validate_sdp(&sdp).is_ok());
@@ -958,6 +980,7 @@ impl MediaEngine for WebRtcEngine {
             pump_done: false,
             end_sent: false,
             remote_count: 0,
+            remote_ice: None,
             external_count: 0,
             muted: false,
             ice_up: false,
@@ -1026,6 +1049,7 @@ impl MediaEngine for WebRtcEngine {
                             .sdp_api()
                             .accept_answer(pending, answer)
                             .map_err(|_| MediaError::BadSdp)?;
+                        note_remote_ice(s, &sdp);
                         s.negotiated = true;
                         Self::pump(out, session, s, now);
                         Ok(())

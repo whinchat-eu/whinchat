@@ -663,6 +663,43 @@ fn a_long_blackout_ends_the_ice_route_and_a_restart_brings_the_call_back() {
 }
 
 #[test]
+fn the_limit_of_trickled_candidates_starts_again_with_each_ice_restart() {
+    let mut h = Harness::new(7);
+    h.call(&config(false, false));
+    h.feed = true;
+    h.run_until_connected(Duration::from_secs(10));
+    // Three restarts, each with 60 more candidates from the peer: 180 in all, more than the limit
+    // for one round, but each round is far below it.
+    for round in 0..3u8 {
+        h.cmd(0, Command::RestartIce { session: S });
+        for who in 0..2 {
+            for i in 0..60u16 {
+                h.cmd(
+                    who,
+                    Command::AddRemoteCandidate {
+                        session: S,
+                        candidate: format!(
+                            "candidate:{i} 1 udp 2130706431 203.0.113.{} {} typ host",
+                            10 + round,
+                            30_000 + i
+                        ),
+                    },
+                );
+            }
+        }
+        h.run(Duration::from_secs(5));
+        for (who, side) in h.sides.iter().enumerate() {
+            assert!(
+                side.errors.is_empty(),
+                "round {round}, side {who}: {:?}",
+                side.errors
+            );
+            assert_eq!(side.states.last(), Some(&MediaState::Connected));
+        }
+    }
+}
+
+#[test]
 fn a_changed_address_is_followed_by_restarting_ice() {
     let mut h = Harness::new(11);
     h.call(&config(false, false));
