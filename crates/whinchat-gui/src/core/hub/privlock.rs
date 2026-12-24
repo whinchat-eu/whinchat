@@ -280,14 +280,14 @@ impl Inner {
         let inner = self.clone();
         self.rt.spawn_blocking(move || {
             let _phase = lock(&inner.privlock.transition);
-            // The drafts go at every lock, also when an unlock came first: the file and the key
-            // in the keyring, the texts zeroised first.
-            inner.drafts.destroy();
-            // An unlock that came first (or a newer lock) makes the rest obsolete.
+            // An unlock that came first (it deleted the drafts) or a newer lock makes this part
+            // obsolete.
             if inner.privlock.lock_seq.load(Ordering::SeqCst) != seq || !inner.is_locked() {
-                (inner.on_change)();
                 return;
             }
+            // Every lock deletes the drafts: the file and the key in the keyring, the texts
+            // zeroised first.
+            inner.drafts.destroy();
             if let Some(w) = &inner.cache {
                 w.flush();
                 w.cache.lock_keys();
@@ -356,6 +356,12 @@ impl Inner {
         let hooks: Vec<LockHook> = lock(&self.privlock.hooks).clone();
         for h in hooks {
             h(LockEvent::Unlocked);
+        }
+        // Drafts that are not locked here were not deleted by the lock: its slow part has not
+        // run yet (this unlock came first) or a save came in between. They go now, before the
+        // file is read again; under the lock of the transition, like the slow part.
+        if !self.drafts.is_locked() {
+            self.drafts.destroy();
         }
         self.drafts.unlock();
         match &self.cache {
