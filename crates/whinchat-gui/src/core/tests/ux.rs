@@ -214,3 +214,21 @@ fn an_own_message_that_failed_later_replaces_its_echo_as_failed() {
     assert_eq!(rows.len(), 1, "no second copy");
     assert!(rows[0].failed);
 }
+
+#[test]
+fn a_failed_echo_and_the_same_failed_message_in_the_history_show_once() {
+    let (mut s, a, _) = two_accounts();
+    let job = s.select(&a, "c1").unwrap();
+    let sent = s.begin_send(&a, "c1", "refused").unwrap();
+    s.finish_send(&sent.local_id, Err(ErrorKind::Network));
+    assert!(s.message_rows()[0].failed);
+    // The service kept the refused message in its history.
+    let failed = Message {
+        failed: true,
+        ..msg("c1", "t1", "refused", true, 10)
+    };
+    s.set_history(&a, &job.conversation, &[failed]);
+    let rows = s.message_rows();
+    assert_eq!(rows.len(), 1, "no second failed copy");
+    assert!(rows[0].failed);
+}
