@@ -227,33 +227,12 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Accessible.name: App.tr("mls-safety-number", App.revision) + " " + (root.conv.safetyNumber || "")
         }
-        Canvas {
-            id: code
-            readonly property var rows: verifyDialog.qr.rows || []
-            readonly property int quiet: 4
+        QrCode {
+            rows: verifyDialog.qr.rows || []
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: Theme.px(180)
             Layout.preferredHeight: Theme.px(180)
-            visible: rows.length > 0
-            Accessible.role: Accessible.Graphic
             Accessible.name: App.tr("mls-verify-qr", App.revision)
-            onRowsChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                ctx.fillStyle = "#ffffff"
-                ctx.fillRect(0, 0, width, height)
-                const n = rows.length
-                if (n === 0)
-                    return
-                const cell = Math.floor(Math.min(width, height) / (n + 2 * quiet))
-                const off = Math.floor((Math.min(width, height) - cell * n) / 2)
-                ctx.fillStyle = "#000000"
-                for (let y = 0; y < n; y++)
-                    for (let x = 0; x < n; x++)
-                        if (rows[y].charAt(x) === "1")
-                            ctx.fillRect(off + x * cell, off + y * cell, cell, cell)
-            }
         }
         CopyButton {
             value: root.conv.codeText || ""
