@@ -68,6 +68,37 @@ a conversation that has unread messages or a mark it says "Mark as read".
   Teams and Talk have nothing like it: the mark stays on this computer, and the menu entry says
   "(this computer only)".
 
+## Catch up quickly
+
+- **The line "New".** A conversation that is opened with unread messages shows a line "New"
+  above the first unread message (in the first pane, the second pane and chat windows; screen
+  readers hear "New" before that message). The protocol knows no read position, so the line
+  comes from the unread count of the service: it goes above as many of the newest messages of
+  others as were unread (`state/catchup.rs`). Once it has found its message it stays there;
+  messages that arrive while you read do not move it. While the first unread message is not
+  loaded yet the line sits on the first row. Opened again with nothing unread, there is no line.
+  Working in the other pane or window again after new messages came there puts it above those.
+  The line lives in memory only: nothing is stored.
+- **Jump to the first unread message.** Shift+Page Up (in the main window and in chat windows,
+  also while the composer has the focus, where it replaces "select one page up"; the date grid of
+  the search filters keeps the key for "one year back"), or the button "Jump to the first unread message" above
+  the history while the line is above the shown part (Tab reaches it). When the line still sits
+  on the first row and older messages exist, they are loaded until the line has found its
+  message or nothing older is left.
+- **Next unread conversation.** Ctrl+Shift+U (see "Mark as unread").
+- **Mark all as read.** The conversation menu has "Mark all in (account) as read", the menu of an
+  area tile in the rail (right click, Shift+F10 or the menu key) and of the tile "All" has "Mark
+  all as read", and the space bar has "Mark space as read" while a space with unread messages is
+  chosen. Each asks first. Confirmed, every conversation of the account, the area, all areas or
+  the space (with the spaces below it) that has unread messages or the mark is read: muted ones
+  too, blocked accounts are left out. The counts go at once, the marks go with one write of
+  `gui.json` (the same atomic write as every settings change), and each service hears of its
+  conversations one after the other with the same call as opening one: `Backend::mark_read`,
+  and `mark_unread(false)` for a conversation that had the mark where the service holds marks.
+  Whether a read receipt goes out is decided by the backend from the account's switch, as when
+  you open a conversation (`docs/threat-model.md`, "Data sheets and switches"); the question says
+  so. Errors of single calls are dropped like those of the single entry.
+
 ## Mute with a duration
 
 The conversation menu has "Mute…" (1 hour, 8 hours, 1 day, 1 week, until I turn it on) and

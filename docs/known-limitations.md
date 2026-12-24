@@ -50,6 +50,13 @@ in the same change.
 - **Matrix, read receipts off:** other people do not see what you have read, but your homeserver
   still stores your read position (a private read receipt `m.read.private` and the `m.fully_read`
   marker) so that your devices stay in sync. Deliberate; the data sheet says so.
+- **The line "New" is an estimate.** It goes above as many of the newest messages of others as
+  the service counted as unread; the services give no read position. Where a service counts
+  thread answers or system events too, the line sits too high.
+- **"Mark all as read" with read receipts off** sends nothing on Nextcloud Talk and Telegram, so
+  the service keeps its unread count and the next reload of the list shows it again (the single
+  "Mark as read" does the same). Many conversations are told one after the other; a service with
+  a rate limit may refuse some of them, and those stay unread on the service.
 - **Presence off does not make an account look offline at once.** Matrix changes only the presence
   that the next sync reports and sends no request of its own, so the account stays "online" until
   the homeserver times it out. Mattermost probably sets the status online on the server whenever

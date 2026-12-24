@@ -164,6 +164,12 @@ ApplicationWindow {
                 view.focusInput()
         }
     }
+    // The first unread message of the window's conversation (the line "New").
+    Shortcut {
+        sequence: "Shift+PgUp"
+        enabled: !root.modalOpen
+        onActivated: view.jumpToNew()
+    }
     Shortcut {
         sequence: "Ctrl+Shift+N"
         enabled: !root.modalOpen && root.info !== null

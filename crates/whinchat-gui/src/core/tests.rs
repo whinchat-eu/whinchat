@@ -35,6 +35,7 @@ mod calls;
 mod callsnet;
 mod callui;
 mod capsrefresh;
+mod catchup;
 mod comfort;
 mod convo;
 mod damaged;

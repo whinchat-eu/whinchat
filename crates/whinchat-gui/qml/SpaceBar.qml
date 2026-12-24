@@ -14,6 +14,8 @@ ColumnLayout {
     readonly property var current: spaces.find(sp => sp.selected) || null
     // The dialog of the rooms of a space (or of the invitation to it) opens in the window.
     signal roomsRequested(string accountId, string spaceId, string name, bool invited)
+    // "Mark all as read" of the chosen space; the window asks first.
+    signal markAllReadRequested(string accountId, string spaceId, string name)
 
     visible: view.available === true
     spacing: Theme.s1
@@ -64,5 +66,13 @@ ColumnLayout {
         glyph: "users-three"
         text: App.tr("spaces-rooms-button", App.revision)
         onClicked: root.roomsRequested(root.current.account, root.current.id, root.current.name, false)
+    }
+    AppButton {
+        objectName: "spaceMarkReadButton"
+        visible: root.current !== null && root.current.unread > 0
+        kind: "ghost"
+        glyph: "checks"
+        text: App.tr("spaces-mark-read", App.revision)
+        onClicked: root.markAllReadRequested(root.current.account, root.current.id, root.current.name)
     }
 }

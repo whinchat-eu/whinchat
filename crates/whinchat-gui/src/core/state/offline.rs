@@ -97,16 +97,15 @@ impl State {
         let is = |s: &super::Selected| s.account == account && s.id == *conversation;
         if self.selected.as_ref().is_some_and(is) {
             self.messages = merge(std::mem::take(&mut self.messages));
-            true
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             p.messages = merge(std::mem::take(&mut p.messages));
-            true
         } else if let Some(list) = self.win_messages_mut(account, conversation) {
             *list = merge(std::mem::take(list));
-            true
         } else {
-            false
+            return false;
         }
+        self.resolve_first_new(account, conversation);
+        true
     }
 
     /// Puts the cached neighbours of a message into the shown history (the one the

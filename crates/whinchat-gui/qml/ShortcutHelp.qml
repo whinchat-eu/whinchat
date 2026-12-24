@@ -27,6 +27,8 @@ AppDialog {
         { head: App.tr("shortcut-group-navigate", App.revision), items: [
             { keys: "Alt+Up / Alt+Down", text: App.tr("shortcut-prev-next", App.revision) },
             { keys: "Ctrl+Shift+U", text: App.tr("shortcut-next-unread", App.revision) },
+            { keys: "Shift+Page Up", text: App.tr("shortcut-jump-new", App.revision) },
+            { keys: "Shift+F10 / Menu", text: App.tr("shortcut-area-menu", App.revision) },
             { keys: "Ctrl+1 … Ctrl+9", text: App.tr("shortcut-area", App.revision) },
             { keys: "F6 / Shift+F6", text: App.tr("shortcut-focus-zone", App.revision) } ] },
         { head: App.tr("shortcut-group-write", App.revision), items: [

@@ -4,7 +4,7 @@
 //! service can do it too (`Capabilities::mute_chats`, `mark_unread`) it is told; the local
 //! side works without it and stays the one that counts for this computer's notifications.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -61,6 +61,14 @@ impl Inner {
                 conversation,
                 unread,
             } => self.comfort_mark(&account, &conversation, unread),
+            ComfortCommand::MarkAllRead {
+                account,
+                area,
+                space,
+            } => {
+                let targets = self.read(|s| s.read_targets(&account, &area, &space));
+                self.comfort_mark_all_read(&targets);
+            }
             ComfortCommand::EmojiUsed(emoji) => {
                 if lock(&self.saved).comfort.recent_emoji.first() != Some(&emoji) {
                     let mut changed = false;
@@ -198,6 +206,68 @@ impl Inner {
                 }
             }
         });
+    }
+
+    /// "Mark all as read" (confirmed in the window): the counts and marks of these conversations
+    /// go with one write of the settings, and each service hears of its conversations one
+    /// after the other with the same call as "Mark as read". Whether a read receipt goes out
+    /// is the backend's decision (`Backend::mark_read`).
+    fn comfort_mark_all_read(self: &Arc<Self>, targets: &[(String, String)]) {
+        if targets.is_empty() {
+            return;
+        }
+        let marked: HashSet<String> = {
+            let saved = lock(&self.saved);
+            targets
+                .iter()
+                .map(|(a, c)| conv_key(a, c))
+                .filter(|k| saved.comfort.marked_unread.contains(k))
+                .collect()
+        };
+        if !marked.is_empty() {
+            self.save_settings(|s| {
+                for key in &marked {
+                    s.comfort.set_marked_unread(key, false);
+                }
+            });
+        }
+        self.update(|s| {
+            for (a, c) in targets {
+                s.clear_unread(a, c);
+            }
+        });
+        for (a, c) in targets {
+            self.notify_read(a, c);
+        }
+        self.comfort_apply();
+        (self.on_change)();
+        let mut by_account: BTreeMap<&str, Vec<(String, bool)>> = BTreeMap::new();
+        for (a, c) in targets {
+            let was_marked = marked.contains(&conv_key(a, c));
+            by_account
+                .entry(a.as_str())
+                .or_default()
+                .push((c.clone(), was_marked));
+        }
+        for (account, list) in by_account {
+            let server = self
+                .read(|s| s.caps_of(account))
+                .is_some_and(|c| c.mark_unread);
+            let (Some(instance), Some(acct)) =
+                (self.instance(account), self.read(|s| s.account_of(account)))
+            else {
+                continue;
+            };
+            self.spawn(async move {
+                for (conv, was_marked) in list {
+                    let conv = whinchat_protocol::ConversationId(conv);
+                    let _ = instance.mark_read(&acct, &conv).await;
+                    if server && was_marked {
+                        let _ = instance.mark_unread(&acct, &conv, false).await;
+                    }
+                }
+            });
+        }
     }
 
     /// The conversation was opened (or read elsewhere): its mark as unread goes.
