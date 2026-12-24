@@ -527,6 +527,10 @@ impl Drafts {
         inner.key = None;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
+            // A copy set aside while its key was out of sight holds drafts too.
+            for aside in crate::core::profilecheck::asides_of(p) {
+                let _ = std::fs::remove_file(aside);
+            }
         }
         if let Some(keys) = &self.keys {
             let _ = keys.delete(KEY_NAME);
@@ -631,6 +635,27 @@ mod tests {
         let aside = crate::core::profilecheck::asides_of(&path);
         assert_eq!(aside.len(), 1);
         assert_eq!(std::fs::read(&aside[0]).unwrap(), stored);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn destroy_also_removes_a_set_aside_copy() {
+        let d = dir("destroy-aside");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert!(a.set("acct|c1", draft("old words")));
+        a.flush();
+        drop(a);
+        // The key is out of sight for a while: the file is set aside, its key may come back.
+        let record = keys.load(KEY_NAME).unwrap().unwrap();
+        keys.delete(KEY_NAME).unwrap();
+        let b = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(crate::core::profilecheck::asides_of(&path).len(), 1);
+        keys.store(KEY_NAME, &record).unwrap();
+        // The panic lock deletes the drafts, also those of the copy.
+        b.destroy();
+        assert!(crate::core::profilecheck::asides_of(&path).is_empty());
         let _ = std::fs::remove_dir_all(d);
     }
 
