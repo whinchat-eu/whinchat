@@ -633,7 +633,8 @@ pub fn message(
     let reply = {
         let r = &m["reply_to"];
         let quoted = if kind(r) == "messageReplyToMessage" {
-            num(&r["message_id"])
+            // An answer to a message of another chat has no quote here.
+            num(&r["message_id"]).filter(|_| num(&r["chat_id"]) == Some(chat))
         } else {
             num(&m["reply_to_message_id"])
         };
@@ -872,6 +873,14 @@ mod tests {
         assert_eq!(got.sent_at_ms, Some(1_700_000_000_000));
         assert!(got.edited && !got.from_me);
         assert_eq!(got.reply_to.unwrap().id.0, "524288");
+        let mut elsewhere = m.clone();
+        elsewhere["reply_to"]["chat_id"] = json!(42);
+        assert!(
+            message(&elsewhere, Some(1), &names)
+                .unwrap()
+                .reply_to
+                .is_none()
+        );
         assert_eq!(
             got.reactions,
             vec![Reaction {
