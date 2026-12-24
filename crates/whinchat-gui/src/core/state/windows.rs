@@ -166,7 +166,8 @@ impl State {
             w.pane.sel.id.clone(),
             w.pane.sel.key.clone(),
         );
-        self.unread.remove(&key)?;
+        self.take_unread(&key, false)?;
+        self.resolve_first_new(&account, &conv);
         let slot = self.slot(&account)?;
         Some(SelectJob {
             account_key: account,

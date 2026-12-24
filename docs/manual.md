@@ -56,6 +56,11 @@ bar on the left) sort accounts into groups such as Work and Private.
 - **Search.** Ctrl+F searches the saved messages of all accounts; fewer than three letters only
   filter the list. Ctrl+K opens the command palette: type a few letters of a conversation, a person
   or a command.
+- **Catch up.** A conversation opened with unread messages shows a line **New** above the first
+  unread one; Shift+Page Up or the button above the history jumps there. Ctrl+Shift+U opens the
+  next conversation with unread messages. **Mark all as read** is in the menu of a conversation
+  (for its account), of an area tile in the left bar (also **All**) and in the space bar; it asks
+  first. A read receipt goes out only where you allow them for the account (`docs/comfort.md`).
 - **Reply later and bookmarks.** Mark a message to come back to it, with a reminder if you like
   (`docs/quick-access.md`).
 - **Windows and split view.** A chat can open in a window of its own (Ctrl+Shift+N) or beside another

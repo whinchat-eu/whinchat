@@ -60,6 +60,12 @@ groupes comme Travail et Privé.
 - **Recherche.** Ctrl+F cherche dans les messages enregistrés de tous les comptes ; moins de trois
   lettres filtrent seulement la liste. Ctrl+K ouvre la palette de commandes : tape quelques lettres
   d'une conversation, d'une personne ou d'une commande.
+- **Rattraper.** Une conversation que tu ouvres avec des messages non lus affiche une ligne
+  **Nouveau** au-dessus du premier non lu ; Maj+Page préc. ou le bouton au-dessus de l'historique y
+  saute. Ctrl+Maj+U ouvre la prochaine conversation avec des messages non lus. **Tout marquer comme
+  lu** se trouve dans le menu d'une conversation (pour son compte), d'une tuile d'espace dans la
+  barre de gauche (aussi **Tout**) et dans la barre des espaces Matrix ; une question vient
+  d'abord. Un accusé de lecture n'est envoyé que là où tu les autorises pour le compte.
 - **Répondre plus tard et signets.** Marque un message pour y revenir, avec un rappel si tu veux.
 - **Fenêtres et vue partagée.** Une discussion peut s'ouvrir dans sa propre fenêtre
   (Ctrl+Maj+N) ou à côté d'une autre (Ctrl+Alt+Droite).

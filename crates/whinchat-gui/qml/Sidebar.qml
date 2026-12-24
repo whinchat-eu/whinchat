@@ -14,6 +14,8 @@ Rectangle {
     signal laterRequested(string accountId, string convId, string title)
     signal messageRequested(string accountId, string convId, string messageId)
     signal spaceRoomsRequested(string accountId, string spaceId, string name, bool invited)
+    // "Mark all as read" of an account or a space; the window asks first.
+    signal markAllReadRequested(string accountId, string areaId, string spaceId, string name)
 
     readonly property alias conversationList: list
     readonly property alias searchResults: results
@@ -91,6 +93,7 @@ Rectangle {
         SpaceBar {
             Layout.fillWidth: true
             onRoomsRequested: (accountId, spaceId, name, invited) => root.spaceRoomsRequested(accountId, spaceId, name, invited)
+            onMarkAllReadRequested: (accountId, spaceId, name) => root.markAllReadRequested(accountId, "", spaceId, name)
         }
         SearchResults {
             id: results
@@ -112,6 +115,7 @@ Rectangle {
             onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
             onWindowRequested: (accountId, convId) => root.windowRequested(accountId, convId)
             onLaterRequested: (accountId, convId, title) => root.laterRequested(accountId, convId, title)
+            onMarkAllReadRequested: (accountId, name) => root.markAllReadRequested(accountId, "", "", name)
         }
         Rectangle {
             color: Theme.sidebarLine

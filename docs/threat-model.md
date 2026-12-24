@@ -180,6 +180,8 @@ sheet.
 
 - **Mattermost**, read receipts off: reading a channel sends nothing; the read state stays on this
   computer.
+- "Mark all as read" (`docs/comfort.md`) makes the same read call for every conversation it
+  reaches, also for those that were not opened; the switch of each account decides as above.
 - **Matrix**, read receipts off: other people do not see what you have read. A **private** read
   receipt (`m.read.private`) and the `m.fully_read` marker still go to your own homeserver, which
   keeps your read position so that your devices stay in sync. This is deliberate; the account's

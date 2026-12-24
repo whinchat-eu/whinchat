@@ -42,4 +42,7 @@ QtObject {
     function markUnread(account, conv, unread) {
         calls = calls.concat([["markUnread", account, conv, unread]])
     }
+    function markAllRead(account, area, space) {
+        calls = calls.concat([["markAllRead", account, area, space]])
+    }
 }

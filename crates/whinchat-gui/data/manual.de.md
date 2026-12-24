@@ -60,6 +60,12 @@ wie Arbeit und Privat.
 - **Suche.** Strg+F durchsucht die gespeicherten Nachrichten aller Konten; weniger als drei
   Buchstaben filtern nur die Liste. Strg+K öffnet die Befehlspalette: Tippe ein paar Buchstaben
   einer Unterhaltung, einer Person oder eines Befehls.
+- **Aufholen.** Eine Unterhaltung, die du mit ungelesenen Nachrichten öffnest, zeigt eine Linie
+  **Neu** über der ersten ungelesenen; Umschalt+Bild auf oder der Knopf über dem Verlauf springt
+  dorthin. Strg+Umschalt+U öffnet die nächste Unterhaltung mit ungelesenen Nachrichten. **Alle als
+  gelesen markieren** findest du im Menü einer Unterhaltung (für ihr Konto), einer Bereichskachel
+  in der linken Leiste (auch **Alle**) und in der Space-Leiste; es fragt vorher nach. Eine
+  Lesebestätigung geht nur hinaus, wo du sie für das Konto erlaubst.
 - **Später antworten und Lesezeichen.** Markiere eine Nachricht, um zu ihr zurückzukommen, wenn du
   willst mit Erinnerung.
 - **Fenster und geteilte Ansicht.** Ein Chat kann in einem eigenen Fenster (Strg+Umschalt+N) oder

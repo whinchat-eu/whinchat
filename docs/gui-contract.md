@@ -224,7 +224,8 @@ that was read, and nothing of the armor), `convoJson` (`""` for a plain message,
 `{"mentionsMe","replies","threadRoot"?,"poll"?}`: `replies` is how many shown messages answer in the
 thread this message roots, `threadRoot` the root of the thread an answer belongs to, `poll` is
 `{"question","multiple","closed","total","options":[{"id","text","votes","mine"}]}`; see
-`docs/conversations.md`).
+`docs/conversations.md`), `firstNew` (bool: the line "New" goes above this message, at most one
+row; `docs/comfort.md`, "Catch up quickly").
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -1132,10 +1133,15 @@ The singleton `Comfort` (`bridge/comfort.rs`, `core/hub/comfort.rs`, `docs/comfo
 | `mutesJson` | `[{key, account, conversation, title, accountName, untilMs, service}]`: the mutes on this computer; `untilMs` 0 is "until turned off", `service` is true when the service holds it too |
 
 Invokables: `muteChat(accountId, convId, how)` with `how` one of `1h`, `8h`, `1d`, `1w`,
-`forever`, `off`; `clearMutes()`; `markUnread(accountId, convId, unread)`; `emojiUsed(emoji)`.
+`forever`, `off`; `clearMutes()`; `markUnread(accountId, convId, unread)`;
+`markAllRead(accountId, areaId, spaceId)` (the space of the account when both are given, else the
+account, else the area, `""` for all areas; `Main.qml` asks first with `readAllConfirm`);
+`emojiUsed(emoji)`.
 The capabilities JSON of `Messaging.capsJson` has `muteChats` and `markUnread` (what the
 service takes over; the menu says "this computer only" without them). Texts: `conversation-mute*`,
-`conversation-mark-*`, `conversation-local-only*`, `mute-*`, `message-quote*`, `emoji-cat-recent`.
+`conversation-mark-*`, `conversation-local-only*`, `mute-*`, `message-quote*`, `emoji-cat-recent`,
+`mark-all-read-*`, `area-mark-all-read`, `spaces-mark-read`, `messages-new-divider`,
+`messages-jump-new`.
 
 ## External content
 

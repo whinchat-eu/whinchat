@@ -412,6 +412,8 @@ pub struct MsgRow {
     /// `{"mentionsMe","threadRoot","replies","poll"}` of a message with conversation features,
     /// `""` for a plain one.
     pub convo_json: String,
+    /// The line "New" goes above this message (`state/catchup.rs`).
+    pub first_new: bool,
 }
 
 impl Row for MsgRow {
@@ -435,6 +437,7 @@ impl Row for MsgRow {
         "mentionsJson",
         "pgpJson",
         "convoJson",
+        "firstNew",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -457,6 +460,7 @@ impl Row for MsgRow {
             16 => s(&self.mentions_json),
             17 => s(&self.pgp_json),
             18 => s(&self.convo_json),
+            19 => Cell::Bool(self.first_new),
             _ => Cell::Str(String::new()),
         }
     }
@@ -752,7 +756,7 @@ mod tests {
         for (roles, cells) in [
             (AccountRow::ROLES.len(), 34),
             (ConvRow::ROLES.len(), 15),
-            (MsgRow::ROLES.len(), 19),
+            (MsgRow::ROLES.len(), 20),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 7),
             (AreaRow::ROLES.len(), 4),

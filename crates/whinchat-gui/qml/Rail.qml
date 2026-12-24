@@ -21,6 +21,8 @@ Rectangle {
     signal mentionsRequested
     // The call list was asked for.
     signal callsRequested
+    // "Mark all as read" of an area (`""`: all areas); the window asks first.
+    signal markAllReadRequested(string accountId, string areaId, string spaceId, string name)
     signal settingsRequested
     // The help button (F1) was used.
     signal helpRequested
@@ -72,10 +74,16 @@ Rectangle {
                     unread: App.allUnread
                     selected: App.currentArea === ""
                     onClicked: App.selectArea("")
+                    onContextRequested: {
+                        areaMenu.areaId = ""
+                        areaMenu.areaName = label
+                        areaMenu.popup(allItem, Theme.s4, allItem.height / 2)
+                    }
                 }
                 Repeater {
                     model: AreasModel
                     delegate: RailItem {
+                        id: areaItem
                         required property string areaId
                         required property string name
                         required property int unread
@@ -87,7 +95,10 @@ Rectangle {
                         onContextRequested: {
                             areaMenu.areaId = areaId
                             areaMenu.areaName = name
-                            areaMenu.popup()
+                            if (activeFocus)
+                                areaMenu.popup(areaItem, Theme.s4, areaItem.height / 2)
+                            else
+                                areaMenu.popup()
                         }
                     }
                 }
@@ -261,8 +272,10 @@ Rectangle {
         id: pauseMenu
     }
 
+    readonly property alias areaContextMenu: areaMenu
     AppMenu {
         id: areaMenu
+        objectName: "areaMenu"
         property string areaId
         property string areaName
         background: Rectangle {
@@ -272,10 +285,20 @@ Rectangle {
             border.color: Theme.line
         }
         MenuItem {
+            objectName: "areaMarkAllReadItem"
+            text: App.tr("area-mark-all-read", App.revision)
+            onTriggered: root.markAllReadRequested("", areaMenu.areaId, "", areaMenu.areaName)
+        }
+        // "All" is no area of its own: it cannot be renamed or deleted.
+        MenuItem {
+            visible: areaMenu.areaId !== ""
+            height: visible ? implicitHeight : 0
             text: App.tr("area-rename", App.revision)
             onTriggered: dialogs.rename(areaMenu.areaId, areaMenu.areaName)
         }
         MenuItem {
+            visible: areaMenu.areaId !== ""
+            height: visible ? implicitHeight : 0
             text: App.tr("area-delete", App.revision)
             onTriggered: dialogs.remove(areaMenu.areaId, areaMenu.areaName)
         }
