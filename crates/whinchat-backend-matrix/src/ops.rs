@@ -60,6 +60,11 @@ const MAX_MEMBERS: usize = 500;
 /// The most bytes of names and ids the member list carries. It crosses to the interface in
 /// one IPC frame of at most 4 MiB, and anybody picks their own name.
 const MAX_MEMBER_BYTES: usize = 1024 * 1024;
+/// The longest user id the member list takes (the specification's limit; the SDK accepts
+/// longer ones from other servers).
+const MAX_USER_ID_BYTES: usize = 255;
+/// The most bytes of names and id one member takes; a longer one is left out.
+const MAX_MEMBER_ENTRY_BYTES: usize = 4 * 1024;
 
 /// A fresh random passphrase for the SDK's encrypted store.
 pub fn new_store_passphrase() -> Result<Secret> {
@@ -920,6 +925,16 @@ impl Inner {
         client: &Client,
         conversation: &ConversationId,
     ) -> Result<Vec<Member>> {
+        Ok(self.list_members_cut(client, conversation).await?.0)
+    }
+
+    /// [`Self::list_members`], and whether someone was left out (past the bounds, or
+    /// with an id or names too long to show).
+    pub async fn list_members_cut(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+    ) -> Result<(Vec<Member>, bool)> {
         let room = room_of(client, conversation)?;
         let encrypted = matches!(room.encryption_state(), EncryptionState::Encrypted);
         let me = client.user_id().map(ToOwned::to_owned);
@@ -927,12 +942,21 @@ impl Inner {
             .members_no_sync(RoomMemberships::JOIN)
             .await
             .map_err(|e| map_err(&e))?;
-        let mut out = Vec::new();
-        for m in members
-            .iter()
-            .filter(|m| Some(m.user_id()) != me.as_deref())
-            .take(MAX_MEMBERS)
-        {
+        let (picked, cut) = fit_members(
+            members
+                .iter()
+                .filter(|m| Some(m.user_id()) != me.as_deref())
+                .map(|m| {
+                    let person = Person {
+                        id: AccountId(m.user_id().to_string()),
+                        display_name: member_name(m),
+                        detail: Some(m.user_id().to_string()),
+                    };
+                    (person, m)
+                }),
+        );
+        let mut out = Vec::with_capacity(picked.len());
+        for (person, m) in picked {
             let verification = if !encrypted {
                 Verification::NotApplicable
             } else if member_verified(client, m.user_id()).await {
@@ -941,16 +965,11 @@ impl Inner {
                 Verification::Unverified
             };
             out.push(Member {
-                person: Person {
-                    id: AccountId(m.user_id().to_string()),
-                    display_name: member_name(m),
-                    detail: Some(m.user_id().to_string()),
-                },
+                person,
                 verification,
             });
         }
-        fit_members(&mut out);
-        Ok(out)
+        Ok((out, cut))
     }
 
     pub async fn key_backup_state(&self, client: &Client) -> Result<KeyBackupState> {
@@ -1442,18 +1461,25 @@ fn newest_first(list: &mut [Conversation]) {
     });
 }
 
-/// Cuts `members` where their names and ids pass [`MAX_MEMBER_BYTES`].
-fn fit_members(members: &mut Vec<Member>) {
-    let mut used = 0usize;
-    let keep = members
-        .iter()
-        .take_while(|m| {
-            let p = &m.person;
-            used += p.id.0.len() + p.display_name.len() + p.detail.as_ref().map_or(0, String::len);
-            used <= MAX_MEMBER_BYTES
-        })
-        .count();
-    members.truncate(keep);
+/// The members the list shows, in order, and whether someone was left out. A member with
+/// an id or names too long (anybody picks their own, a server of its own any id) is
+/// skipped, so the others are still shown; [`MAX_MEMBERS`] and [`MAX_MEMBER_BYTES`] bound
+/// the rest.
+fn fit_members<T>(list: impl IntoIterator<Item = (Person, T)>) -> (Vec<(Person, T)>, bool) {
+    let (mut out, mut used, mut cut) = (Vec::new(), 0usize, false);
+    for (p, t) in list {
+        let bytes = p.id.0.len() + p.display_name.len() + p.detail.as_ref().map_or(0, String::len);
+        if p.id.0.len() > MAX_USER_ID_BYTES || bytes > MAX_MEMBER_ENTRY_BYTES {
+            cut = true;
+            continue;
+        }
+        if out.len() >= MAX_MEMBERS || used + bytes > MAX_MEMBER_BYTES {
+            return (out, true);
+        }
+        used += bytes;
+        out.push((p, t));
+    }
+    (out, cut)
 }
 
 #[cfg(test)]
@@ -1492,33 +1518,51 @@ mod tests {
     /// Names of 64 KB (a server of its own sets any) keep the member list within a frame.
     #[test]
     fn the_member_list_stays_within_its_byte_bound() {
-        let member = |i: usize, name: String| Member {
-            person: Person {
-                id: AccountId(format!("@u{i}:example.invalid")),
-                display_name: name,
-                detail: Some(format!("@u{i}:example.invalid")),
-            },
-            verification: Verification::NotApplicable,
+        let person = |id: String, name: String| Person {
+            detail: Some(id.clone()),
+            id: AccountId(id),
+            display_name: name,
         };
-        let mut big: Vec<Member> = (0..MAX_MEMBERS)
-            .map(|i| member(i, "x".repeat(64 * 1024)))
-            .collect();
-        fit_members(&mut big);
-        let bytes: usize = big
-            .iter()
-            .map(|m| 2 * m.person.id.0.len() + m.person.display_name.len())
-            .sum();
-        assert!(
-            !big.is_empty() && bytes <= MAX_MEMBER_BYTES,
-            "{}",
-            big.len()
+        let honest = |i: usize| {
+            (
+                person(format!("@u{i}:example.invalid"), format!("U {i}")),
+                i,
+            )
+        };
+        // A few huge names and ids first never hide the honest members after them.
+        let mut list = vec![
+            (person("@big:x".into(), "x".repeat(64 * 1024)), 9000),
+            (
+                person(format!("@{}:x", "i".repeat(60_000)), "Id".into()),
+                9001,
+            ),
+        ];
+        list.extend((0..10).map(honest));
+        let (kept, cut) = fit_members(list);
+        assert!(cut);
+        assert_eq!(
+            kept.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>()
         );
-        assert!(big.len() + 1 >= MAX_MEMBER_BYTES / (64 * 1024 + 50));
-        let mut small: Vec<Member> = (0..MAX_MEMBERS)
-            .map(|i| member(i, format!("U {i}")))
-            .collect();
-        fit_members(&mut small);
-        assert_eq!(small.len(), MAX_MEMBERS);
+        // A list within the bounds is whole and not marked.
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, false));
+        // Past the count it is cut and marked.
+        let (kept, cut) = fit_members((0..=MAX_MEMBERS).map(honest));
+        assert_eq!((kept.len(), cut), (MAX_MEMBERS, true));
+        // Entries at the size limit stay within the byte bound.
+        let full = |i: usize| {
+            let id = format!("@u{i:03}:x");
+            let name = "n".repeat(MAX_MEMBER_ENTRY_BYTES - 2 * id.len());
+            (person(id, name), i)
+        };
+        let (kept, cut) = fit_members((0..MAX_MEMBERS).map(full));
+        let bytes: usize = kept
+            .iter()
+            .map(|(p, _)| 2 * p.id.0.len() + p.display_name.len())
+            .sum();
+        assert!(cut && bytes <= MAX_MEMBER_BYTES);
+        assert_eq!(kept.len(), MAX_MEMBER_BYTES / MAX_MEMBER_ENTRY_BYTES);
     }
 
     /// A sync response with many events in one room reads its members once.
