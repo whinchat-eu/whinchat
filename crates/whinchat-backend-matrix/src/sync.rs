@@ -92,7 +92,7 @@ fn presence_named(name: &str) -> Presence {
 /// The time a new message counts for in the room list. The sending server sets any time,
 /// and one far ahead would keep the room on top and its preview fixed: at most five
 /// minutes ahead of the own clock are taken.
-fn activity_time(sent: Option<i64>, now: i64) -> i64 {
+pub(crate) fn activity_time(sent: Option<i64>, now: i64) -> i64 {
     sent.map_or(now, |t| t.min(now.saturating_add(5 * 60 * 1000)))
 }
 

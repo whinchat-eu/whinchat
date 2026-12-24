@@ -525,23 +525,7 @@ impl Inner {
             names: &names,
             plain: false,
         };
-        page_json(&page.chunk, room)
-            .iter()
-            .rev()
-            .find_map(|(ev, plain)| {
-                match decode(
-                    ev,
-                    &Ctx {
-                        plain: *plain,
-                        ..ctx
-                    },
-                ) {
-                    Decoded::Message(m) if !m.deleted => {
-                        Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
-                    }
-                    _ => None,
-                }
-            })
+        newest_shown(&page_json(&page.chunk, room), &ctx, crate::client::now_ms())
     }
 
     pub async fn messages(
@@ -1461,6 +1445,26 @@ fn newest_first(list: &mut [Conversation]) {
     });
 }
 
+/// The time and preview of the newest message shown among `events` (oldest first, each
+/// with whether it came in plain). A time far ahead of `now` counts as only a little ahead.
+fn newest_shown(events: &[(Value, bool)], ctx: &Ctx<'_>, now: i64) -> Option<(i64, String)> {
+    events.iter().rev().find_map(|(ev, plain)| {
+        match decode(
+            ev,
+            &Ctx {
+                plain: *plain,
+                ..*ctx
+            },
+        ) {
+            Decoded::Message(m) if !m.deleted => Some((
+                crate::sync::activity_time(Some(m.sent_at_ms.unwrap_or_default()), now),
+                preview_of(&m.text),
+            )),
+            _ => None,
+        }
+    })
+}
+
 /// The members the list shows, in order, and whether someone was left out. A member with
 /// an id or names too long (anybody picks their own, a server of its own any id) is
 /// skipped, so the others are still shown; [`MAX_MEMBERS`] and [`MAX_MEMBER_BYTES`] bound
@@ -1563,6 +1567,33 @@ mod tests {
             .sum();
         assert!(cut && bytes <= MAX_MEMBER_BYTES);
         assert_eq!(kept.len(), MAX_MEMBER_BYTES / MAX_MEMBER_ENTRY_BYTES);
+    }
+
+    /// The newest message read from the server at start or after a clear cannot freeze the
+    /// room list with a time far ahead either.
+    #[test]
+    fn the_newest_message_of_a_room_counts_at_most_a_little_ahead() {
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@me:x",
+            room: "!r:x",
+            names: &names,
+            plain: false,
+        };
+        let ev = |id: &str, ts: i64| {
+            json!({"type": "m.room.message", "event_id": id, "sender": "@b:x",
+                "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": id}})
+        };
+        let now = 1_700_000_000_000;
+        let events = vec![(ev("old", 5), false), (ev("ahead", i64::MAX), false)];
+        assert_eq!(
+            newest_shown(&events, &ctx, now),
+            Some((now + 300_000, "ahead".to_string()))
+        );
+        assert_eq!(
+            newest_shown(&events[..1], &ctx, now),
+            Some((5, "old".to_string()))
+        );
     }
 
     /// A sync response with many events in one room reads its members once.
