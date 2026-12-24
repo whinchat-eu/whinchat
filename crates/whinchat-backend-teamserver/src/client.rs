@@ -51,6 +51,10 @@ pub struct Timing {
     pub ws_idle: Duration,
     /// How long a failed handshake-only connection ([`Inner::handshake`]) is not repeated.
     pub probe_retry: Duration,
+    /// A send is repeated after a failed connection only while the repeat goes out within this
+    /// long of the first try: the server takes a repeated `pending_post_id` as the same post for
+    /// 30 seconds only.
+    pub send_window: Duration,
 }
 
 impl Default for Timing {
@@ -63,6 +67,7 @@ impl Default for Timing {
             rate_retries: 3,
             ws_idle: Duration::from_secs(100),
             probe_retry: Duration::from_secs(30),
+            send_window: Duration::from_secs(25),
         }
     }
 }

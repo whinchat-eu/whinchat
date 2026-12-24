@@ -49,6 +49,7 @@ pub fn fast() -> Timing {
         rate_retries: 3,
         ws_idle: Duration::from_secs(10),
         probe_retry: Duration::from_secs(300),
+        send_window: Duration::from_secs(1),
     }
 }
 
@@ -420,6 +421,25 @@ async fn a_send_carries_one_pending_id_and_a_retry_repeats_it() {
     assert_eq!(ids[0], ids[1], "the same pending_post_id");
     assert!(ids[0].starts_with(&me()));
     assert_eq!(posts[0].json()["message"], "hello");
+}
+
+#[tokio::test]
+async fn a_send_is_not_repeated_once_the_server_may_have_forgotten_its_pending_id() {
+    let m = Mock::http().await;
+    script(&m);
+    // The answer is lost late: after the window (1 s in the tests) in which the server still
+    // knows the pending id, a repeat would make a second post.
+    m.on_fn("POST", "/posts", |_| {
+        std::thread::sleep(Duration::from_millis(1200));
+        resp(200, "").header("content-length", "5")
+    });
+    let b = signed_in(&m);
+    let e = b
+        .send_message(&account(), &ConversationId(town()), "hello")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Network);
+    assert_eq!(m.requests_to("/posts").len(), 1, "no repeat");
 }
 
 #[tokio::test]

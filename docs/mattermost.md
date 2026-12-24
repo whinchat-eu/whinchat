@@ -75,7 +75,9 @@ at most 60) and up to three repeats; a longer demand, or no success after three 
 with "rate limited". When a response says `X-Ratelimit-Remaining: 0`, the next request waits for
 the reset first. Every post is sent with a client-made `pending_post_id` (`<user id>:<random>`);
 a request that was lost on the way is repeated (up to three tries) with the **same** id, and the
-server answers the same post instead of making a second one (verified against the server).
+server answers the same post instead of making a second one (verified against the server). The
+server remembers the id for 30 seconds only, so a repeat goes out within 25 seconds of the first
+try or not at all (a lost answer that ends in the 60-second timeout is not repeated).
 
 ## Security
 

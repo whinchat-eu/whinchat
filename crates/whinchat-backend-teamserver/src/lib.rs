@@ -43,7 +43,8 @@
 //! HTTP 429 is answered with a wait (`Retry-After` or `X-Ratelimit-Reset`) and a bounded
 //! number of retries; the remaining budget (`X-Ratelimit-Remaining`) is respected before the
 //! next request. A message is sent with a client-generated `pending_post_id`: a retry after a
-//! lost answer returns the same post instead of making a second one.
+//! lost answer returns the same post instead of making a second one (the server remembers the
+//! id for 30 seconds, so there is no retry later than 25 seconds after the first try).
 
 mod api;
 mod backend;
