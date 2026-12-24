@@ -163,6 +163,17 @@ impl Inner {
     // ---- the account is gone, the person answered ----
 
     pub(super) fn quick_forget_account(self: &Arc<Self>, account: &str) {
+        // Its reminders on the screen go too: afterwards no panic lock could find them.
+        let ids: Vec<String> = self.quick.store.read(|d| {
+            d.later
+                .iter()
+                .filter(|l| l.account == account)
+                .map(|l| format!("later:{}", l.key()))
+                .collect()
+        });
+        for id in &ids {
+            self.notify_withdraw(id);
+        }
         if self.quick.store.edit(|d| {
             let changed = d.remove_account(account);
             (changed, changed)
@@ -185,12 +196,13 @@ impl Inner {
     // ---- reminders ----
 
     /// The panic lock: the reminders on screen name their conversation, so they go too
-    /// (they are not messages, the notifier does not know them).
+    /// (they are not messages, the notifier does not know them). Every mark is asked for: one
+    /// snoozed or set again since its notice is no longer marked as announced, but the notice
+    /// is still on the screen; a notice that is not there is not affected.
     pub(super) fn quick_withdraw_notices(&self) {
         let ids: Vec<String> = self.quick.store.read(|d| {
             d.later
                 .iter()
-                .filter(|l| l.notified)
                 .map(|l| format!("later:{}", l.key()))
                 .collect()
         });
@@ -220,7 +232,7 @@ impl Inner {
             return;
         }
         let mut ready: Vec<(data::Later, bool)> = Vec::new();
-        let mut settled: Vec<(String, String)> = Vec::new();
+        let mut settled: Vec<data::Later> = Vec::new();
         for l in pending {
             let Some(incoming) = self.read(|s| s.quick_reminder_incoming(&l.account, &l.conv))
             else {
@@ -231,9 +243,7 @@ impl Inner {
                 Ok(hidden) => ready.push((l, hidden)),
                 // Looking at it now, or the notices of this area are off: the mark stays,
                 // the announcement is not needed.
-                Err(Skip::Viewing | Skip::Disabled | Skip::Blocked) => {
-                    settled.push((l.account, l.conv));
-                }
+                Err(Skip::Viewing | Skip::Disabled | Skip::Blocked) => settled.push(l),
                 Err(_) => {}
             }
         }
@@ -280,12 +290,10 @@ impl Inner {
                 });
             }
         }
+        // A mark snoozed or set again meanwhile has a new time: it is announced at that time.
         self.quick.store.edit(|d| {
-            for (l, _) in &ready {
-                d.later_mark_notified(&l.account, &l.conv);
-            }
-            for (a, c) in &settled {
-                d.later_mark_notified(a, c);
+            for l in ready.iter().map(|(l, _)| l).chain(&settled) {
+                d.later_mark_notified(&l.account, &l.conv, l.due_ms);
             }
             ((), true)
         });
